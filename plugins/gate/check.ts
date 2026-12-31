@@ -119,6 +119,7 @@ import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
+import { gateBoundToHead, type Landing } from "./landing";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -198,6 +199,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
       }
@@ -495,7 +498,9 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
       }
     }
-    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
+    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.head?.landing, [{ vocabulary: e.report.reviewer.vocabulary.path, skill }]),
+    );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
     const fresh = await reviews.freshness({
@@ -766,7 +771,7 @@ function signoffForDoor(
  *   sign-off fail closed as `stale-head`);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
- *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   or if non-`thoughts/` paths changed, or a merge came, after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
  *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
  */
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {

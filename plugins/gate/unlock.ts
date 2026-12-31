@@ -10,7 +10,9 @@
  *
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
- *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`);
+ *     the head, or an ancestor of it with only gate notes changed and no merge since (git.ts `commitBoundToHead`), or one
+ *     whose judgement a merge of the verified target left as it was (landing.ts `gateBoundToHead`), and it was
+ *     made against all the change is held to here (landing.ts `unjudgedCrossing`);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
@@ -50,7 +52,7 @@
  * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
- * A review already recorded at the head, or naming no commit, is never re-dispatched.
+ * A review that covers the head (recorded at it, or bound to it), or naming no commit, is never re-dispatched.
  *
  * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
  * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
@@ -106,14 +108,15 @@ import { type CheckInput, type Checking, humanGrantGap, type Judged, type Latest
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
-import { changedPaths, type CommitBound, commitBoundToHead, type Git, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
+import { changedPaths, type CommitBound, commitBoundToHead, type Git, isCleanMerge, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
+import { gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
-import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, inSkillDir, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
-import { issuesText, type MatchedSurface, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
+import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
+import { type MatchedSurface, matchSurfaces, surfacesInvalid, vocabularyPath } from "./registry";
 
-export { UNLOCKED_GATES, type UnlockAction };
+export { linkedDoors, registryAt, UNLOCKED_GATES, type UnlockAction };
 
 /** Every bar holds posture-check: the diff itself passed the surface posture gate. */
 export const ALWAYS_UNLOCK_GATES = ["posture-check"] as const;
@@ -397,32 +400,11 @@ function unresolved(what: string, fix = "Check out the PR with fetch-depth: 0 so
   return precondition("gate-unlock-unresolved", what, fix);
 }
 
-/**
- * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git
- * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
- */
-export async function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null> {
-  const listed = await run(g, top, ["ls-tree", "--name-only", rev, "--", path]);
-  if (!ok(listed)) return unresolved(`git could not list ${path} at ${rev}`, "Re-run; check 'git ls-tree' works in this checkout.");
-  if (listed.stdout.toString("utf8").trim() === "") return null;
-  const shown = await run(g, top, ["show", `${rev}:${path}`]);
-  if (!ok(shown)) return unresolved(`git could not read ${path} at ${rev}`, "Re-run; check 'git show' works in this checkout.");
-  const v = validateSurfacesYaml(shown.stdout.toString("utf8"));
-  return v.ok ? v.value : surfacesInvalid(`${path} at ${rev === "HEAD" ? rev : rev.slice(0, 12)}`, issuesText(v.issues));
-}
-
 /** A linked door the change reaches, and the surface that links it. */
 export interface Reached {
   readonly surface: string;
   readonly door: string;
   readonly via: string;
-}
-
-/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
-export function linkedDoors(registry: SurfacesFile | null): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const [name, spec] of Object.entries(registry?.surfaces ?? {})) for (const id of spec.entrypoints ?? []) out.set(id, name);
-  return out;
 }
 
 /**
@@ -459,14 +441,6 @@ export async function readLinkedDoors(
     if (d.change === "removed" || d.change === "changed") changed.push(id);
   }
   return { reached, changed };
-}
-
-/** Whether HEAD's tree is git's clean merge of `base` and `head` (`merge-tree --write-tree`); any conflict or error is no. */
-async function cleanMergeTree(g: Git, top: string, base: string, head: string): Promise<boolean> {
-  const [merged, tree] = await Promise.all([run(g, top, ["merge-tree", "--write-tree", base, head]), run(g, top, ["rev-parse", "--verify", "HEAD^{tree}"])]);
-  if (!ok(merged) || !ok(tree)) return false;
-  const oid = merged.stdout.toString("utf8").split("\n")[0]?.trim() ?? "";
-  return oid !== "" && oid === tree.stdout.toString("utf8").trim();
 }
 
 const GH_TIMEOUT_MS = 60_000;
@@ -527,7 +501,7 @@ export async function verifiedHeadSha(g: Git, top: string, headSha: string, chec
   const named = await revParse(g, headSha.toLowerCase(), top);
   if (named !== null && named === checkout) return named;
   const [first, second, third] = await Promise.all([revParse(g, "HEAD^1", top), revParse(g, "HEAD^2", top), revParse(g, "HEAD^3", top)]);
-  if (named !== null && named === second && first === tip && third === null && (await cleanMergeTree(g, top, tip, named))) return named;
+  if (named !== null && named === second && first === tip && third === null && (await isCleanMerge(g, top, "HEAD", tip, named))) return named;
   const label = pr !== undefined ? `PR #${pr} head ${headSha.slice(0, 12)}` : `head ${headSha.slice(0, 12)}`;
   const fix =
     pr !== undefined
@@ -539,15 +513,14 @@ export async function verifiedHeadSha(g: Git, top: string, headSha: string, chec
   );
 }
 
-/** Whether a receipt's artifact is bound to `head`: recorded at it, or at an ancestor with only gate notes since. */
+/** Whether a receipt's artifact is bound to `head`: recorded at it, or at an ancestor with only gate notes and no merge since. */
 function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string): Promise<CommitBound> {
   if (artifact._tag !== "git" || artifact.commit === undefined) return Promise.resolve({ bound: false, why: "the receipt names no commit (a file artifact)" });
   return commitBoundToHead(g, top, artifact.commit, head);
 }
 
-/** Whether a bar receipt is bound to `head` (and, for an external PR-scoped review gate, to `--pr <N>`). */
-function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string, pr?: number): Promise<CommitBound> {
-  if (!EXTERNAL_REVIEW_GATES.has(gate)) return boundToHead(g, top, receipt.artifact, head);
+/** Whether an external review gate's receipt is bound to `head` and to `--pr <N>`. */
+function externalBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt, head: string, pr?: number): Promise<CommitBound> {
   const lr = linearReviewHead(receipt);
   if (lr === null) return Promise.resolve({ bound: false, why: "the receipt carries no single 'pr: <N> @ <sha>' evidence line" });
   if (pr === undefined || !Number.isSafeInteger(pr) || pr <= 0) {
@@ -561,22 +534,6 @@ function barBoundToHead(g: Git, top: string, gate: string, receipt: GateReceipt,
 
 /** Whether `receipt` carries a text evidence line exactly `line`. */
 const carriesLine = (receipt: GateReceipt, line: string): boolean => receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.content.split("\n").includes(line));
-
-/**
- * The changed paths that set the bar rather than cross it: the registry, a vocabulary a surface points
- * at, or a registered review skill's directory or a file under it, on either registry side. Spellings
- * are normalised (`./x` is `x`) to match git's changed paths.
- */
-function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, changed: readonly string[]): string[] {
-  const files = new Set([posix.normalize(registry)]);
-  const skills: string[] = [];
-  for (const reg of sides) {
-    if (reg === null) continue;
-    for (const [name, spec] of Object.entries(reg.surfaces)) files.add(posix.normalize(vocabularyPath(name, spec)));
-    skills.push(...Object.keys(reg.review_skills ?? {}));
-  }
-  return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
-}
 
 /** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 function latestByGate(issue: string, receipts: ReadonlyArray<ListedReceipt>): Map<string, Latest> {
@@ -906,7 +863,28 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
-  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo };
+  // A merge ships the change; a deploy or an effect runs the whole tree at the head, so only a merge reads past
+  // a merge of the base, and only once `--pr` or the CI event has named the branch the change lands on. Under
+  // `--pr` that is the branch's own tip: `--base` may be any commit merged into it, a side branch's included.
+  const landsOn = input.action !== "merge" || input.pr === undefined ? null : target !== undefined ? await revParse(g, `refs/remotes/origin/${target}`, top) : input.prHeadVerified === true ? tip : null;
+  const landing: Landing | undefined = landsOn === null ? undefined : { tip: landsOn, registry: input.registry };
+  const doorIds = [...new Set([...doorFacts.reached.map((r) => r.door), ...doorFacts.changed])].sort();
+  const unjudged = new Map<string, Promise<string | null>>();
+  /** Whether a judgement of the change (a bar gate's or a sign-off's) speaks for `head`: bound to it, and made against all that it is held to here. */
+  const speaksFor = async (receipt: GateReceipt): Promise<CommitBound & { readonly moved?: boolean }> => {
+    const { gate, artifact } = receipt;
+    if (artifact._tag !== "git" || artifact.commit === undefined) return { bound: false, why: "the receipt names no commit (a file artifact)" };
+    const b = await gateBoundToHead(g, top, gate, artifact.commit, head, landing, judgedBy(receipt));
+    if (!b.bound) return { ...b, moved: true };
+    const commit = artifact.commit.toLowerCase();
+    const gap = unjudged.get(commit) ?? unjudgedCrossing(g, top, commit, { tip, fork, registry: input.registry, doors: doorIds });
+    unjudged.set(commit, gap);
+    const why = await gap;
+    return why === null ? b : { bound: false, why };
+  };
+  /** Whether the code has moved past a review with this binding. A blocking one is not outrun by a merge that leaves the code it blocked as it was. */
+  const movedPast = (receipt: GateReceipt, b: CommitBound): boolean => !b.bound && !(receipt.verdict === "BLOCKING" && b.sameCode === true);
+  const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo, ...(landing !== undefined ? { landing } : {}) };
   const judgeOn = (
     issue: string,
     at?: CheckInput["head"],
@@ -1150,7 +1128,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const judged = await judgeBarGate(surface, gateName, qualifier, l, (requiredEffort) => statusOf(judgeOn(input.issue, atHead, requiredEffort), l, read));
     let status = judged.status;
     if (status === "pass" && l !== undefined) {
-      const b = await barBoundToHead(g, top, gateName, l.receipt, head, input.pr);
+      const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
       if (!b.bound) {
         status = "stale-head";
         reasons.push(`${name}: ${gate}: ${b.why}`);
@@ -1165,11 +1143,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       // second review on the same code (no verdict shopping).
       const a = l?.receipt.artifact;
       const namedCommit = a?._tag === "git" && a.commit !== undefined;
-      const moved = l === undefined || (namedCommit && !(await boundToHead(g, top, a, head)).bound);
+      const past = l === undefined ? undefined : await speaksFor(l.receipt);
+      const moved = l === undefined || (namedCommit && past?.moved === true && movedPast(l.receipt, past));
       if (moved) dispatch = true;
       else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
       // `no-report` names its own fix (record the report at this head): there are no findings to build.
-      else if (status !== "no-report") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      // `stale-head` here is a bar the base changed since: its own reason says to take the base first.
+      else if (status !== "no-report" && status !== "stale-head") reasons.push(`${name}: ${gate} covers this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
       // As for adversarial-review: only a review the code has moved past (or one recorded for another PR)
@@ -1177,7 +1157,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const lr = l === undefined ? null : linearReviewHead(l.receipt);
       const moved =
         l === undefined ||
-        (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || !(await commitBoundToHead(g, top, lr.headSha, head)).bound));
+        (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || movedPast(l.receipt, await commitBoundToHead(g, top, lr.headSha, head))));
       if (moved) dispatchLinear = true;
       else if (l !== undefined && lr === null) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
       else if (l !== undefined && input.pr === undefined) {
@@ -1371,7 +1351,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   });
   let held: { readonly status: string; readonly why?: string | undefined } = { status: grant ?? "pass", ...(grant === null ? {} : { why: signed?.why }) };
   if (grant === null && signoff !== undefined) {
-    const b = await boundToHead(g, top, signoff.receipt.artifact, head);
+    const b = await speaksFor(signoff.receipt);
     if (!b.bound) held = { status: "stale-head", why: b.why };
     else if (!carriesLine(signoff.receipt, `door: ${input.action}`)) held = { status: "wrong-action", why: `it does not sign ${input.action} (no 'door: ${input.action}' evidence line)` };
   }

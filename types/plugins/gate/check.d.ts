@@ -47,6 +47,7 @@ import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, ty
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
+import { type Landing } from "./landing";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -108,6 +109,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
     } | undefined;

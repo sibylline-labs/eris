@@ -338,6 +338,57 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(seen.some((s) => s.path === "/v1/gates/receipts")).toBe(true);
   });
 
+  // admits: integration: the CI legs read the base from the event, not a flag, and judge the merge commit GitHub builds; receipts must hold there across a clean merge, and only while the base left the change and its registry alone.
+  it("keeps a sign-off, a posture check and a review across a clean merge of main, and voids them when main touches the reviewed file or the registry", async () => {
+    for (const [file, code, row] of [["src/other.ts", 0, "pass"], ["src/auth/login.ts", 3, "stale-head"], [".claude/surfaces.yml", 3, "stale-head"]] as const) {
+      const { d, head: at, base } = shop((x) => write(x, "src/auth/login.ts", "A\nb\nc\nd\ne\n"), (x) => write(x, "src/auth/login.ts", "a\nb\nc\nd\ne\n"));
+      git(d, "checkout", "-q", "main");
+      write(d, file, file === ".claude/surfaces.yml" ? `${readFileSync(join(d, file), "utf8")}\n# note\n` : "a\nb\nc\nd\nE\n");
+      git(d, "add", "--", file);
+      git(d, "commit", "-q", "-m", "on main");
+      const main = git(d, "rev-parse", "HEAD");
+      git(d, "update-ref", "refs/remotes/origin/main", main);
+      git(d, "checkout", "-q", "feat");
+      git(d, "merge", "-q", "--no-edit", "main");
+      const head = git(d, "rev-parse", "HEAD");
+      git(d, "checkout", "-q", "--detach", "main");
+      git(d, "merge", "-q", "--no-ff", "--no-edit", head);
+      store = {};
+      put("ABC-1", bound("plan-review", at));
+      put("ABC-1", reviewed(bound("adversarial-review", at), { dir: d, base, head: at, surface: "auth" }));
+      put("ABC-1", bound("posture-check", at));
+      put("ABC-1", signoff(at));
+      const r = await gateCi(d, event(head, main));
+      expect({ code: r.code, posture: r.out.includes(`posture-check\t${row}\tPASS\n`), signoff: r.out.includes(`door-signoff\t${row}\tPASS\n`), review: r.out.includes("adversarial-review\tpass\t") }, file).toEqual({ code, posture: true, signoff: true, review: code === 0 });
+    }
+  });
+
+  // admits: integration: the profile leg checks a review against the class list at the review's own commit, so an edit of that list among the gate notes passed there, and on a two-way merge no other leg asks.
+  it.each([["an adversarial-review with no merge", "adversarial-review", false, "thoughts/vocabulary/auth.md"], ["an adversarial-review after a clean merge of main", "adversarial-review", true, "thoughts/vocabulary/auth.md"], ["any other review report", "security-review", false, "thoughts/vocabulary/auth.md"], ["a review whose list only the report names", "adversarial-review", false, "thoughts/lists/own.md"], ["a review whose list only the report names, after a clean merge", "adversarial-review", true, "thoughts/lists/own.md"]] as const)("fails the profile leg once the branch edits the class list of %s", async (_, gate, merges, list) => {
+    bundle = { ...BUNDLE, profiles: { ci: [gate] } };
+    for (const [edit, code] of [["thoughts/note.md", 0], [list, 3]] as const) {
+      const { d, head: at, base } = shop(undefined, (x) => write(x, list, "## S1: one\n\n## S2: two\n"));
+      write(d, edit, "## S1: one\n");
+      git(d, "add", "--", edit);
+      git(d, "commit", "-q", "-m", "a note");
+      if (merges) {
+        git(d, "checkout", "-q", "main");
+        write(d, "src/other.ts", "y\n");
+        git(d, "add", "--", "src/other.ts");
+        git(d, "commit", "-q", "-m", "on main");
+        git(d, "checkout", "-q", "feat");
+        git(d, "merge", "-q", "--no-edit", "main");
+      }
+      const main = git(d, "rev-parse", "main");
+      git(d, "update-ref", "refs/remotes/origin/main", main);
+      store = {};
+      put("ABC-1", reviewed(bound(gate, at), { dir: d, base, head: at, surface: "auth", vocabulary: list }));
+      const r = await gateCi(d, event(git(d, "rev-parse", "HEAD"), main));
+      const row = r.out.split("\n").find((l) => l.startsWith(`${gate}\t`));
+      expect({ row, leg: r.out.includes(`@ci\tprofile\t${code === 0 ? "pass" : "fail"}\n`) }, edit).toEqual({ row: `${gate}\t${code === 0 ? "pass" : "drift"}\tPASS`, leg: true });
+    }
+  });
+
   // admits: integration: a hosted posture that turns both reviews off must neither pass the profile leg nor lower the unlock leg's bar on a tier-1 diff; only the routed legs together show it, observed at their rows.
   it("holds plan-review and the surface's review bar when the hosted posture sets both off on a registered surface", async () => {
     const policy = { profile_default: "ci", gates: { "plan-review": "off", "adversarial-review": "off" }, signoff: { "one-way": "human", "two-way": "self" } } as const;

@@ -21,7 +21,7 @@
  * Nothing found is `unresolved`, never a guess.
  */
 import { type GateArtifact, type GateReceipt } from "../../packages/gates-contract/src/index";
-import { type Git } from "./git";
+import { type CommitBound, type Git } from "./git";
 /** record's view of `path`: a `git` locator for a committed, pushed file in a hosted checkout, else an absolute `file`. */
 export declare function locateArtifact(g: Git, cwd: string, path: string, sha256: string): Promise<GateArtifact>;
 /**
@@ -91,9 +91,9 @@ export interface TargetHead {
  * Resolves `rev` (default HEAD) to a sha (and, when a merge-base with `base`, else the base recorded
  * for `pr`, else `origin/main` exists in the checkout, the sha256 of its diff to `rev`) for a review
  * report's `target.repo`, using the same repo lookup as `resolveArtifact`. When `reportHead` resolves
- * to an ancestor of `rev` with only `thoughts/` changed since, resolves to that recorded commit and
+ * to a commit `bind` holds to `rev` (default `commitBoundToHead`), resolves to that recorded commit and
  * its diff. Returns null when no checkout of `repo` is present. When the commit, `base`, merge-base,
  * or diff cannot be verified in the checkout (including option-shaped `rev` or `base`), fails closed
  * with `diffSha256: ""`, which no report matches.
  */
-export declare function resolveTargetHead(g: Git, cwd: string, repo: string, base?: string, rev?: string, reportHead?: string, pr?: number): Promise<TargetHead | null>;
+export declare function resolveTargetHead(g: Git, cwd: string, repo: string, base?: string, rev?: string, reportHead?: string, pr?: number, bind?: (top: string, recorded: string, head: string) => Promise<CommitBound>): Promise<TargetHead | null>;

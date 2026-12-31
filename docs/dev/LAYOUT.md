@@ -77,7 +77,7 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   the evidence burden and the surfaces a change crosses), tier-one.ts (whether a posture may turn a review off for the change), impact.ts (the class and doors a build computes from the change), shape.ts (the lines a zero-downtime,
                         #   first-contact or deployed receipt carries), actor.ts (who recorded it), store.ts (the endpoint); `ci`: ci.ts (the event,
                         #   the route, the GET-only fetch), ci-verb.ts (the verb and its legs), registry.ts (.claude/surfaces.yml read
-                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), contained.ts (the open pull requests a merge carries), ledger.ts (lock and budget
+                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), landing.ts (whether a receipt outlives a merge of the base), contained.ts (the open pull requests a merge carries), ledger.ts (lock and budget
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
                         #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
                         #   subcommands.ts (monotone, schema included by default and overridable; remediate composed through GateDefaults.subcommands) and
