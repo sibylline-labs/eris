@@ -21,7 +21,7 @@ eris socrates submit        --title <text> --statement <text> --source <url> [--
                             [--fragment <path>#L<x>[-L<y>]]... [--allow-redaction <class> --override-reason <text>] [--output json]
 eris socrates status        [--candidate <id>] [--output json]
 eris socrates resolve       <epic> [--amend <child>=<path>]... [--output json]
-eris socrates harmonize     [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates harmonize     [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--timeout <seconds>] [--output json]
 eris socrates revert        (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
 eris socrates discover      [--since <rev>] [--limit <n>] [--output json]
 eris socrates discover      --advance <rev> [--output json]
@@ -208,7 +208,7 @@ a run already started.
 ## `harmonize` and `revert`
 
 ```bash
-eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--timeout <seconds>] [--output json]
 eris socrates revert (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
 ```
 
@@ -223,6 +223,7 @@ Only an org admin may run `harmonize` or `revert`.
 | `--force` | `harmonize` | Apply clean entries immediately without waiting for the veto window |
 | `--filter-nfr-conflicts` | `harmonize` | Dismiss compliance-only NFR conflict cards during the sweep |
 | `--limit <n>` | `harmonize` | Maximum open Epics to scan in an org-wide sweep (`1`–`50`) |
+| `--timeout <seconds>` | `harmonize` | How long to wait for the sweep to answer (`1`–`900`, default `30`); the server may finish a sweep the CLI stopped waiting for |
 | `--candidate <id>` | `revert` | Candidate id to supersede (exclusive with `--entry`) |
 | `--entry <id>` | `revert` | Living-doc entry id to supersede (exclusive with `--candidate`; pass `--candidate` if ambiguous across projects) |
 | `--reason <text>` | `revert` | Optional reason recorded on the superseded entry and revert receipt (≤ 500 chars) |

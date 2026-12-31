@@ -174,7 +174,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates harmonize": {
         readonly summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)";
         readonly json: true;
-        readonly usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]";
+        readonly usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--timeout <seconds>]";
         readonly flags: readonly [{
             readonly name: "--epic";
             readonly takesValue: true;
@@ -193,6 +193,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "n";
             readonly summary: "Maximum open Epics to scan in an org-wide sweep (1-50)";
+        }, {
+            readonly name: "--timeout";
+            readonly takesValue: true;
+            readonly valueName: "seconds";
+            readonly summary: "How long to wait for the sweep to answer (1-900, default 30)";
         }];
     };
     readonly "socrates revert": {

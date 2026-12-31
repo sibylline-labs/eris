@@ -34,6 +34,7 @@ interface HarmonizeState {
 let server: ReturnType<typeof Bun.serve>;
 let harmonizeSettings: HarmonizeState | undefined;
 let harmonizeReply: Record<string, unknown>;
+let harmonizeDelayMs = 0;
 let revertStatus: "reverted" | "already_reverted";
 let revertReply: Record<string, unknown>;
 let detailReply: Record<string, unknown>;
@@ -80,6 +81,7 @@ beforeAll(() => {
         return envelope({ harmonize: harmonizeSettings, contract_version: "1.0.0" });
       }
       if (req.method === "POST" && path === "/v1/socrates/harmonize") {
+        await Bun.sleep(harmonizeDelayMs);
         return envelope(harmonizeReply);
       }
       if (req.method === "POST" && path === "/v1/socrates/revert") {
@@ -99,6 +101,7 @@ beforeEach(() => {
   requests.length = 0;
   refuse = undefined;
   rawAnswer = undefined;
+  harmonizeDelayMs = 0;
   harmonizeSettings = {
     auto_harmonize: true,
     veto_window_hours: 24,
@@ -328,6 +331,17 @@ describe("harmonize", () => {
     expect(JSON.parse(limited.stdout)).toEqual(harmonizeReply);
   });
 
+  // admits: boundary-io: a --timeout that is parsed but never reaches the request leaves the 30s deadline; only a delayed reply over HTTP shows it.
+  it("--timeout sets how long the sweep is waited for, and a timeout says how to wait longer", async () => {
+    harmonizeDelayMs = 1500;
+    const short = await drive(["harmonize", "--timeout", "1"]);
+    expect({ rc: short.rc, stdout: short.stdout, slug: short.slug }).toEqual({ rc: 1, stdout: "", slug: "socrates-unreachable" });
+    expect(short.stderr).toContain("no answer within 1s");
+    expect(short.stderr).toContain("--timeout <seconds>");
+
+    expect((await drive(["harmonize", "--timeout", "900"])).rc).toBe(0);
+  });
+
   // admits: boundary-io: verifies fail-closed CLI preflight and secret-scan protection with zero HTTP requests and secret absent from stderr.
   it("refuses contradictory --epic + --limit, invalid --limit, and secret-shaped --epic before sending", async () => {
     for (const [args, slug] of [
@@ -335,6 +349,8 @@ describe("harmonize", () => {
       [["--limit", "0"], "socrates-flag-required"],
       [["--limit", "51"], "socrates-flag-required"],
       [["--limit", "ten"], "socrates-flag-required"],
+      [["--timeout", "0"], "socrates-flag-required"],
+      [["--timeout", "901"], "socrates-flag-required"],
       [["--epic", "   "], "socrates-flag-required"],
       [["--epic", "x".repeat(129)], "socrates-flag-required"],
       [["--epic", GITHUB_TOKEN], "socrates-secret-detected"],

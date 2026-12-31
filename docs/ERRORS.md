@@ -1115,7 +1115,8 @@ entries (the `ERROR` line names the flag), and, with no list flag, when no
 active project or more than one has that name; nothing was written.
 `eris socrates settings harmonize` raises it when an `on|off` toggle or
 `--veto-hours` (`1`–`168`) is invalid; `eris socrates harmonize` raises it when
-`--epic` is combined with `--limit`, `--limit` is outside `1`–`50`, or `--epic`
+`--epic` is combined with `--limit`, `--limit` is outside `1`–`50`, `--timeout`
+is outside `1`–`900`, or `--epic`
 is blank or over 128 characters; `eris socrates revert` raises it when neither
 or both of `--candidate` and `--entry` are passed, or `--reason` exceeds 500
 characters; nothing was sent.
@@ -1333,7 +1334,9 @@ The request to the endpoint (`<url>/v1/socrates/submit`,
 `/v1/socrates/resolve`, `/v1/socrates/status`, or the `/v1/socrates/policy`
 fetch that `submit` makes when no policy is cached or the cached one is over an
 hour old, and `policy` makes always) did not complete: the host could
-not be reached, or no answer arrived within 30 seconds. The url is the one
+not be reached, or no answer arrived within 30 seconds (`eris socrates
+harmonize --timeout <seconds>` waits longer, and a sweep that timed out may
+still finish on the server). The url is the one
 `eris login` saved (or `ERIS_YAKS_URL`). Nothing is retried. Fix: check the
 url and the connection, then run the command again.
 
