@@ -509,8 +509,9 @@ these leave the receipt alone.
 
 The profile leg of `gate ci` holds review reports to less. Once the branch edits a class list or other governance file
 after a review, even to put it back and even under `thoughts/`, the report is no longer bound and reads `drift`. What
-the base changed since is seen there only through the report's freshness check. That leg binds no receipt without a
-report to the head, so a `posture-check` or `door-signoff` is judged by the unlock leg alone.
+the base changed since is seen there through the report's freshness check and, after a merge, the conditions above.
+That leg binds no receipt without a report to the head: a `posture-check` or `door-signoff` is held to it by the unlock
+leg alone, and only where the merge needs one.
 
 Not covered:
 
