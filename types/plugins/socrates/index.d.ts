@@ -171,8 +171,84 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: "Edit a Done child from a JSON file before it is written";
         }];
     };
+    readonly "socrates harmonize": {
+        readonly summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)";
+        readonly json: true;
+        readonly usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]";
+        readonly flags: readonly [{
+            readonly name: "--epic";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "Sweep only this review Epic (identifier or id)";
+        }, {
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: "Apply clean entries immediately without waiting for the veto window";
+        }, {
+            readonly name: "--filter-nfr-conflicts";
+            readonly takesValue: false;
+            readonly summary: "Dismiss compliance-only NFR conflict cards during the sweep";
+        }, {
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "Maximum open Epics to scan in an org-wide sweep (1-50)";
+        }];
+    };
+    readonly "socrates revert": {
+        readonly summary: "Supersede a previously applied living-doc entry and post a revert receipt (an org admin's)";
+        readonly json: true;
+        readonly usage: "(--candidate <id> | --entry <id>) [--reason <text>]";
+        readonly flags: readonly [{
+            readonly name: "--candidate";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "The candidate id to revert";
+        }, {
+            readonly name: "--entry";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "The living-doc entry id to revert (pass --candidate if ambiguous)";
+        }, {
+            readonly name: "--reason";
+            readonly takesValue: true;
+            readonly valueName: "text";
+            readonly summary: "Optional reason recorded on the superseded entry (<= 500 chars)";
+        }];
+    };
     readonly "socrates settings": {
-        readonly summary: "Read and change the org's Socrates settings (policy, enrolment, assets, health, usage, Canon, team)";
+        readonly summary: "Read and change the org's Socrates settings (policy, harmonize, enrolment, assets, health, usage, Canon, team)";
+    };
+    readonly "socrates settings harmonize": {
+        readonly summary: "Show or change opt-in auto-harmonize and end-condition escalation settings (an org admin's)";
+        readonly json: true;
+        readonly usage: "[--auto on|off] [--veto-hours <n>] [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]";
+        readonly flags: readonly [{
+            readonly name: "--auto";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Turn nightly exception-only auto-harmonize on or off";
+        }, {
+            readonly name: "--veto-hours";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "Hours a review Epic waits before clean entries auto-apply (1-168)";
+        }, {
+            readonly name: "--source-comment";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Comment on the source issue on an end-condition rejection";
+        }, {
+            readonly name: "--exception-card";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "File a needs-input Exception sub-issue on an end-condition rejection";
+        }, {
+            readonly name: "--operator-ask";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Raise an Operator Ask on an end-condition rejection";
+        }];
     };
     readonly "socrates settings team": {
         readonly summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)";

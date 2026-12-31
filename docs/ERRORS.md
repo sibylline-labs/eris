@@ -1089,9 +1089,11 @@ for the selected org is used, or set it to a token for that org.
 ### socrates-unknown-verb
 
 `eris socrates` was given a command it does not have. Fix: use `classify`,
-`consult`, `discover`, `policy`, `resolve`, `settings`, `status` or `submit`, or
-run `eris socrates --help`. For `eris socrates settings`, use `policy`,
-`enrolment`, `health`, `usage`, `canon` or `team`.
+`consult`, `discover`, `dream`, `enrol`, `evidence`, `export-review`,
+`harmonize`, `policy`, `resolve`, `revert`, `scope`, `settings`, `status` or
+`submit`, or run `eris socrates --help`. For `eris socrates settings`, use
+`policy`, `harmonize`, `enrolment`, `projects`, `assets`, `health`, `usage`,
+`detail`, `canon`, `team` or `teams`.
 
 ### socrates-flag-required
 
@@ -1111,6 +1113,12 @@ comment prints the command. `eris socrates settings assets` raises it when the
 project is missing, when a value does not fit its flag or a list is over 50
 entries (the `ERROR` line names the flag), and, with no list flag, when no
 active project or more than one has that name; nothing was written.
+`eris socrates settings harmonize` raises it when an `on|off` toggle or
+`--veto-hours` (`1`–`168`) is invalid; `eris socrates harmonize` raises it when
+`--epic` is combined with `--limit`, `--limit` is outside `1`–`50`, or `--epic`
+is blank or over 128 characters; `eris socrates revert` raises it when neither
+or both of `--candidate` and `--entry` are passed, or `--reason` exceeds 500
+characters; nothing was sent.
 
 ### socrates-amend-invalid
 
@@ -1170,7 +1178,8 @@ matched the title, statement, source, project,
 `--override-reason`, the `--hypothesis` (named `hypothesis`), an evidence
 entry's content or provenance (named `evidence.<n>` and `evidence.<n>.provenance`),
 or a string in the request body just before it was sent (for `resolve`, the
-Epic; for `status`, `--candidate`).
+Epic; for `status`, `--candidate`; for `harmonize`, `--epic`; for `revert`,
+`--candidate`, `--entry` or `--reason`).
 The `ERROR` line names the field and the rule id, never the text. Nothing was
 sent. This check cannot be overridden: `--allow-redaction` does not reach it.
 Fix: remove the secret from the named field and run the command again.
@@ -1413,7 +1422,11 @@ command again. For `settings projects`, a 403 means only an org admin may list t
 the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
 that id (the `fix:` line names the command that lists the ids). For `settings assets`, a 403 means only an org
 admin may bind a project's assets, and a 404 that the project is not enrolled (the detail lists those that are)
-or that the server does not serve the route yet. For `scope`, a 404 means the latter. For `enrol` (and `settings enrolment <project>`) a 403 means
+or that the server does not serve the route yet. For `settings harmonize`, `harmonize` and `revert`, a 403
+`admin_required` means only an org admin may run them, and a 404 means the Epic or candidate was not found
+(or the server does not serve the route yet). For `revert`, a 409 `socrates_entry_ambiguous` means multiple
+entries share that entry id (pass `--candidate <id>` to disambiguate), and a 409 `socrates_revert_canon_refused`
+means Canon entries cannot be reverted here. For `scope`, a 404 means the server does not serve the route yet. For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409
@@ -1467,9 +1480,9 @@ run the command again with one candidate's id. `--output json` prints
 
 The endpoint's answer was neither a receipt nor a problem+json error
 (a proxy page, an outage, a different service), or it was a receipt with a
-non-2xx status. Nothing in it is trusted. For `resolve`, such an answer with
-HTTP 404 means the endpoint does not serve `/v1/socrates/resolve`: the server
-predates the route (likewise `status` and `/v1/socrates/status`). `status
+non-2xx status. Nothing in it is trusted. For `resolve`, `harmonize`, `revert` and
+`settings harmonize`, such an answer with HTTP 404 or 405 means the endpoint does
+not serve that route: the server predates it (likewise `status` and `/v1/socrates/status`). `status
 --candidate <id>` also raises it for an answer that holds no state for that
 candidate, or another candidate's: an older server ignores the query and
 answers for the org. Fix: check the url points at a Socrates endpoint, or
