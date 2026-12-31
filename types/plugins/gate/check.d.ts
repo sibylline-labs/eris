@@ -132,6 +132,8 @@ export interface Latest {
     readonly version: "v1" | "v2";
     readonly at: string;
     readonly id?: string | undefined;
+    /** The receipt's row in the issue's listing, which is its index in `issueReceipts`: it orders receipts the store gave one time. */
+    readonly row?: number | undefined;
 }
 export interface Judged {
     readonly status: GateStatus;

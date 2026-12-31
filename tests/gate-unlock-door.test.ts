@@ -152,8 +152,10 @@ const LOCKIN = () =>
   `active: lock\n\n## lock\nLock\n- Ceiling.\n\`\`\`yaml\npolicy:\n  signoff: { one-way: human, two-way: human }\n  ceilings:\n    all: ${HUMAN_BEFORE}\n\`\`\`\n`;
 
 const at = () => new Date(Date.UTC(2026, 10, 20, 8, 0, clock++)).toISOString();
+/** The store time a test gives a payload, so two can share one; undefined: the next second. */
+let tieAt: (payload: unknown) => string | undefined = () => undefined;
 const put = (issue: string, payload: Record<string, unknown>) => {
-  (store[issue] ??= []).push({ comment_id: `c-${clock}`, created_at: at(), marker_version: "v2", payload });
+  (store[issue] ??= []).push({ comment_id: `c-${clock}`, created_at: tieAt(payload) ?? at(), marker_version: "v2", payload });
 };
 
 const line = (content: string) => ({ kind: "text" as const, content, sha256: sha256Hex(content) });
@@ -1795,6 +1797,18 @@ ${extra}    one_way_unlock:
     const settledFirst = await r.judge([human, blocked, r.second]);
     expect(settledFirst.rc).toBe(3);
     expect(settledFirst.stderr).toContain("is BLOCKING with no finding elsewhere to explain it");
+    // At one store time the listing's row decides, as it does for the latest receipt.
+    const tied = async (reviews: Record<string, unknown>[]) => {
+      const time = at();
+      tieAt = (payload) => (payload === human || payload === blocked ? time : undefined);
+      try {
+        return await r.judge(reviews);
+      } finally {
+        tieAt = () => undefined;
+      }
+    };
+    expect((await tied([blocked, human, r.second])).rc).toBe(0);
+    expect((await tied([human, blocked, r.second])).stderr).toContain("is BLOCKING with no finding elsewhere to explain it");
     // A report its reviewer did not record settles nothing, whoever endorsed it.
     const e = refuted("src/billing/pay.ts");
     const report = { ...e.report, reviewer: { ...e.report.reviewer, actor: "second@example.com" } };

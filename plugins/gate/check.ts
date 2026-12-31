@@ -221,6 +221,8 @@ export interface Latest {
   readonly version: "v1" | "v2";
   readonly at: string;
   readonly id?: string | undefined;
+  /** The receipt's row in the issue's listing, which is its index in `issueReceipts`: it orders receipts the store gave one time. */
+  readonly row?: number | undefined;
 }
 
 export interface Judged {
@@ -499,10 +501,11 @@ export async function openFindings(c: Checking, latest: Latest, report: GateRevi
     (repo === undefined || report.target.repo.toLowerCase() === repo.toLowerCase());
   const openBy = ({ known, ...rules }: Endorsement) => report.findings.filter((f) => countsOpen(f, report, known, rules));
   const recorded = parseTimestampNs(latest.at);
-  // A receipt whose time does not parse is kept: an endorsement more can only leave a block unexplained.
-  const earlier = (c.input.issueReceipts ?? []).filter((r) => {
+  // By time, then row, as the latest receipt is picked. One that cannot be ordered is kept: an endorsement more can only leave a block unexplained.
+  const earlier = (c.input.issueReceipts ?? []).filter((r, row) => {
     const at = parseTimestampNs(c.input.receiptAt?.get(r) ?? "");
-    return at === null || recorded === null || at <= recorded;
+    if (at === null || recorded === null) return true;
+    return at < recorded || (at === recorded && row <= (latest.row ?? Infinity));
   });
   const unsettled = report.findings.filter((f) => f.status !== "fixed" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity));
   return { now: admissible ? openBy(await endorsementOf(c, latest)) : unsettled, then: openBy(await endorsementOf(c, latest, earlier)) };

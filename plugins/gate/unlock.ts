@@ -611,7 +611,7 @@ function gateHistory(issue: string, gate: string, receipts: ReadonlyArray<Listed
     .map((c, idx) => ({ idx, d: unwrap(decodeListedReceipt(c, issue)) }))
     .filter(({ d }) => d.receipt.issue === issue && d.receipt.gate === gate)
     .sort((a, b) => (a.d.atNs > b.d.atNs ? -1 : a.d.atNs < b.d.atNs ? 1 : b.idx - a.idx))
-    .map(({ d }) => ({ receipt: d.receipt, version: d.version, at: d.at, id: d.id }));
+    .map(({ d, idx }) => ({ receipt: d.receipt, version: d.version, at: d.at, id: d.id, row: idx }));
 }
 
 /** `issue`'s receipts that propose a user-impact class, oldest first by UTC epoch ns (`effectiveClass` folds them in order); fails closed on undecodable rows or unparseable timestamps. */
