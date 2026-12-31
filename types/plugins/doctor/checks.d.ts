@@ -4,7 +4,8 @@
  *     thrash, and project scaffolding checks over local Claude transcripts.
  *   - `install.*` (scope: `"machine"`): env overrides and `~/.eris/yaks.json`
  *     permissions (quietly local-only when the user has never signed in).
- *   - `identity.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
+ *   - `loop.capacity` (scope: `"machine"`): this machine's loops against its cap, and each Rex host's.
+ *   - `identity.*`, `bus.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
  *     signed in or inside an `eris.yaml` repo.
  */
 import * as Effect from "effect/Effect";

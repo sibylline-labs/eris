@@ -29,8 +29,8 @@ export default definePlugin({
     bus: { impl: "ts", summary: "The machine's event bus: run the hub client, subscribe or unwatch a session's subjects, ack an event, list a session's pending events, bind or register a session on the channel, pause or resume a session that moves between machines, list the hub's machines and recent events, mint a sandbox lease, send a channel message, list the live channel sessions, show the daemon, serve a Claude Code channel" },
     "bus run": {
       summary: "Run the machine's bus daemon (one per bus directory; exit 0 when one already runs)",
-      flags: [b("--detach", "Start the daemon in the background, owned by no terminal"), b("--replace", "Take over from the running daemon")],
-      usage: "[--detach] [--replace]",
+      flags: [b("--detach", "Start the daemon in the background, owned by no terminal"), b("--replace", "Take over from the running daemon"), b("--new-machine-id", "Take over with a new machine id, for a machine copied from another")],
+      usage: "[--detach] [--replace] [--new-machine-id]",
     },
     "bus status": {
       summary: "Show the running bus daemon: pid, version, uptime, hub connection, sessions and patterns",
@@ -172,6 +172,18 @@ export default definePlugin({
       ],
       pos: ["text?"],
       usage: "--repo <owner/name> --title <title> [--id <publish id>] [--active-within <dur>] [<text>]",
+    },
+    "bus notice": {
+      summary: "Emit one content-free host.notice event (host:notice:<topic>/<host> + host:machine:<host>) onto the org's bus; prints <delivery_id>",
+      json: true,
+      flags: [
+        v("--action", "emitted (default) or cleared", "emitted|cleared"),
+        v("--tag", "Bounded signal slug (e.g. gcloud-auth, horsemen-updated)", "slug"),
+        v("--source", "Bounded emitter slug (e.g. ares, horsemen, operator)", "slug"),
+        v("--id", "Caller dedupe id (default: a new UUID)", "delivery-id"),
+      ],
+      pos: ["target?"],
+      usage: "<topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <delivery-id>]",
     },
     "bus roster": {
       summary: "Print the org's live channel sessions as the hub last pushed them to the bus daemon (never starts one); --active-within keeps those active within a window",

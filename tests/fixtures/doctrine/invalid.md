@@ -11,4 +11,6 @@ policy:
     U2: [revert-path]
   lifts:
     U3: R2
+  ask:
+    mode: muted
 ```

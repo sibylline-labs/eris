@@ -1037,6 +1037,14 @@ A `WARN`, exit 0: `ERIS_YAKS_TOKEN` is set, and it wins over the token in
 `eris login` (or still has one after `eris logout`). Fix: unset
 `ERIS_YAKS_TOKEN` to use the file's token.
 
+### logout-not-revoked
+
+A `WARN`, exit 0: `eris logout` removed the token from `~/.eris/yaks.json` but
+could not confirm the endpoint revoked it. The line says why: no answer, a
+refusal, or an endpoint without the revoke route. Unless the revoke did land, the
+token stays valid. Fix: sign in again and run `eris tokens revoke <id>` (ids from
+`eris tokens ls`), or revoke it on the dashboard under Settings > API Tokens.
+
 ### login-org-differs
 
 A `WARN`, exit 0. The token `eris login` just wrote is for a different org
@@ -1053,22 +1061,23 @@ to the org you expected, then run `eris login --org <id>` again. Exit 1.
 
 ### org-not-signed-in
 
-This directory selects an org (`ERIS_ORG`, or `repo.org` in the nearest
-`eris.yaml` that names one), but `~/.eris/yaks.json` holds no token for it.
-Nothing was sent: the default org's token is never used in its place. Fix:
-run `eris login`, and approve the code while the browser is signed in to that
-org. `eris whoami` shows which org is selected and why.
+This directory selects an org (`ERIS_ORG`, or `repo.tracker_org` / `repo.org` in
+the nearest `eris.yaml` that names one), but `~/.eris/yaks.json` holds no token
+for it. Nothing was sent: the default org's token is never used in its place.
+Fix: run `eris login`, and approve the code while the browser is signed in to
+that org. `eris whoami` shows which org is selected and why.
 
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or an
-`eris.yaml` between this directory and the checkout root cannot be read or
-parsed, or a `.git` on that walk cannot be inspected (so whether the checkout
-root was reached is unknown). A broken manifest might be the one that selects an
-org, so it is never skipped. Fix: correct the id or the manifest, make the named
-`.git` readable, or remove the selector.
+Either `ERIS_ORG`, `repo.org`, or `repo.tracker_org` in an `eris.config.ts` or
+`eris.yaml`, is not an org id (26 uppercase Crockford base32 characters, the id
+`eris whoami` prints), or a manifest between this directory and the checkout
+root cannot be read or parsed, or one directory holds both files, or a `.git` on
+that walk cannot be inspected (so whether the checkout root was reached is
+unknown). A broken manifest might be the one that selects an org, so it is never
+skipped. Fix: correct the id or the manifest, make the named `.git` readable,
+or remove the selector.
 
 ### org-token-mismatch
 
@@ -1080,9 +1089,11 @@ for the selected org is used, or set it to a token for that org.
 ### socrates-unknown-verb
 
 `eris socrates` was given a command it does not have. Fix: use `classify`,
-`consult`, `discover`, `policy`, `resolve`, `settings`, `status` or `submit`, or
-run `eris socrates --help`. For `eris socrates settings`, use `policy`,
-`enrolment`, `health`, `usage`, `canon` or `team`.
+`consult`, `discover`, `dream`, `enrol`, `evidence`, `export-review`,
+`harmonize`, `policy`, `resolve`, `revert`, `scope`, `settings`, `status` or
+`submit`, or run `eris socrates --help`. For `eris socrates settings`, use
+`policy`, `harmonize`, `enrolment`, `projects`, `assets`, `health`, `usage`,
+`detail`, `canon`, `team` or `teams`.
 
 ### socrates-flag-required
 
@@ -1098,7 +1109,16 @@ everything inside it or drop it, and when `submit --override` is given without
 characters. `eris socrates resolve` raises it when the
 Epic is missing or is not an identifier (blank, or over 200 characters);
 nothing was sent. Fix: pass the Epic's identifier, as the Epic's Socrates
-comment prints the command.
+comment prints the command. `eris socrates settings assets` raises it when the
+project is missing, when a value does not fit its flag or a list is over 50
+entries (the `ERROR` line names the flag), and, with no list flag, when no
+active project or more than one has that name; nothing was written.
+`eris socrates settings harmonize` raises it when an `on|off` toggle or
+`--veto-hours` (`1`–`168`) is invalid; `eris socrates harmonize` raises it when
+`--epic` is combined with `--limit`, `--limit` is outside `1`–`50`, or `--epic`
+is blank or over 128 characters; `eris socrates revert` raises it when neither
+or both of `--candidate` and `--entry` are passed, or `--reason` exceeds 500
+characters; nothing was sent.
 
 ### socrates-amend-invalid
 
@@ -1158,7 +1178,8 @@ matched the title, statement, source, project,
 `--override-reason`, the `--hypothesis` (named `hypothesis`), an evidence
 entry's content or provenance (named `evidence.<n>` and `evidence.<n>.provenance`),
 or a string in the request body just before it was sent (for `resolve`, the
-Epic; for `status`, `--candidate`).
+Epic; for `status`, `--candidate`; for `harmonize`, `--epic`; for `revert`,
+`--candidate`, `--entry` or `--reason`).
 The `ERROR` line names the field and the rule id, never the text. Nothing was
 sent. This check cannot be overridden: `--allow-redaction` does not reach it.
 Fix: remove the secret from the named field and run the command again.
@@ -1273,12 +1294,15 @@ Fix: none needed; run
 
 ### socrates-repo-policy-invalid
 
-The nearest `eris.yaml` sets a `socrates` block that a repo may not set. A
-repo's layer can only make the org's policy stricter, so `socrates` holds only
-`policy`, and `policy` only these keys:
+The nearest `eris.yaml` or `eris.config.ts` sets a `socrates` block that a repo
+may not set. The block holds only `project`, `surfaces` and `policy`. A repo's
+policy layer can only make the org's policy stricter, so `policy` holds only
+these keys:
 
 ```yaml
 socrates:
+  project: Platform       # the enrolled project's Linear name or id
+  surfaces: [docs, mcp]   # at most 50 kinds: lowercase letters, digits, hyphens
   policy:
     threshold: 5          # a number >= 0, at least the org's threshold
     gates:
@@ -1338,7 +1362,8 @@ prints, which reads that run and starts no other.
 ### socrates-export-drifted
 
 `eris socrates export-review --check --out <path>` found the file out of step
-with Canon and the project's Load-Bearing Decisions: its `socrates-review`
+with Canon and the project's Load-Bearing Decisions (or with the project's
+public Load-Bearing Decisions when `--public` is passed): its `socrates-review`
 block differs from the one compiled now, the file has no block, or it is
 missing. Nothing was written. Fix: run the same command without `--check` and
 commit the file it writes.
@@ -1395,7 +1420,13 @@ team is not one of the project's teams (the detail lists them). For
 policy change means it was saved by someone else since it was read: run the
 command again. For `settings projects`, a 403 means only an org admin may list them, and a 409 that
 the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
-that id (the `fix:` line names the command that lists the ids). For `enrol` (and `settings enrolment <project>`) a 403 means
+that id (the `fix:` line names the command that lists the ids). For `settings assets`, a 403 means only an org
+admin may bind a project's assets, and a 404 that the project is not enrolled (the detail lists those that are)
+or that the server does not serve the route yet. For `settings harmonize`, `harmonize` and `revert`, a 403
+`admin_required` means only an org admin may run them, and a 404 means the Epic or candidate was not found
+(or the server does not serve the route yet). For `revert`, a 409 `socrates_entry_ambiguous` means multiple
+entries share that entry id (pass `--candidate <id>` to disambiguate), and a 409 `socrates_revert_canon_refused`
+means Canon entries cannot be reverted here. For `scope`, a 404 means the server does not serve the route yet. For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409
@@ -1413,12 +1444,12 @@ because the endpoint said the org does not have it (HTTP 404, or 409 for a
 Canon doc nobody has chosen), and went on with the others. `eris socrates
 export-review` emits the same warning when the project's `lbd` doc returns HTTP
 404 `socrates_doc_not_found` (a stub-enrolled project with no Load-Bearing
-Decisions doc in Linear yet), and exports Canon alone with
-`### Load-bearing decisions` set to `(none)`. The line names the doc and the
-refusal, and the settings link when the endpoint sent one. Fix: open the link
-or create the doc in Linear; a brief that read nothing, or an `export-review`
-missing Canon or hitting any other refusal, fails with `socrates-refused`
-instead.
+Decisions doc in Linear yet), and exports Canon alone (or an empty
+project-decisions block under `--public`) with `### Load-bearing decisions` set
+to `(none)`. The line names the doc and the refusal, and the settings link when
+the endpoint sent one. Fix: open the link or create the doc in Linear; a brief
+that read nothing, or an `export-review` missing Canon in private mode or
+hitting any other refusal, fails with `socrates-refused` instead.
 
 ### socrates-canon-leg-unset
 
@@ -1449,9 +1480,9 @@ run the command again with one candidate's id. `--output json` prints
 
 The endpoint's answer was neither a receipt nor a problem+json error
 (a proxy page, an outage, a different service), or it was a receipt with a
-non-2xx status. Nothing in it is trusted. For `resolve`, such an answer with
-HTTP 404 means the endpoint does not serve `/v1/socrates/resolve`: the server
-predates the route (likewise `status` and `/v1/socrates/status`). `status
+non-2xx status. Nothing in it is trusted. For `resolve`, `harmonize`, `revert` and
+`settings harmonize`, such an answer with HTTP 404 or 405 means the endpoint does
+not serve that route: the server predates it (likewise `status` and `/v1/socrates/status`). `status
 --candidate <id>` also raises it for an answer that holds no state for that
 candidate, or another candidate's: an older server ignores the query and
 answers for the org. Fix: check the url points at a Socrates endpoint, or
@@ -1779,9 +1810,12 @@ the verb prints one `WARN` naming `eris doctrine pull` instead. Exit 3.
 
 ### linear-issue-not-found
 
-The gateway's tracker connection has no issue with this key visible to your org (HTTP 404
-`issue_not_found`) on a receipt read or write. Check the issue key and that the issue is not archived.
-Exit 3.
+The gateway's tracker connection has no issue with this key visible to the
+queried org (HTTP 404 `issue_not_found`) on a receipt or tracker read or write;
+when the bearer carries an org id prefix, the error names that org. Check the
+issue key and that the issue is not archived; when the repo's issues live in a
+different org from `repo.org`, set `repo.tracker_org` in `eris.yaml` (or
+`ERIS_ORG=<org id>`). Exit 3.
 
 ### linear-rate-limited
 
@@ -1818,7 +1852,9 @@ An `eris loop` operand was refused before anything was claimed, requested or spa
 `/`, `\` or `..`, an issue that is not a key, a `--cwd` that is relative, missing or `$HOME`, a missing
 `--model`, an invalid `--multiplexer` or `--rex-session`, a `--context` or `--prompt` over 1,024
 characters, a blank or oversized hand-back, a loop body off its caps, `loop open` on a non-attachable
-headless session with no Rex coordinates, `loop close-ui <ref>` on a PTY-hosted session whose UI
+headless session with no Rex coordinates or on a cloud run that is not running, `loop resume` on a cloud
+run, an operand `--host demeter` cannot honour (another `--runtime` than `opencode`, a checkout that is not
+on github.com, a Rex or wake flag) or `--budget-usd` without it, `loop close-ui <ref>` on a PTY-hosted session whose UI
 cannot be closed without stopping the session, or the `claude` CLI not on PATH. The block names the
 operand. Correct it and re-run (`eris loop <command> --help`). Exit 2.
 
@@ -1837,6 +1873,18 @@ no attach command; or a `rex` control call (`session.create`, `session.new_windo
 `block close`, `focus`, `do session.select`) failed. A launch that had claimed the issue released the
 claim (`aborted`, the reason as its body) before failing. Fix what the detail names (the runtime CLI,
 Rex server or app, the working directory) and re-run. Exit 1.
+
+With `--host`, it also means the launch was sent and its result never came back, or could not be read. A loop
+may then be running on the host and holding the claim, and the block says so: look at the terminal it names
+and at `eris loop status` on the host before you relaunch. The same holds for a `status`, `open`, `resume`,
+`stop` or `reap` that ran on another host: the block says what may have happened, and the pointer is kept.
+
+With `--host demeter`, it means the start was sent and its answer never came back or could not be read: a cloud
+run may have started and be spending. The claim was released. Run the same launch again, with no `--force`: it
+repeats the start under the same key, so it takes over that run if there is one and never starts a second. It is
+also raised when the repeat finds that the earlier run has already ended, in which case the next launch starts a
+new one, and when `stop` was answered but the run is still at work, in which case the claim is kept
+([LOOP.md](LOOP.md#cloud-runs)).
 
 ### loop-hand-back-failed
 
@@ -1879,6 +1927,40 @@ or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
 and run it again. A distribution can add rules of its own ([LOOP.md](LOOP.md#distribution-seams)); when
 one of them fails, the line says the scan could not run: fix that rule, or update that build. Exit 2.
+
+### loop-hosts-invalid
+
+`~/.eris/hosts.json`, which holds the loop cap of each machine, cannot be read or is not in the shape
+[LOOP.md](LOOP.md#capacity) shows. `eris loop capacity`, and a launch with `--host auto` or `--max-loops`, refuse rather
+than guess a cap. Nothing was claimed or started. Correct the file, or remove it for the default cap. Exit 3.
+
+### loop-no-capacity
+
+No machine can take the loop, so nothing was claimed or started. From `eris loop launch --host auto`, the `ERROR` line
+gives the reason for this machine and each Rex host: it is at its cap, its memory pressure is critical, it could not be
+reached, it has no checkout of the repo, or it cannot run the runtime. From a launch with `--max-loops`, the one machine
+named is full. Wait for a loop to finish, end finished ones with `eris loop reap`, raise `max_loops` in
+`~/.eris/hosts.json`, or name a host with `--host`, which has no cap. Exit 3.
+
+### loop-host-unknown
+
+A label that `rex hosts list` does not print: the one `eris loop launch --host` or `reap --host` was given, or
+the host a loop was launched on, since removed or renamed. The label is checked against that list and never
+dialled as a network address. Nothing was changed on either machine. Pass a listed label (any case), or add the
+host with `rex hosts add <label> <endpoint>`. Exit 2.
+
+### loop-host-unusable
+
+The Rex host an `eris loop` verb needs cannot be used: the one `launch --host` or `reap --host` named, or the
+one the loop a `<ref>` names was launched on. The `rex` CLI is not on PATH here, `rex hosts` failed, the host is
+down or not reachable from here, its address now answers as another machine, its Rex server is older than
+`1.0.0`, it has no `eris` on its login shell's PATH, its eris is too old to know a flag or verb it was passed, or it no
+longer has the checkout the loop was launched in. The block says which. Nothing was changed on either machine
+or in the tracker, and whether the loop still runs is unknown. Fix that on the machine it names and re-run.
+
+`eris loop reap --host all` also ends with it when some hosts were not swept: the lines for the others were
+printed first, and a `WARN` says why for each. `demeter` among them, or with `--host demeter`, means at least one
+cloud run could not be asked about, so it and its claim were kept. Exit 3.
 
 ### loop-stack-on-unresolved
 
@@ -2015,7 +2097,7 @@ passkey mandate for the door with `--mandate <handle>`. Exit 3.
 grant that is not exactly `doctrine:<posture>`, has no `--doctrine` file, or names a posture that is
 not the active one or does not set the gate `off` (the block names the doctrine's sha256 it judged
 and, when the active posture does turn the gate off, the exact flags it accepts); or a `repo` grant
-that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root `eris.yaml`.
+that is not exactly `repo:no-eris-yaml` on `define-future` in a git repo with no root manifest.
 Run the gate, or skip it on a human grant (`--authorized '<name> asked: <request>'`). Nothing was
 sent. Exit 3.
 
@@ -2037,8 +2119,9 @@ it is a comment on this issue (`eris gate record` printed it). Exit 3.
 ### gate-check-failed
 
 At least one gate `eris gate check` judged does not pass: a row reads `missing`, `bad-digest`,
-`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `unauthorized-skip`, `doctrine-stale`
-or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
+`blocking`, `incomplete`, `review-stale`, `unresolved`, `drift`, `other-branch` (a `final-gates` receipt
+recorded for another branch of the issue, [GATE.md](GATE.md#one-issue-several-pull-requests)),
+`unauthorized-skip`, `doctrine-stale` or `forbidden`, the `burden` row reads `unmet`, a `deployed` check on a declared ingress has no passing
 `first-contact`, `@impact` reads `refused`, `below` or `undeclared`, `@parity` reads `undeclared`,
 the user-impact floor is `unmet` (including a missing, skipped, or incomplete `parity` receipt when
 an active `replaces:` target is declared) or `unclassified`, a
@@ -2062,7 +2145,7 @@ non-empty list of evidence kinds (`text`, `log`, `test-run`, `e2e`, `screenshot`
 
 `eris gate check --burden` could not say which surfaces the change crosses: the directory is not in a
 git checkout, `--base` names no commit or shares no history with HEAD, git could not list the
-changes, the checkout has no root `eris.yaml`, the root opts nothing into discovery
+changes, the checkout has no root manifest, the root opts nothing into discovery
 (`discover.language` + `discover.paths`) or its discover block cannot be read, or the estate has leaf
 `eris.yaml` files under the root (this build resolves surfaces from the root's claims only, so a
 leaf's narrower claim could own a changed path). Exit 3.
@@ -2070,7 +2153,7 @@ leaf's narrower claim could own a changed path). Exit 3.
 ### gate-frontend-unresolved
 
 `eris gate check` could not say whether the change touches a frontend root, which decides whether the
-floor's `e2e` row needs a browser run: the root `eris.yaml` cannot be read or is not YAML,
+floor's `e2e` row needs a browser run: the root manifest cannot be read or is not YAML,
 `repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
 roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
 commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
@@ -2120,7 +2203,7 @@ Exit 3.
 ### gate-monotone-wider
 
 `eris gate ci`'s monotone leg found that the `.claude/surfaces.yml` diff, a surface vocabulary, a
-registered review skill or a ratchet file the root `eris.yaml` declares widens the surface bar on at
+registered review skill or a ratchet file the root manifest declares widens the surface bar on at
 least one dimension; the `@monotone` rows name
 each. The issue's latest `surface-widen` receipt is missing, does not pass, carries no human
 `--authorized` grant (a `doctrine:` grant never approves a widening), or its artifact lacks one of the
@@ -2138,7 +2221,7 @@ changes or read a file at the merge-base. Check out the PR with `fetch-depth: 0`
 ### gate-ratchet-invalid
 
 `eris gate ci`'s monotone leg could not read a ratchet as declared, so it fails closed rather than read
-it as unchanged: the root `eris.yaml` on one side is not YAML or is a symlink; its `ratchets:` is not a
+it as unchanged: the root manifest on one side is not YAML or is a symlink; its `ratchets:` is not a
 list of unique repo-relative file paths (no absolute path, `.` or `..` segment); a declared file is not
 JSON or is a symlink; or a file declared on both sides exists on neither. The failure names the file
 and the side (`merge-base` or `working tree`). Fix the file, or list only existing files under
@@ -2153,7 +2236,9 @@ reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or do
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
-announcement names this head; the surface is locked; or the diff touches a governance file (the
+announcement names this head; the surface is locked; another open pull request owns commits in the diff
+(an `@contains` row), or which ones do is not known
+([GATE.md](GATE.md#other-open-pull-requests-in-the-diff)); or the diff touches a governance file (the
 registry, a registered vocabulary or review skill) without committed `HEAD` being strictly tighter
 with no uncommitted governance edits (any `wider` row across every scope, zero `tighter` governance
 rows on `surface`, `vocabulary`, or `review-skill`, a `review-skill` `entry` registration, a newly
@@ -2191,6 +2276,9 @@ head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or c
 a door neither side of the change declares. A link nobody can check is never read as no link: fix
 the link, or run the build that reads the estate's doors
 ([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.
+
+`--pr <N>` raises it when `gh` cannot read that pull request, when its head is not the one checked out, or, on a merge, when
+`--base` does not leave the branch it targets where the head does: pass `--base origin/<branch>`, or fetch that branch. Exit 3.
 
 ### gate-linear-review-gh
 
@@ -2735,6 +2823,40 @@ newer eris wrote it. Nothing was migrated. Exit status 3. Fix: upgrade eris
 store mints a new machine id, and the hub starts a new machine's cursor at the
 head, so events the old store had not acked are not pushed again.
 
+### bus-store-unwritable
+
+`eris bus run` could not write a pushed event to `bus.sqlite`. An event is acked
+only once it is stored, so none arrive until the store takes one. The daemon stays
+up and tries again, waiting longer each time up to 30 s, and goes back to normal on
+its own once a write lands. `eris bus status` shows the code and since when, the
+other bus verbs warn, and `bus.log` has a `bus.store_failed {seq, error, code}`
+line per try. Not a failure block: those commands keep their exit status. Fix, by
+code:
+
+| Code | Fix |
+|---|---|
+| `SQLITE_FULL` | Free disk space on the volume that holds `bus.sqlite` |
+| `SQLITE_READONLY`, `SQLITE_CANTOPEN`, `SQLITE_PERM` | Make `bus.sqlite` and its directory yours to write (`ls -l ~/.eris/bus.sqlite*`) |
+| `SQLITE_BUSY`, `SQLITE_LOCKED` | Close whatever else has the file open (`lsof ~/.eris/bus.sqlite`) |
+| `SQLITE_CORRUPT`, `SQLITE_NOTADB` | Stop the daemon (`kill <pid>`, the `pid` in `eris bus status`) and wait for it to exit, move `bus.sqlite`, `bus.sqlite-wal` and `bus.sqlite-shm` aside together, then run `eris bus run --detach` |
+| anything else (`SQLITE_IOERR`, …) | Check the disk and the permissions |
+
+A fresh store is a new machine to the hub, whose cursor starts at the head, so
+events the old store had not acked are not pushed again. Never move the files while
+a daemon runs: it still holds them open.
+
+### bus-machine-duplicate
+
+Another machine connects to the bus with this machine's id, usually because one was
+restored from a backup of the other or cloned from its disk. The hub keeps one
+socket per machine id, so each daemon replaces the other's and both miss events.
+The daemon reports it after three replacements within a minute, then waits longer
+between reconnects, up to 30 s. `eris bus status` shows it with since when,
+`eris doctor` fails `bus.machine-id`, the other bus verbs warn, and `bus.log` has one
+`bus.hub_contested` line. Not a failure block. Fix: on one of the two machines, the copy by preference, run
+`eris bus run --new-machine-id --detach`. See
+[Two machines, one id](BUS.md#two-machines-one-id).
+
 ### bus-hub-refused
 
 The gateway refused `eris bus run`'s hub upgrade with a 401 or 403 (the
@@ -2871,7 +2993,7 @@ Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 
 ### demeter-version-conflict
 
-`eris demeter triggers update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
+`eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
 
 Fix: Run the same command again. It reads the record as it is now and prints the change against that.
 
@@ -2902,10 +3024,11 @@ finishes; it then reports the open round as `pending`.
 
 ### gates-init-eris-yaml-invalid
 
-`eris gates init` found an `eris.yaml` it cannot add `repo.org` to without
-rewriting it: the file is not valid YAML, its top level is not a mapping, or its
-`repo` key is not a mapping. Exit status 3, nothing written. Fix: repair
-`eris.yaml` (or move it aside so a minimal one is created), then run again.
+`eris gates init` found a manifest (`eris.config.ts` or `eris.yaml`) it cannot add `repo.org` to without
+rewriting it: the file does not parse, its top level is not a mapping, its
+`repo` key is not a mapping, both files exist, or it is an `eris.config.ts` that names no
+`repo.org` (eris does not edit TypeScript). Exit status 3, nothing written. Fix: repair the
+file, or add the `repo.org` line the message prints, then run again.
 
 ### gates-init-not-a-repo
 
@@ -2981,7 +3104,7 @@ was opened, or request again. See [MANDATE.md](MANDATE.md#request).
 
 ### mandate-contract-mismatch
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the Mandate API answered with an unexpected HTTP status or a
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the Mandate API answered with an unexpected HTTP status or a
 body `mandate-contract/v1` does not describe, or with a body that carried a mandate
 bearer (a handle or claim token) it was not built to return; nothing is printed.
 Exit status 3. Fix: update eris (`eris update`); if it persists, the service and this
@@ -3003,7 +3126,7 @@ before anything is sent. Exit status 3. Fix: run `eris mandate revoke
 
 ### mandate-rate-limited
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway rate-limited the call (HTTP 429). These verbs never retry,
 so no second use can be spent. Exit
 status 3. Fix: wait for the `Retry-After` window named in the error and re-run.
 See [MANDATE.md](MANDATE.md).
@@ -3064,7 +3187,7 @@ Fix: request scopes the service mints, for example
 
 ### mandate-store-forbidden
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway refused the login token (402 or 403).
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway refused the login token (402 or 403).
 The message names the gateway's code: the org is not entitled to `mandate` (`entitlement_lapsed`),
 the product is not enabled for it (`feature_disabled`), the member has no seat (`no_seat`), or the
 token lacks `mandate:write` (`scope_denied`). Nothing was spent or printed. Exit status 3. Fix: sign
@@ -3072,7 +3195,7 @@ in with an entitled org (`eris login`) or use a token carrying `mandate:write`. 
 
 ### mandate-store-unreachable
 
-`eris mandate use`, `request`, `mint`, `revoke` or `inspect`: the gateway could not be reached (timeout, network failure,
+`eris mandate use`, `request`, `mint`, `revoke`, `inspect` or `list`: the gateway could not be reached (timeout, network failure,
 or 5xx other than `503 mandate_unavailable`, such as `flags_unavailable`). Exit status 3.
 Fix: re-run once the gateway answers; note a timed-out call may already have spent one use
 on the chain. See [MANDATE.md](MANDATE.md).
@@ -3370,3 +3493,43 @@ than overwriting your settings. Fix or remove `~/.eris/advisor.json` and re-run 
 `eris advisor setup` or `eris advisor uninstall` could not safely read or update a harness configuration file
 (for example malformed JSON in `~/.claude.json`, `~/.config/opencode/opencode.json`, or `~/.cursor/mcp.json`).
 Nothing in the broken file was overwritten. Fix the file and re-run. Exit `1`.
+
+### checks-unknown-verb
+
+`eris checks` was given a command it does not have. Use `report` or `stats`.
+
+### checks-usage
+
+An argument of `eris checks report` or `eris checks stats` is missing or invalid; the message names it. Nothing was sent. Exit 2.
+
+### checks-unreachable
+
+`eris checks stats` got no answer from the gateway within 30 seconds, or a server error. Nothing is printed on stdout. Check your connection, then run it again. Exit 3.
+
+### checks-refused
+
+The gateway refused to show check runs. A 403 means the credential may upload runs but not read them, so sign in as a member with `eris login`. A 404 means the URL `eris login` wrote is not a gateway that serves `/v1/checks`. Exit 3.
+
+### checks-bad-response
+
+The answer was not a `checks/v1` summary (a proxy page, a different service, or a newer contract). Nothing in it is printed. Check the URL `eris login` wrote, and update eris. Exit 3.
+
+### settings-unknown-verb
+
+`eris settings` was given a command it does not have. The `fix:` line lists the commands; today that is `notifications`.
+
+### settings-flag-invalid
+
+A channel flag (`--push`, `--slack` or `--email`) was given a value other than `on` or `off`. Nothing was sent. Pass `on` or `off`.
+
+### settings-unreachable
+
+`eris settings notifications` could not reach the gateway within 30 seconds, or the connection failed. Nothing changed on the server that eris can see; check the URL `eris login` wrote and your connection, then run it again.
+
+### settings-refused
+
+The gateway answered with a refusal. A 401 means the login was rejected: run `eris login`. A 403 means the bearer is not a member's own: a service token cannot read or change a member's notifications, so sign in as a member. A 400 means the request named no channel or an unknown one. Any other status carries the gateway's own detail.
+
+### settings-bad-response
+
+The answer was not the member's notification preferences (a proxy page, an outage, a different service), or a success status with the wrong body. Nothing in it is trusted or printed. Check the URL points at the gateway eris login wrote.

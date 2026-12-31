@@ -173,6 +173,7 @@ const IDENTITY_ENV = [
   "ERIS_CALLER_SESSION",
   "ERIS_ISSUE",
   "ERIS_LANE",
+  "ERIS_LOOP_REX_SESSION",
   "ERIS_MANDATE",
   "ERIS_MANDATE_ID",
   "ERIS_REPO",
@@ -248,8 +249,8 @@ export async function stopClaude(run: Run, job: ClaudeJob): Promise<void> {
   if (r.code !== 0) launchFailed(`claude stop ${job.id} failed (rc=${r.code}): ${childDetail(r)}`);
 }
 
-/** A `claude agents --json` row, as far as eris reads it. */
-export const AgentRow = Schema.Struct({ id: Schema.String, name: Text, state: Text, kind: Text, cwd: Text, sessionId: Text, status: Text });
+/** A `claude agents --json` row, as far as eris reads it (interactive rows carry no `id` or `state`). */
+export const AgentRow = Schema.Struct({ id: Text, name: Text, state: Text, kind: Text, cwd: Text, sessionId: Text, status: Text });
 export type AgentRow = typeof AgentRow.Type;
 
 export interface ClaudeAgents {

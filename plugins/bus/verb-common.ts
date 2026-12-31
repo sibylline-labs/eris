@@ -17,12 +17,12 @@ import { ownAncestry } from "./ancestry";
 import { SUBJECT_MAX } from "eris/bus-contract";
 import { requestBus } from "./client";
 import { BUS_DIRECT_ENV } from "./direct";
-import { HUB_LIVENESS_BOUND_MS, HUB_REFUSED_FIX, HUB_UNSUBSCRIBED_FIX } from "./hub";
+import { HUB_CONTESTED_FIX, HUB_LIVENESS_BOUND_MS, HUB_REFUSED_FIX, HUB_UNSUBSCRIBED_FIX } from "./hub";
 import { busTarget, daemonEnv, ensureBus, selfIdentity } from "./singleton";
 import type { BusTarget, Ensured } from "./singleton";
 import { loginCredential } from "../../src/cli/gateway";
 import { SESSION_KEY_PATTERN, keyField } from "./local-wire";
-import type { LocalErrorCode, LocalReply, LocalRequest } from "./local-wire";
+import type { LocalErrorCode, LocalReply, LocalRequest, LocalStatus } from "./local-wire";
 import type { VerbContext } from "../../src/cli/gateway";
 
 export { busTarget, daemonEnv };
@@ -43,6 +43,27 @@ export function warnHub(reply: { readonly stale_ms?: number; readonly hub_termin
     return;
   }
   warnStale(reply.stale_ms, stderr);
+}
+
+/** The `docs/ERRORS.md` heading for a store that refuses events. */
+export const STORE_FAULT_SLUG = "bus-store-unwritable";
+
+/** What an operator does about a store that refuses events with `code`; the daemon retries on its own. */
+export function storeFaultFix(code: string, db: string): string {
+  if (code.startsWith("SQLITE_FULL")) return `free disk space on the volume that holds ${db}`;
+  if (/^SQLITE_(?:READONLY|PERM|CANTOPEN|AUTH)/.test(code)) return `make ${db} and its directory yours to write (ls -l ${db}*)`;
+  if (/^SQLITE_(?:BUSY|LOCKED)/.test(code)) return `close whatever else has ${db} open (lsof ${db})`;
+  if (/^SQLITE_(?:CORRUPT|NOTADB)/.test(code)) return `stop the daemon, then move ${db} and its -wal and -shm files aside to start a fresh store`;
+  return `check the disk and the permissions of ${db}`;
+}
+
+/** Warn on stderr, from the status the ensure step read, when no events reach this machine: its store refuses them, or another machine uses its id. */
+function warnFaults(status: LocalStatus | null, db: string, stderr: VerbContext["stderr"]): void {
+  const fault = status?.store_fault;
+  if (fault !== undefined) warn(`eris bus run cannot store events (${fault.code} since ${fault.since}), so none arrive; ${storeFaultFix(fault.code, db)}`, stderr);
+  if (status?.hub_contested !== undefined) {
+    warn(`another machine connects to the bus with this machine's id (since ${status.hub_contested.since}), so events are missed; ${HUB_CONTESTED_FIX}`, stderr);
+  }
 }
 
 /** Warn on stderr when the daemon's last hub frame or pong is older than the liveness bound. */
@@ -79,9 +100,23 @@ export function sessionFlags(
 function envSessionKey(env: Readonly<Record<string, string | undefined>>): string | undefined {
   const explicit = env.ERIS_BUS_SESSION_KEY?.trim();
   if (explicit !== undefined && explicit !== "") return explicit;
-  if (env.OPENCODE !== "1" || (env.CLAUDECODE ?? "") !== "") return undefined;
-  const opencode = env.OPENCODE_SESSION_ID?.trim();
-  return opencode !== undefined && opencode !== "" ? opencode : undefined;
+  const runtime = runtimeSession(env);
+  return runtime?.runtime === "opencode" && env.OPENCODE === "1" ? runtime.session : undefined;
+}
+
+/**
+ * The session of the runtime this process runs in, or null. A shell can hold the id of a runtime it is not in (one
+ * started from the other, or a host that resumed it), so `CLAUDECODE`, then `OPENCODE=1`, decides, and an id alone
+ * decides only when it is the only one. `register` and the session verbs both ask here, so neither takes a leaked id.
+ */
+export function runtimeSession(
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly session: string; readonly runtime: "claude-code" | "opencode" } | null {
+  const claude = env.CLAUDE_CODE_SESSION_ID?.trim() ?? "";
+  const opencode = env.OPENCODE_SESSION_ID?.trim() ?? "";
+  const inClaude = (env.CLAUDECODE ?? "") !== "";
+  if (opencode !== "" && !inClaude && (env.OPENCODE === "1" || claude === "")) return { session: opencode, runtime: "opencode" };
+  return claude === "" ? null : { session: claude, runtime: "claude-code" };
 }
 
 /** Which session a request names: the ancestry (or `--session`'s PID) and, for a keyed session, its key. */
@@ -152,6 +187,7 @@ function ensureAtChecked(ctx: VerbContext, target: BusTarget, home: string, onWa
     }),
     (ensured) =>
       Effect.sync(() => {
+        if (onWarning === undefined) warnFaults(ensured.status, target.paths.db, ctx.stderr);
         if (ensured.warning === undefined) return;
         if (onWarning !== undefined) onWarning(ensured);
         else warn(ensured.warning, ctx.stderr);
@@ -183,7 +219,7 @@ const REFUSALS: Record<LocalErrorCode, (req: LocalRequest) => ErisError> = {
       fix: "Pass a subject (linear:issue:ABC-1, linear:document:<slug>, logfire:project:<slug>, executor:app:<slug>, executor:event:<app>.<event>, demeter:run:<ulid>, demeter:template:<ulid>, gates:policy:<slug>, ci:run:<id>) or a glob (linear:issue:*, linear:document:*, logfire:alert:*, executor:*, demeter:*, gates:*, ci:*); see docs/BUS.md#patterns.",
       docs: docs("bus-bad-pattern"),
     }),
-  unknown_event: (req) => unknownEventRefusal("id" in req ? [req.id] : []),
+  unknown_event: (req) => unknownEventRefusal("id" in req && typeof req.id === "number" ? [req.id] : []),
   too_many_sessions: () => limit("the daemon already holds its 64 sessions"),
   too_many_patterns: () => limit("the session already holds its 32 patterns"),
   bad_request: () => protocol("the daemon refused this request line"),

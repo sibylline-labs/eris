@@ -241,6 +241,7 @@ function liveLayer(ctx: VerbContext, deps: AskDeps): Layer.Layer<AsksAdapter, Er
     ctx.env.HOME ?? homedir(),
     (login) => gatewayAsks({ baseUrl: login.url, auth: loginBearer(login.token), fetch: deps.fetchImpl }),
     deps.cwd ?? process.cwd(),
+    { surface: "tracker" },
   );
 }
 

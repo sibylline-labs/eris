@@ -9,7 +9,7 @@ and the order the gate verbs move onto it.
 
 | Concern | Rule |
 |---|---|
-| Credential | The `eris login` bearer for the org the directory acts as, resolved by the SDK's `resolveOrgBearer` (`ERIS_ORG`, else `repo.org` in the nearest `eris.yaml`, else the default org). The verb resolves it; the client takes `{ url, token }` and never reads a file or the environment. |
+| Credential | The `eris login` bearer for the tracker org the directory acts as, resolved by the SDK's `resolveOrgBearer(..., { surface: "tracker" })` (`ERIS_ORG`, else `repo.tracker_org` or `repo.org` in the nearest `eris.yaml`, else the default org). The verb resolves it; the client takes `{ url, token }` and never reads a file or the environment. |
 | Origin | `resolveOrgBearer` (via `bearerUrlRefusal`) and `gatesEndpoint(url, token)` enforce the same guard for every verb: they refuse any URL that is not `https:`, or `http:` on `localhost`, `127.0.0.1` or `[::1]`, or that carries embedded userinfo (including WHATWG slash/backslash empty-userinfo forms), a query string, a fragment, or control characters (`login-url-refused`), and `gatesEndpoint` normalizes `base` before a client exists. The bearer never crosses a cleartext link or a malformed target. |
 | Transport | Plain `fetch` (injectable for tests), one attempt, `redirect: "manual"` on every method (3xx responses never follow redirects and fail closed as `gate-contract-mismatch` / `asks-contract-mismatch`), a deadline over the whole exchange (60 s for receipt listings, 120 s for asset uploads/digests, 20 s otherwise), a reply cap (1 MiB for the policy routes). No retry inside the client; a retry is the verb's decision, through the package's one bounded `retryRateLimited`. Non-2xx error codes pass through a closed allow-list (collapsing unlisted codes to `http_<status>`) so upstream error bodies can never reflect `sib_`, `mnd_`, or `mct_` tokens or slices of them. |
 | Decoding | A reply body is `unknown` until it decodes through its Effect Schema. A body that does not decode is `gate-contract-mismatch`; nothing undecoded reaches a verb. |
@@ -46,15 +46,15 @@ The failure map, by what the gateway answered:
 | Route | Verb | Status |
 |---|---|---|
 | `GET /v1/gates/policy`, `GET /v1/gates/settings` | `doctrine pull`, `doctrine settings` | served |
-| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
+| `GET /v1/gates/policy/resolve?issue=&repo=`, `GET /v1/gates/settings` (validates `issue` key and `<owner>/<repo>` slug at the client boundary when supplied) | `gate ci` (a 404 `not_found` reads `GET /v1/gates/policy` instead) | served |
 | `GET /v1/gates/policy/history` | `doctrine history`, `doctrine settings set` (the newest version's settings are the base) | served |
-| `GET /v1/gates/receipts?issue=` | `gate check`, `gate ci`, `surface digest` | served |
-| `POST /v1/gates/receipts` | `gate record`, `gate skip`, `surface lock\|unlock` | served |
-| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` (replies enforce 64-char lowercase hex `sha256` and non-negative integer `bytes`; upload filenames and content-types are validated and sanitized in failure diagnostics) | `gate record`, `gate check` | served |
-| `GET /v1/asks?issue=&state=open&blocking=true` | `gate check` (the `@asks` row of a terminal gate) | served |
+| `GET /v1/gates/receipts?issue=` (validates `issue` key at the client boundary and enforces reply `issue === requested`) | `gate check`, `gate ci`, `surface digest` | served |
+| `POST /v1/gates/receipts` (validates `issue` key, unwraps/validates `Redacted` `mandate_handle` inside the client before sending, and enforces reply `issue === requested`, valid `created_at`, and no handle/bearer echo) | `gate record`, `gate skip`, `surface lock\|unlock` | served |
+| `POST /v1/gates/assets`, `GET /v1/gates/assets/digest`, `GET /v1/gates/artifacts/<sha256>` (replies enforce 64-char lowercase hex `sha256` and non-negative integer `bytes`; `uploadAsset`, `assetDigest`, and `GateMediaEvidence.asset_url` enforce strict ASCII `https://` `GATES_ASSET_HOST` authority canonicalization rejecting userinfo, ports including `:443`/`:`, IDNA homoglyphs, fragments, backslashes, whitespace, and control/format chars; diagnostic URLs omit query strings; upload filenames and content-types are validated and sanitized in failure diagnostics) | `gate record`, `gate check` | served |
+| `GET /v1/asks?issue=&state=open&blocking=true` (validates `issue`, `state`, `limit`, and reply `binds.issue` at the client boundary) | `gate check` (the `@asks` row of a terminal gate) | served |
 | `PUT /v1/gates/policy` (`{ bundle, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine push` | served |
 | `PUT /v1/gates/settings` (`{ settings, expected_version, mandate_handle? }`, accepting plain or `Redacted` handles unwrapped only inside the client) | `doctrine settings set` | served |
-| `GET\|POST /v1/gates/doctrine-comments` | `doctrine set` | served |
+| `GET\|POST /v1/gates/doctrine-comments` (validates `candidates`, `issue`, and reply issue binding at the client boundary) | `doctrine set` | served |
 | `GET /v1/linear/issues/<key>`, `POST /v1/linear/issues/<key>/{claim,release,comments,transition}` (`linear-contract/v1`; state types and state names validated/sanitized in `linear-state-not-found` diagnostics) | `loop launch`, `hand-back`, `stop`, `resume`, `reap` | served |
 | `GET /v1/yaks/observations/<id>`, `GET /v1/yaks/clusters/<id>` (`/v0` for a UUID yak id; validates `id` as ULID/UUID, `cluster_id` as a bounded single path segment, and the resolved issue key before returning; never follows a redirect) | `loop resolve`, `loop launch` | served |
 

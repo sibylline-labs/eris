@@ -22,11 +22,26 @@ import { checkGates } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
 import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot, revParse } from "./git";
-import plugin, { type GateDefaults } from "./index";
+import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
 import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
 import { type StoreOptions, storeEndpoint } from "./store";
 import { checkUnlock, humanSignoff, linkedDoors, type Reached, readLinkedDoors, registryAt, verifiedHeadSha } from "./unlock";
+
+/**
+ * Print each obligation the checkout owes, after the legs. The rows state what a simulation run must
+ * attest; nothing here judges that one did. Returns the failure of a read that could not complete.
+ */
+async function printObligations(read: GateDefaults["obligations"], req: ObligationsRequest, out: (l: string) => void): Promise<ContractFailure | undefined> {
+  if (read === undefined) return undefined;
+  try {
+    for (const o of await read(req)) out(["@obligation", o.obligationId, o.kind, o.service, o.subject, String(o.minSeedsCi)].map((c) => c.replace(/\s+/g, " ")).join("\t"));
+    return undefined;
+  } catch (e) {
+    if (!(e instanceof GateFailure)) throw e;
+    return e.failure;
+  }
+}
 
 /** What the verb takes from the caller in a test; the process's own when absent. */
 export interface CiDeps {
@@ -49,6 +64,9 @@ nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
 '@scope\\t<scope key|org>\\t<complete|layer|->\\t<fields the floor holds|->',
 '@issue\\t<KEY|->\\t<ref|title|none>', each leg's rows, then
 '@ci\\t<leg>\\t<pass|fail|skipped>'. Exit 0 only when every leg passes.
+A build that reads simulation-test obligations also prints, last, one
+'@obligation\\t<id>\\t<kind>\\t<service>\\t<subject>\\t<min seeds>' per property the
+checkout's declarations owe, and fails when they cannot be read.
 
   A PR with an issue key (head ref '<you>/abc-123-...', else the title) runs:
     profile   the hosted posture's profile_default (default spine), checked
@@ -232,6 +250,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
       first ??= failed;
     }
     held();
+    const unread = await printObligations(defaults.obligations, { cwd, env: ctx.env }, out);
+    first ??= unread;
     if (first !== undefined) stop(first);
     return 0;
   }
@@ -278,7 +298,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         registry,
-        head: { headSha: pr.head.sha, base: pr.base.sha, ...(repo !== undefined ? { repo } : {}) },
+        head: { headSha: pr.head.sha, base: pr.base.sha, branch: pr.head.ref, ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined
           ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo, repoTrusted: true } : {}) } }
@@ -339,6 +359,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
     first ??= failed;
   }
   held();
+  const unread = await printObligations(defaults.obligations, { cwd, env: ctx.env }, out);
+  first ??= unread;
   if (first !== undefined) stop(first);
   return 0;
 }

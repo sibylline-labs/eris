@@ -7,6 +7,8 @@ export declare class EntryIdError extends Error {
     readonly prefix: string;
     constructor(prefix: string);
 }
+/** A project key in a readable entry ID: an uppercase letter followed by uppercase letters or digits (`ACME`, `V2`). */
+export declare const ENTRY_PROJECT_KEY = "[A-Z][A-Z0-9]*";
 /**
  * Every ID under `prefix` in `body`, deduplicated and in numeric order. Numbers are canonical: `ACME-P03` is not
  * an ID. A longer stem does not match: `ACME-PX1` is not under `ACME-P`.

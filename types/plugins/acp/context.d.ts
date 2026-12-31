@@ -66,8 +66,8 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
             readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
-            readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
-            readonly "one-way"?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
+            readonly mechanism?: "adversarial-review" | "linear-review" | "both" | "none" | undefined;
+            readonly "one-way"?: "adversarial-review" | "linear-review" | "both" | "none" | undefined;
         } | undefined;
         readonly profile_default?: string | undefined;
         readonly escalate_on?: readonly ("U1" | "U2" | "U3" | "one-way-door" | "cross-repo-seam")[] | undefined;
@@ -77,9 +77,9 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
         readonly signoff?: {
             readonly raise?: {
                 readonly [x: string]: {
-                    readonly effect?: readonly string[] | undefined;
                     readonly merge?: readonly string[] | undefined;
                     readonly deploy?: readonly string[] | undefined;
+                    readonly effect?: readonly string[] | undefined;
                 };
             } | undefined;
             readonly "one-way"?: "human" | "self" | undefined;
@@ -95,13 +95,13 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
         } | undefined;
         readonly remediate?: {
             readonly on: readonly ("final-gates-fail" | "unlock-gate-fail")[];
-            readonly scope?: "findings-only" | undefined;
             readonly loop?: string | undefined;
             readonly runtime?: {
                 readonly default?: string | undefined;
                 readonly escalate?: string | undefined;
             } | undefined;
             readonly max_rounds?: number | undefined;
+            readonly scope?: "findings-only" | undefined;
         } | undefined;
         readonly routing?: {
             readonly runtime?: "claude" | "opencode" | undefined;
@@ -132,6 +132,7 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
             readonly U3?: readonly ("revert-path" | "zero-downtime" | "e2e" | "rollback-rehearsal")[] | undefined;
         } | undefined;
         readonly ask?: {
+            readonly mode?: "active" | "paused" | undefined;
             readonly two_way_timeout?: string | undefined;
             readonly digest?: "off" | "hourly" | "daily" | undefined;
             readonly session_budget?: number | undefined;
@@ -159,8 +160,8 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
             readonly child_stall_minutes?: number | undefined;
         } | undefined;
         readonly review?: {
-            readonly mechanism?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
-            readonly "one-way"?: "both" | "none" | "adversarial-review" | "linear-review" | undefined;
+            readonly mechanism?: "adversarial-review" | "linear-review" | "both" | "none" | undefined;
+            readonly "one-way"?: "adversarial-review" | "linear-review" | "both" | "none" | undefined;
         } | undefined;
         readonly profile_default?: string | undefined;
         readonly escalate_on?: readonly ("U1" | "U2" | "U3" | "one-way-door" | "cross-repo-seam")[] | undefined;
@@ -170,9 +171,9 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
         readonly signoff?: {
             readonly raise?: {
                 readonly [x: string]: {
-                    readonly effect?: readonly string[] | undefined;
                     readonly merge?: readonly string[] | undefined;
                     readonly deploy?: readonly string[] | undefined;
+                    readonly effect?: readonly string[] | undefined;
                 };
             } | undefined;
             readonly "one-way"?: "human" | "self" | undefined;
@@ -188,13 +189,13 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
         } | undefined;
         readonly remediate?: {
             readonly on: readonly ("final-gates-fail" | "unlock-gate-fail")[];
-            readonly scope?: "findings-only" | undefined;
             readonly loop?: string | undefined;
             readonly runtime?: {
                 readonly default?: string | undefined;
                 readonly escalate?: string | undefined;
             } | undefined;
             readonly max_rounds?: number | undefined;
+            readonly scope?: "findings-only" | undefined;
         } | undefined;
         readonly routing?: {
             readonly runtime?: "claude" | "opencode" | undefined;
@@ -225,6 +226,7 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
             readonly U3?: readonly ("revert-path" | "zero-downtime" | "e2e" | "rollback-rehearsal")[] | undefined;
         } | undefined;
         readonly ask?: {
+            readonly mode?: "active" | "paused" | undefined;
             readonly two_way_timeout?: string | undefined;
             readonly digest?: "off" | "hourly" | "daily" | undefined;
             readonly session_budget?: number | undefined;

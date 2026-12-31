@@ -20,6 +20,8 @@ import { type Run } from "./deps";
 export declare const STOP_RELEASE_BODY = "eris loop: stopped by the operator.";
 /** `<verb> <ISSUE> → loop <slug> · <id>` for a loop session, else `<verb> <name|id> · <id>`. */
 export declare function sessionReceipt(verb: string, id: string, name: string, legacyPrefixes: ReadonlyArray<string>): string;
+/** Refuse to stop the tpm loop on `issue` while pull requests it manages are open and not handed on. */
+export declare function refuseOpenPrs(run: Run, issue: string): Promise<void>;
 /** Stop the session `ref` names; the receipt line. `force` skips the tpm loop's open-PR check. */
 export declare function stopLoop(run: Run, ref: string | undefined, opts?: {
     readonly force?: boolean;

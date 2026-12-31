@@ -47,7 +47,11 @@
  *    it is recorded as skipped (`store.skip`), logged `bus.seq_skipped {seq}` at error, and the
  *    cursor passes it, so a later reconnect does not replay the log above it. Its
  *    content is never stored or dispatched.
- *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects.
+ *  - A failed store write sends no ack: the hub socket closes 1011 and the backoff reconnects, waiting longer each
+ *    time until a new event row commits (`hub.recovered`). The hello's own write is not that proof: every connect makes it.
+ *  - The machine id belongs to the device it was bound to (`store.claimMachineId`): a store copied to another device
+ *    starts there with a new id and none of the copied channel bindings. A handing-over daemon ignores
+ *    `session_handover`: a successor under a new id takes its sessions, and the store they share must not call them away.
  *  - A seq at or below the acked prefix, or one already stored, is never dispatched again; an
  *    event a session handled is never pushed to that session again (the store's per-session mark,
  *    the table's sent-once set), and stays pending for every other session.
@@ -71,9 +75,14 @@
  *    A frame for no binding is dropped. A local `channel_ack` marks the frame handled before the hub's is sent.
  *  - A bind inherits each identity field (agent, repo, issue, lane, caller) it omits from the live
  *    stored binding, so a hook's plain per-prompt bind keeps a registered `agent:`.
- *  - A binding's `last_active_at` is real activity (a bind, a local `channel_ack`), never a reconnect's
- *    re-attach. It rides the `session_attach` only on a hub connection whose `roster` carried the key
- *    (an older hub refuses the frame); the first such roster re-sends every live binding's attach.
+ *  - A binding's `last_active_at` is real activity (a bind, a local `channel_ack`, a Claude session's
+ *    `channel_pending`), never a reconnect's re-attach. It rides the `session_attach` only on a hub
+ *    connection whose `roster` carried the key (an older hub refuses the frame); the first such roster
+ *    re-sends only the attaches it shows an older time for.
+ *  - An open attaches the most recently active binding first, then the rest in batches of
+ *    `ATTACH_BATCH` once a roster arrives (or `ATTACH_FIRST_WAIT_MS` passes), one attach per binding.
+ *  - A `bad_frame` answering an attach stops the wave and holds every `session_attach`, across
+ *    reconnects, for a doubling backoff; the retry sends only what the roster does not list.
  *  - A paused or away session (session-sync.ts) is never attached on the hub, whatever path asks: `sendAttach` is the
  *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
  *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
@@ -87,10 +96,10 @@
  *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
  *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
  *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
- *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent/repo/issue/lane/caller
- *    identity, no unhandled wake frame, no push connection) is a one-off `claude -p` session: it is pruned
- *    and detached the same way once idle `ONEOFF_IDLE_MS` (on the sweep, at daemon start and on hub open,
- *    so bindings an older build leaked go without a manual step). A prompt's bind refreshes the idle clock.
+ *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent or lane, no unhandled
+ *    wake frame, no push connection) is a finished session: it is pruned and detached the same way once
+ *    idle `ONEOFF_IDLE_MS`, or `IDENTIFIED_IDLE_MS` when it names a repo, issue or caller (on the sweep,
+ *    at daemon start and on hub open, so bindings an older build leaked go without a manual step).
  */
 import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
@@ -124,6 +133,20 @@ export declare const CHANNEL_CLOSE_RECHECK_MS = 1000;
 export declare const CHANNEL_SWEEP_INTERVAL_MS = 30000;
 /** How long a hook-bound Claude session with no subscription may sit idle before its binding is pruned: a one-off (`claude -p`) never binds again, an interactive one binds on every prompt. */
 export declare const ONEOFF_IDLE_MS: number;
+/** How long an idle hook binding that names a repo, issue or caller (a finished loop session) keeps its roster slot. */
+export declare const IDENTIFIED_IDLE_MS: number;
+/** The most attaches an open sends at once after its first, and the gap before the next batch. */
+export declare const ATTACH_BATCH = 16;
+export declare const ATTACH_BATCH_MS = 50;
+/** The longest an open waits for a roster after its first attach before it sends the rest. */
+export declare const ATTACH_FIRST_WAIT_MS = 1000;
+/** The first and longest hold on `session_attach` after the hub answers one `bad_frame`; it doubles between them. */
+export declare const ATTACH_BACKOFF_MS = 1000;
+export declare const ATTACH_BACKOFF_MAX_MS: number;
+/** How long after an attach a `bad_frame` is read as its answer. */
+export declare const ATTACH_ANSWER_MS = 5000;
+/** How long a socket publish waits for its `published` before the caller is told to use HTTP. */
+export declare const PUBLISH_ANSWER_MS = 5000;
 /** How long a handing-over daemon holds its hub socket for the new daemon's connect to replace it. */
 export declare const HANDOVER_DEADLINE_MS = 15000;
 export declare const LOCK_NAME = "bus.lock";
@@ -184,6 +207,14 @@ export interface StartBusOptions {
     readonly pingIntervalMs?: number | undefined;
     /** Silence bound before a hub socket is treated as lost; `HUB_LIVENESS_BOUND_MS` when absent. */
     readonly livenessBoundMs?: number | undefined;
+    /** How long a hub socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
+    readonly hubSettleMs?: number | undefined;
+    /** `PUBLISH_ANSWER_MS` when absent. */
+    readonly publishAnswerMs?: number | undefined;
+    /** This device's id (`readDeviceId`), which the machine id is bound to; null or absent when it has none. */
+    readonly deviceId?: string | null | undefined;
+    /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
+    readonly newMachineId?: boolean | undefined;
     /** The host name a first start mints the machine id from; `os.hostname()` when absent. */
     readonly hostname?: string | undefined;
     /** Opens the store; `openBusStore` when absent. */
@@ -209,6 +240,10 @@ export interface StartBusOptions {
     readonly channelCloseRecheckMs?: number | undefined;
     /** How long a subscription-less hook binding may sit idle before it is pruned; `ONEOFF_IDLE_MS` when absent. */
     readonly oneOffIdleMs?: number | undefined;
+    /** The same for a binding that names a repo, issue or caller; `IDENTIFIED_IDLE_MS` when absent. */
+    readonly identifiedIdleMs?: number | undefined;
+    /** The first `bad_frame` attach hold; `ATTACH_BACKOFF_MS` when absent. */
+    readonly attachBackoffMs?: number | undefined;
     /** How often to sweep for dead-PID and expired channel bindings; `CHANNEL_SWEEP_INTERVAL_MS` when absent. */
     readonly channelSweepIntervalMs?: number | undefined;
     /** Retention of `bus.sqlite`; `EVENTS_KEEP`, `EVENTS_MAX_AGE_MS` and `PRUNE_EVERY` when absent. */
@@ -238,7 +273,10 @@ export interface SessionTable<C> {
     } | "full";
     /** Forget whatever session `conn` owns; a no-op for a connection that owns none. */
     detach(conn: C): void;
-    /** The first pid in `ancestry` with a session under exactly `key`, as its ref, or `null`. */
+    /** The first pid in `ancestry` with a session under exactly `key`, as its ref. For a non-null
+     *  `key` with no ancestry hit (a harness that detaches its shell from the attached process), the
+     *  one session attached under `key`; `null` when none or several hold it. A keyless lookup is
+     *  ancestry-only. */
     resolve(ancestry: readonly number[], key: string | null): SessionRef | null;
     /** The subject patterns `ref`'s session holds; none for a ref with no session. */
     patternsOf(ref: SessionRef): SubjectPattern[];
@@ -321,6 +359,7 @@ export declare function takeLock(dir: string, isBusHolder?: BusHolderCheck): Eff
  *     - linear.agent_session
  *     - gates.policy
  *     - ci.run
+ *     - host.notice
  *   role: handle
  */
 export declare const startBus: (options: StartBusOptions) => Effect.Effect<BusHandle, ErisError, never>;

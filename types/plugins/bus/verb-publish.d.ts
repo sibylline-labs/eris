@@ -1,13 +1,16 @@
 /**
  * verb-publish.ts — the one publish path `eris bus send` and `eris bus duck` share:
- * screen a `bus-channel@1` message, read the `eris login`, `POST /v1/bus/publish`, and print the hub's
- * answer.
+ * screen a `bus-channel@1` message, read the `eris login`, publish over the running daemon's hub
+ * socket or `POST /v1/bus/publish`, and print the hub's answer.
  *
  * Invariants:
  *  - The message is screened (`screenPublish`: decoded under the vendored contract, then refused on
  *    any `BUS_SECRET_PREFIXES` token in the body) before the login is read or anything is sent: a
  *    credential never leaves the machine, and the refusal names the prefix, never the body.
- *  - Only the hub's 200 answer proves the write: any other answer, or none, exits non-zero.
+ *  - Only the hub's `published` or 200 answer proves the write: any other answer, or none, exits non-zero.
+ *  - The daemon is never started for a publish. Whenever it does not confirm (not running, older,
+ *    offline, another login, an older hub, any refusal), the same id goes over HTTP, so every refusal
+ *    a caller sees is the gateway's.
  *  - The publish id is the hub's dedupe key: a retry with the same id is answered `c_seq` 0 and
  *    delivered to nobody again.
  *  - An activity window (`--active-within`) rides the request as `active_within_seconds`,

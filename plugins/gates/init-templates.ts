@@ -31,7 +31,11 @@ surfaces:
     paths: ["gates-placeholder-no-such-dir/**"]
 `;
 
-/** `.github/workflows/gates.yml`; the checkout pin is the one in this repo's own workflows (v4.4.0). */
+/**
+ * `.github/workflows/gates.yml`: `GH_TOKEN` and `pull-requests: read` let the unlock leg list the open
+ * pull requests a merge would carry; without them it needs a human. The checkout pin is the one in
+ * this repo's own workflows (v4.4.0).
+ */
 export const GATES_WORKFLOW = `name: gates
 
 on:
@@ -40,10 +44,13 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   ${GATES_CHECK}:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: \${{ github.token }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

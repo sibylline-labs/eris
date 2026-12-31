@@ -19,10 +19,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ErisError, type HeraCliCtxInput } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "../../packages/gates-contract/src/index";
+import type { DemeterAdapterShape } from "../../plugins/demeter/service";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import type { Runner, RunResult } from "../runtime/process";
-import { type ArgSinks, type OrgSelection, type ReadOptions, type Row, type VerbContext } from "./plugin";
+import { type ArgSinks, type OrgSelection, type OrgSurface, type ReadOptions, type Row, type VerbContext } from "./plugin";
 export * from "./plugin";
 export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, matchWorkbenchSessions, openWorkbenchSession, pruneWorkbenchSessions, readWorkbenchSessions, removeWorkbenchSession, rexBlockAlive, SESSION_IDLE_MS, sessionsDir, touchWorkbenchSession, WORKER_BIN, workerCheckout, type Exec, type HeldLoopClaim, type WorkbenchSession, } from "../runtime/workbench-sessions";
 export { info, ok, warn } from "../runtime/logging";
@@ -86,6 +87,18 @@ export declare const mandateRequestGateway: (opts: {
     readonly token: string;
     readonly fetch?: typeof globalThis.fetch | undefined;
 }) => Effect.Effect<MandateRequestGateway, ErisError, never>;
+export type { DemeterRun } from "../../plugins/demeter/contract";
+export type { DemeterModel, DemeterStartRunBody } from "../../plugins/demeter/service";
+/** Demeter's run calls and the bounds of a start, for a plugin that starts and tends runs. */
+export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun" | "cancelRun">;
+/** The bounds of a run start (`plugins/demeter/run-start.ts`), read before any request or credential. */
+export declare const demeterRunRules: () => Promise<typeof import("../../plugins/demeter/run-start")>;
+/** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
+export declare const demeterRunsGateway: (opts: {
+    readonly baseUrl: string;
+    readonly token: string;
+    readonly fetch?: typeof globalThis.fetch | undefined;
+}) => Effect.Effect<DemeterRunsGateway, never, never>;
 /**
  * Build a validated bearer-free `MandateRequestContext` from a pending change summary and the
  * caller's session/Rex environment (`CLAUDE_CODE_SESSION_ID` / `OPENCODE_SESSION_ID`, `REX_BLOCK` /
@@ -123,7 +136,9 @@ export interface LoginCredential {
     readonly selection: OrgSelection;
 }
 /** The bearer and host for the org `cwd` acts as, or the resolver's own refusal. */
-export declare const loginCredential: (env: Readonly<Record<string, string | undefined>>, home: string, cwd?: string | undefined) => Effect.Effect<{
+export declare const loginCredential: (env: Readonly<Record<string, string | undefined>>, home: string, cwd?: string | undefined, opts?: {
+    readonly surface?: OrgSurface;
+} | undefined) => Effect.Effect<{
     token: string;
     url: string;
     org: string | null;
@@ -134,7 +149,9 @@ export declare const loginCredential: (env: Readonly<Record<string, string | und
  * A layer built on the login credential, read when the verb's layer is built: a verb decodes and
  * refuses its arguments before any credential is read.
  */
-export declare function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd?: string): Layer.Layer<A, ErisError>;
+export declare function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd?: string, opts?: {
+    readonly surface?: OrgSurface;
+}): Layer.Layer<A, ErisError>;
 /** `rate-limited (retry after 30s)`, whole seconds rounded up; no window is invented when the server named none. */
 export declare function rateLimitedText(r: {
     readonly retryAfterMs: number | null;
@@ -172,9 +189,11 @@ export type HttpAnswer = {
 export declare function httpAnswer(ask: HttpAsk): Promise<HttpAnswer>;
 /** `text` as JSON, or undefined when it is not. */
 export declare function jsonOf(text: string): unknown;
+export * from "./checks-contract";
+export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck, sendCheckRun, withCheckRun } from "./check-run";
 /** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
 export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
-/** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
+/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
 export declare function withoutBearers(env: Env): Record<string, string | undefined>;
 /** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
 export declare function browserEnv(env: Env): Record<string, string>;

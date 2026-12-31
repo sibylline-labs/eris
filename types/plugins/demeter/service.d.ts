@@ -3,12 +3,22 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { ErisError } from "@sibylline-labs/hera/cli";
-import type { DemeterConnector, DemeterConnectorTest, DemeterConnectorView, DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
+import type { DemeterConnector, DemeterConnectorSource, DemeterConnectorTest, DemeterConnectorView, DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
+/** An OpenCode model as the service takes it. */
+export interface DemeterModel {
+    readonly id: string;
+    readonly providerID: string;
+    readonly variant?: string;
+}
 export interface DemeterStartRunBody {
     readonly repo: string;
     readonly prompt: string;
     readonly budget_micro_usd?: number | undefined;
     readonly idempotency_key?: string | undefined;
+    /** Absent: the service's default model. */
+    readonly model?: DemeterModel | undefined;
+    /** Absent: the service's 45 minutes. */
+    readonly max_wall_seconds?: number | undefined;
 }
 export interface DemeterExchangeBody {
     readonly code: string;
@@ -46,8 +56,12 @@ export interface DemeterAdapterShape {
     readonly deleteTrigger: (id: string) => Call<typeof DemeterTriggerDeleted.Type>;
     readonly listConnectors: () => Call<ReadonlyArray<DemeterConnector>>;
     readonly getConnector: (slug: string) => Call<DemeterConnectorView>;
+    /** The connector as an edit sends it back: every field the server sent. */
+    readonly readConnector: (slug: string) => Call<DemeterConnectorSource>;
     /** `secret` is unwrapped into the request body alone. */
     readonly createConnector: (spec: Readonly<Record<string, unknown>>, secret: Redacted.Redacted<string> | null) => Call<DemeterConnector>;
+    /** Replace the connector read at `version`; one saved since is refused. Without `secret`, the service keeps a static connector's own. */
+    readonly replaceConnector: (slug: string, version: number, spec: Readonly<Record<string, unknown>>, secret: Redacted.Redacted<string> | null) => Call<DemeterConnector>;
     readonly rotateConnectorSecret: (slug: string, secret: Redacted.Redacted<string>) => Call<DemeterConnector>;
     readonly testConnector: (slug: string, repo?: string) => Call<DemeterConnectorTest>;
     readonly deleteConnector: (slug: string) => Call<typeof DemeterTriggerDeleted.Type>;

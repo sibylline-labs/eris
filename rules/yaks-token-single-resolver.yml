@@ -1,7 +1,9 @@
 # The Yaks bearer is resolved in one place, `resolveYaksBearer` in
 # src/runtime/credentials.ts, which pairs it with the URL it goes to. A hand
 # read of ERIS_YAKS_TOKEN gets the bearer without that pairing, so an env token
-# can be sent to the built-in host nobody named for it.
+# can be sent to the built-in host nobody named for it. ERIS_CHECKS_TOKEN, the
+# token a check run is reported with, is held to the same place: resolveChecksBearer
+# sends it through that pairing.
 #
 # Matches a read in any form this codebase uses: a member (`env.X`, `env?.X`),
 # a string or template subscript, a `readEnv(env, "X")` call, a destructure
@@ -11,9 +13,9 @@ id: yaks-token-single-resolver
 language: typescript
 severity: error
 message: >-
-  ERIS_YAKS_TOKEN is read here. Resolve the bearer with resolveYaksBearer
-  (src/runtime/credentials.ts), which pairs it with its URL, or ask which
-  source supplies it with yaksTokenSource.
+  ERIS_YAKS_TOKEN or ERIS_CHECKS_TOKEN is read here. Resolve the bearer with
+  resolveOrgBearer or resolveChecksBearer (src/runtime/credentials.ts), which
+  pair it with its URL, or ask which source supplies it with yaksTokenSource.
 note: |
   yaksTokenSource(fileConfig, env) answers "env", "config" or null without
   handing out the token.
@@ -28,28 +30,28 @@ rule:
   all:
     - any:
         - kind: property_identifier
-          regex: ^ERIS_YAKS_TOKEN$
+          regex: ^ERIS_(YAKS|CHECKS)_TOKEN$
           inside:
             kind: member_expression
         - kind: shorthand_property_identifier_pattern
-          regex: ^ERIS_YAKS_TOKEN$
+          regex: ^ERIS_(YAKS|CHECKS)_TOKEN$
         - kind: property_identifier
-          regex: ^ERIS_YAKS_TOKEN$
+          regex: ^ERIS_(YAKS|CHECKS)_TOKEN$
           inside:
             kind: pair_pattern
         - kind: string
-          regex: ^["']ERIS_YAKS_TOKEN["']$
+          regex: ^["']ERIS_(YAKS|CHECKS)_TOKEN["']$
           inside:
             kind: pair_pattern
         - kind: string
-          regex: ^["']ERIS_YAKS_TOKEN["']$
+          regex: ^["']ERIS_(YAKS|CHECKS)_TOKEN["']$
           inside:
             kind: binary_expression
             has:
               field: operator
               regex: ^in$
         - kind: string
-          regex: ^["'`]ERIS_YAKS_TOKEN["'`]$
+          regex: ^["'`]ERIS_(YAKS|CHECKS)_TOKEN["'`]$
           any:
             - inside:
                 kind: subscript_expression
@@ -61,7 +63,7 @@ rule:
                     field: function
                     regex: (^|\.)readEnv$
         - kind: template_string
-          regex: ^`ERIS_YAKS_TOKEN`$
+          regex: ^`ERIS_(YAKS|CHECKS)_TOKEN`$
           any:
             - inside:
                 kind: subscript_expression

@@ -37,6 +37,7 @@ import {
   type SurfacesFile,
   uncovered,
 } from "eris/gates-contract";
+import { MANIFEST_FILES, type ManifestFileName, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "../../src/cli/plugin";
 import { precondition } from "./failure";
 import { changedPaths, type Git, mergeBase, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
@@ -159,7 +160,7 @@ function ratchetInvalid(what: string): never {
   return precondition(
     "gate-ratchet-invalid",
     what,
-    "Fix the file so it parses (JSON for a ratchet, YAML for eris.yaml), or list only existing repo-relative files under eris.yaml `ratchets:`; a ratchet that cannot be read is never read as unchanged.",
+    "Fix the file so it parses (JSON for a ratchet, YAML for eris.yaml), or list only existing repo-relative files under the root manifest's `ratchets:`; a ratchet that cannot be read is never read as unchanged.",
   );
 }
 
@@ -169,20 +170,27 @@ const unBom = (t: string): string => (t.charCodeAt(0) === 0xfeff ? t.slice(1) : 
 /** A repo-relative path a ratchet may name: no absolute path, no `..` or `.` segment, no backslash. */
 const RATCHET_PATH = /^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\\)[^\u0000]+$/;
 
-/** The `ratchets:` list of one side's root `eris.yaml` text (none: `[]`). */
-function declaredRatchets(label: string, state: FileState): string[] {
-  if (state.kind === "absent") return [];
-  if (state.kind === "symlink") return ratchetInvalid(`eris.yaml (${label}) is a symlink; the root eris.yaml must be a regular file`);
+/** The `ratchets:` list of one side's root manifest, read through `at` (no manifest, or none listed: `[]`). */
+async function declaredRatchets(label: string, at: (path: string) => Promise<FileState>): Promise<string[]> {
+  const found: { name: ManifestFileName; text: string }[] = [];
+  for (const file of MANIFEST_FILES) {
+    const state = await at(file);
+    if (state.kind === "symlink") return ratchetInvalid(`${file} (${label}) is a symlink; the root ${file} must be a regular file`);
+    if (state.kind === "text") found.push({ name: file, text: state.text });
+  }
+  if (found.length > 1) return ratchetInvalid(`${label}: ${TWO_MANIFESTS}`);
+  if (found[0] === undefined) return [];
+  const { name, text } = found[0];
   let doc: unknown;
   try {
-    doc = Bun.YAML.parse(unBom(state.text));
+    doc = parseManifestText(name, text);
   } catch (e) {
-    return ratchetInvalid(`eris.yaml (${label}) is not YAML: ${e instanceof Error ? e.message : "parse failed"}`);
+    return ratchetInvalid(`${name} (${label}) is ${manifestSyntax(name)}: ${e instanceof Error ? e.message : "parse failed"}`);
   }
   const list = typeof doc === "object" && doc !== null && !Array.isArray(doc) ? (doc as Record<string, unknown>).ratchets : undefined;
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list) || !list.every((p): p is string => typeof p === "string" && RATCHET_PATH.test(p)) || new Set(list).size !== list.length) {
-    return ratchetInvalid(`eris.yaml (${label}): ratchets must be a list of unique repo-relative file paths (no absolute path, '.' or '..' segment)`);
+    return ratchetInvalid(`${name} (${label}): ratchets must be a list of unique repo-relative file paths (no absolute path, '.' or '..' segment)`);
   }
   return list;
 }
@@ -357,7 +365,7 @@ async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | 
     }
     return;
   }
-  const indexTargets = new Set<string>(["eris.yaml", ...sorted]);
+  const indexTargets = new Set<string>([...MANIFEST_FILES, ...sorted]);
   for (const p of ratchets) {
     const norm = posix.normalize(p);
     if (norm !== "" && norm !== ".") indexTargets.add(norm);
@@ -371,7 +379,7 @@ async function assertRegularRatchetAncestors(g: Git, top: string, rev: string | 
     const path = tab === -1 ? rec : rec.slice(tab + 1);
     if (!indexTargets.has(path)) continue;
     ratchetInvalid(
-      `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet files, eris.yaml, and their ancestor directories must not be symlinks or submodules`,
+      `${path} (${label}) is a ${rec.startsWith("160000 ") ? "gitlink/submodule" : "symlink"}; ratchet files, the root manifest, and their ancestor directories must not be symlinks or submodules`,
     );
   }
   for (const d of sorted) {
@@ -550,8 +558,8 @@ export async function readMonotoneSides(input: {
     baseFiles.set(p, bf);
     headFiles.set(p, hf);
   }
-  const declaredBase = declaredRatchets("merge-base", await atBase("eris.yaml"));
-  const declaredHead = declaredRatchets(headLabel, await atHead("eris.yaml"));
+  const declaredBase = await declaredRatchets("merge-base", atBase);
+  const declaredHead = await declaredRatchets(headLabel, atHead);
   const allRatchets = [...new Set([...declaredBase, ...declaredHead])].sort();
   await assertRegularRatchetAncestors(g, top, fork, "merge-base", allRatchets);
   await assertRegularRatchetAncestors(g, top, headRev ?? null, headLabel, allRatchets);
@@ -561,7 +569,7 @@ export async function readMonotoneSides(input: {
     const b = ratchetFile("merge-base", p, await atBase(p));
     const h = ratchetFile(headLabel, p, await atHead(p));
     if (declaredBase.includes(p) && declaredHead.includes(p) && b.kind === "absent" && h.kind === "absent") {
-      return ratchetInvalid(`${p} is declared under eris.yaml ratchets: but exists on neither side`);
+      return ratchetInvalid(`${p} is declared under the root manifest's ratchets: but exists on neither side`);
     }
     ratchetBase.set(p, b);
     ratchetHead.set(p, h);
@@ -604,7 +612,7 @@ async function dirtyMonotoneGoverned(g: Git, sides: MonotoneSides, registry: str
   }
   const exact = new Set<string>([
     posix.normalize(registry),
-    "eris.yaml",
+    ...MANIFEST_FILES,
     ...neededPaths(sides.base.registry).map((p) => posix.normalize(p)),
     ...neededPaths(sides.head.registry).map((p) => posix.normalize(p)),
     ...(sides.base.ratchets?.declared ?? []).map((p) => posix.normalize(p)),

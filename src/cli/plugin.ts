@@ -24,12 +24,15 @@
  * only modules that path already loads.
  */
 
+import { MANIFEST_FILES, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "../runtime/eris-config";
 import type { HeraCliExtensionSpec } from "@sibylline-labs/hera/cli/manifest";
 import type { CliContext, VerbContext, VerbHandler } from "../main";
 import type { RunResult } from "../runtime/process";
 import { type ArgSinks, type GroupArgs, groupArgsIn, type ReadOptions, readRowArgs, type RowArgs } from "./args";
 import type { CompletionDomain, Flag, FlagName, Row, SlotWord } from "./registry";
 
+export { type ConfigMember, type ConfigNode, configValue, ERIS_CONFIG_TS, type ErisConfigRead, ERIS_YAML, type ManifestFileName, readErisConfig } from "../runtime/eris-config";
+export { MANIFEST_FILES, manifestSyntax, parseManifestText, TWO_MANIFESTS };
 export { erisHome, renderFailureBlock, renderWarnLines } from "../../ts/lib/eris-fail";
 export { readEnv } from "../runtime/env";
 export {
@@ -57,6 +60,7 @@ export {
   type OrgFailure,
   type OrgSelection,
   type OrgSlug,
+  type OrgSurface,
   type OrgView,
   type YaksBearer,
   type YaksFileConfig,
@@ -187,12 +191,12 @@ export async function runCommand(
 const ERIS_YAML_WALK_MAX_DEPTH = 64;
 
 /**
- * The nearest `eris.yaml` at or above `startDir`, parsed but never merged
+ * The nearest manifest (`eris.config.ts` or `eris.yaml`) at or above `startDir`, parsed but never merged
  * (no root/leaf merge, no excludes or overrides): its path and its YAML value.
  * The walk stops at the enclosing git checkout's root (a `.git` directory holding
  * `HEAD`, or a `.git` file starting `gitdir:`; a stray empty `.git` is not one), so it never reads a sibling repo's manifest above this one, and
  * at a hard depth bound. The nearest manifest wins even when it is unreadable
- * or not YAML: that is `{ok: false, path, error}`, never a throw, and the walk
+ * or does not parse, and when a directory holds both files: that is `{ok: false, path, error}`, never a throw, and the walk
  * does not go past it, so a caller that must not ignore a broken manifest can
  * refuse it. A `.git` on the walk that cannot be inspected (EACCES, EIO, ...)
  * is `{ok: false}` too, with that `.git` as the path: whether the walk has left
@@ -207,19 +211,24 @@ export async function nearestErisYaml(startDir: string): Promise<NearestErisYaml
   const [{ promises: fs }, { dirname, join }, { probeGitCheckoutRoot }] = await Promise.all([import("node:fs"), import("node:path"), import("../runtime/git-checkout")]);
   let dir = startDir;
   for (let i = 0; i < ERIS_YAML_WALK_MAX_DEPTH; i++) {
-    const path = join(dir, "eris.yaml");
-    let raw: string | undefined;
-    try {
-      raw = await fs.readFile(path, "utf8");
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT") return { ok: false, path, error: `unreadable (${code ?? "read failed"})` };
-    }
-    if (raw !== undefined) {
+    const found: { name: (typeof MANIFEST_FILES)[number]; path: string; raw: string }[] = [];
+    for (const name of MANIFEST_FILES) {
+      const path = join(dir, name);
       try {
-        return { ok: true, path, value: Bun.YAML.parse(raw) };
+        found.push({ name, path, raw: await fs.readFile(path, "utf8") });
       } catch (err) {
-        return { ok: false, path, error: `not YAML (${err instanceof Error ? err.message : "parse failed"})` };
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT") return { ok: false, path, error: `unreadable (${code ?? "read failed"})` };
+      }
+    }
+    const [manifest, second] = found;
+    if (second !== undefined) return { ok: false, path: dir, error: TWO_MANIFESTS };
+    if (manifest !== undefined) {
+      const { name, path, raw } = manifest;
+      try {
+        return { ok: true, path, value: parseManifestText(name, raw) };
+      } catch (err) {
+        return { ok: false, path, error: `${manifestSyntax(name)} (${err instanceof Error ? err.message : "parse failed"})` };
       }
     }
     const checkout = probeGitCheckoutRoot(dir);

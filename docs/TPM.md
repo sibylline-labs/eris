@@ -44,6 +44,10 @@ raises nothing.
 `repo-bootstrap-incomplete` names each part of the [repo bootstrap](LOOP.md#repo-bootstrap) a local
 repo lacks, whatever its review mechanism. `eris loop launch` warns on the same list.
 
+`socrates-not-enrolled` skips Completed and Canceled projects even when they have recently completed
+shipping issues inside `capture_days` (started projects, Planned projects with started or done work,
+and non-terminal projects with recent shipped work still fire).
+
 `socrates-capture-overfiled` flags a review Epic holding more than two Load-Bearing Decision cards
 whose `Source` line names the same pull request: check the PRD is registered and re-read the capture
 brief. `socrates-prd-unregistered` flags an enrolled project with an Approved PRD and no issue titled

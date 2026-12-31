@@ -5,7 +5,7 @@ eris is a TypeScript CLI run under bun. A POSIX `sh` shim (`eris`) execs the rou
 output contract and shell completion; verb groups are plugins composed at build time
 (`plugins/index.ts`). This build's plugins are yak
 (which also holds `eris login` and `eris logout`), socrates, doctor, advisor, doctrine, org-skills, gates, gate, loop, ask,
-mandate, bus, demeter, acp, workbench and tpm. `packages/` holds the workspace packages other repositories import, the wire
+mandate, bus, demeter, acp, workbench, tpm, settings and checks. `packages/` holds the workspace packages other repositories import, the wire
 contracts among them.
 
 ## Commands
@@ -16,6 +16,7 @@ bunx tsc --noEmit                    # typecheck
 bun test ./tests                     # the suite
 ast-grep scan                        # rules/ over the source, error severity
 ast-grep test --skip-snapshot-tests  # the rules' own cases, rule-tests/
+bunx pragma lint . --strict          # the architecture rules in pragma.ts
 shellcheck -s sh -S warning eris
 bun scripts/build.ts                 # compiled binary -> dist/eris-<os>-<arch>
 ERIS_BIN=dist/eris-<os>-<arch> bun test ./tests   # the same suite against the binary
@@ -91,5 +92,7 @@ Read the file for the area you are touching before you change it:
 | `eris ask`, `mandate`, `bus`, `demeter` | `docs/ASK.md`, `docs/MANDATE.md`, `docs/BUS.md`, `docs/DEMETER.md` |
 | `eris workbench`, `eris acp` | `docs/WORKBENCH.md` |
 | `eris tpm audit` | `docs/TPM.md` |
+| `eris settings notifications` | `docs/SETTINGS.md` |
+| `eris checks`, check-run telemetry | `docs/CHECKS.md` |
 | `eris gates init`, `eris org-skills` | `docs/GATES.md`, `docs/ORG-SKILLS.md` |
 | `eris --version`, `eris update` | `docs/UPDATE.md` |

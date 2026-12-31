@@ -24,6 +24,10 @@
  *  - A close `1000 "unsubscribed"` on an open socket (`eris bus unsubscribe` or Dash removed this
  *    machine's row) is terminal (`unsubscribed`, `bus.hub_unsubscribed`): reconnecting would register the
  *    row again at the head. Nothing reconnects after it.
+ *  - A connect proves nothing while the link is at fault: after `fail` (the store refused a write) or
+ *    `REPLACED_LIMIT` closes `1000 "replaced"` within `REPLACED_WINDOW_MS` (another machine uses this machine id),
+ *    neither a `hello` nor an open resets the backoff. `recovered()` ends a store fault; a socket that then holds for
+ *    `HUB_SETTLED_MS` ends either (`bus.hub_settled`). A released link never reconnects, so a handover is never counted.
  *  - `stop()` clears a pending reconnect and liveness timers, cancels a probe in flight and closes
  *    1000; nothing reconnects after it, and a probe result that arrives after it is dropped.
  *  - `release(deadlineMs)` keeps the live socket open, so the hub keeps pushing to it, until the
@@ -54,6 +58,12 @@ export declare const HUB_UNSUBSCRIBED_CLOSE: {
 };
 /** What an operator does once the hub removed this machine's row. */
 export declare const HUB_UNSUBSCRIBED_FIX = "eris bus run --replace";
+/** How long a socket holds before a fault is over: twice the longest wait, so a peer waiting its turn never looks like health. */
+export declare const HUB_SETTLED_MS: number;
+/** What an operator does when two machines share a machine id; `eris bus status` and `bus.hub_contested` carry it. */
+export declare const HUB_CONTESTED_FIX = "on the machine that was copied or restored from the other: eris bus run --new-machine-id --detach";
+/** The `docs/ERRORS.md` heading for a machine id two machines use. */
+export declare const HUB_CONTESTED_SLUG = "bus-machine-duplicate";
 /** What an operator does about a refused hub token; `eris bus status` and `bus.hub_refused` carry it. */
 export declare const HUB_REFUSED_FIX = "re-run eris login, then eris bus run --replace";
 /** The `docs/ERRORS.md` heading for a hub that refused the token. */
@@ -101,6 +111,9 @@ export interface HubHandlers {
     readonly onError?: (code: BusWireV3ErrorCode, ref?: string) => void;
     readonly onChannelEvent?: (frame: ChannelEventFrame) => void;
     readonly onRoster?: (frame: RosterFrame) => void;
+    readonly onPublished?: (frame: PublishedFrame) => void;
+    /** The current socket is gone (closed, silent past the liveness bound, or released); may run twice for one socket. */
+    readonly onDisconnect?: () => void;
     readonly onSessionEvent?: (frame: SessionEventFrame) => void;
     readonly onSessionHandover?: (frame: SessionHandoverFrame) => void;
 }
@@ -116,10 +129,19 @@ export type SessionEventFrame = Omit<Extract<BusServerFrameV3, {
 export type SessionHandoverFrame = Omit<Extract<BusServerFrameV3, {
     readonly t: "session_handover";
 }>, "t">;
+/** A `published` frame without its tag. */
+export type PublishedFrame = Omit<Extract<BusServerFrameV3, {
+    readonly t: "published";
+}>, "t">;
 /** A `roster` frame without its tag. */
 export type RosterFrame = Omit<Extract<BusServerFrameV3, {
     readonly t: "roster";
 }>, "t">;
+/** A store that refused a write: its error's code and when the first refusal was. */
+export interface StoreFault {
+    readonly code: string;
+    readonly since: string;
+}
 export interface ConnectHubOptions extends HubHandlers {
     readonly url: string;
     readonly token: string;
@@ -131,6 +153,8 @@ export interface ConnectHubOptions extends HubHandlers {
     readonly pingIntervalMs?: number | undefined;
     /** Silence bound before a socket is terminated as lost; `HUB_LIVENESS_BOUND_MS` when absent. */
     readonly livenessBoundMs?: number | undefined;
+    /** How long a socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
+    readonly settleMs?: number | undefined;
     /** Clock in ms; `Date.now` when absent. */
     readonly now?: (() => number) | undefined;
     /** Runs on every socket open, first connect and each reconnect, with the link: a session re-sends its attach and subscribe here. */
@@ -145,8 +169,14 @@ export interface HubLink {
     replay(after: number): boolean;
     /** Send one `bus-wire@3` client frame on the live socket; `false` when none is open. */
     send(frame: BusClientFrameV3): boolean;
-    /** Close the live socket 1011 and reconnect after the backoff, reading none of its later frames. */
-    fail(): void;
+    /** The store refused a write with `code`: close the live socket 1011 and reconnect after a growing backoff, reading none of its later frames. */
+    fail(code: string): void;
+    /** The store took a new event: the fault is over. */
+    recovered(): void;
+    /** The store fault the link backs off for, or `null`. */
+    storeFault(): StoreFault | null;
+    /** Since when another machine has been taking this machine id's socket, or `null`. */
+    contestedSince(): string | null;
     /** Milliseconds since the last server frame or pong when older than `livenessBoundMs`, else `null`. */
     staleMs(): number | null;
     /** Close 1000 and never reconnect. */

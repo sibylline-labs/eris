@@ -10,6 +10,7 @@
  *   POST /v1/mandates/:id/revoke          { handle?, session? }       → 200 { revoked: string[] }
  *   GET  /v1/mandates/:id               ?session=                   → 200 MandateNodeRead
  *   POST /v1/mandates/leaf              { handle, session }         → 200 MandateNodeRead
+ *   GET  /v1/mandates                   ?session=                   → 200 MandateList
  *
  * Invariants:
  *  - A handle or claim token stays `Redacted` until its single unwrap below: the use, mint and

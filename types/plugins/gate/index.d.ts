@@ -101,7 +101,10 @@ export interface BurdenCrossed {
 /** What a distribution's burden surface resolver receives. */
 export interface BurdenSurfacesRequest {
     readonly cwd: string;
+    /** The ref the change is measured from, at its merge-base with HEAD (or `headSha` when supplied). */
     readonly base: string;
+    /** Explicit target PR head commit SHA (full 40-hex) when supplied; defaults to checkout working tree against HEAD. */
+    readonly headSha?: string | undefined;
     readonly env: Readonly<Record<string, string | undefined>>;
 }
 /** What a distribution's change-impact reader receives. */
@@ -159,6 +162,21 @@ export interface GateSubcommand {
     readonly run: VerbHandler;
 }
 /** What a build supplies the gate verbs. */
+/** What `GateDefaults.obligations` reads. */
+export interface ObligationsRequest {
+    readonly cwd: string;
+    readonly env: Readonly<Record<string, string | undefined>>;
+}
+/** One `pragma-dst-obligation@1`: a property the change's declarations require a deterministic-simulation suite to prove. */
+export interface DstObligation {
+    /** `sha256hex(kind \n service \n subject)`, the id an attestation answers. */
+    readonly obligationId: string;
+    readonly kind: string;
+    readonly service: string;
+    readonly subject: string;
+    /** The seeds a pull request's run must cover. */
+    readonly minSeedsCi: number;
+}
 export interface GateDefaults {
     /** The door-class ladder `check` reads with no `--ladder` (static path or per-context resolver); absent, U0/U1 read R2 and U2/U3 read R1. */
     readonly ladderFile?: string | ((ctx: VerbContext) => string | undefined);
@@ -178,6 +196,8 @@ export interface GateDefaults {
     readonly burdenSurfaces?: (req: BurdenSurfacesRequest) => Promise<BurdenCrossed>;
     /** What the change owes by the external doors it reaches, for `record` and a floor check; null: no claim. Absent reads none. */
     readonly changeImpact?: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>;
+    /** The simulation-test obligations the checkout's declarations owe, printed by `gate ci`; absent prints none. A failure fails `gate ci`: an obligation that cannot be read is not one that is absent. */
+    readonly obligations?: (req: ObligationsRequest) => Promise<readonly DstObligation[]>;
     /** Optional receipt permalink renderer; absent records with no link. */
     readonly receiptLink?: (ctx: VerbContext) => ReceiptLink | null;
     /**

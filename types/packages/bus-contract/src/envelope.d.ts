@@ -39,13 +39,17 @@
  * booleans and a stable error code: the prompt, the summary and the PR link stay in Demeter. A
  * `linear.agent_session` event carries no fact at all, and a `gates.policy` event only the saved
  * bundle's sha.
+ * - A `mandate.request` or `mandate.node` event wakes a waiter on a signature or a revocation:
+ * it names the request, the mandate and its root by id, never a handle, claim token, scope or amount,
+ * and carries no authority, so its reader asks the mandate Worker again.
  * - A `gh.push` event names the pushed ref and commit: no commit message, author or diff. A
  * `ci.run` event names one run of a repo's CI script, its commit and the gate that failed: no log text.
- * - A subject is one of sixteen forms (`yak:observation:<id>` from, the two
+ * - A subject is one of twenty forms (`yak:observation:<id>` from, the two
  * `executor:` forms from, the two `demeter:` forms and `gates:policy:<slug>` from
- *, and `ci:run:<id>` from ). GitHub `owner/repo` is lowercase, so matching never folds
+ *, `ci:run:<id>` from, the two `mandate:` forms from, and the two
+ * `host:` forms `host:notice:<topic>/<host>` and `host:machine:<host>` from ). GitHub `owner/repo` is lowercase, so matching never folds
  * case; the normaliser lowercases. A pattern is a subject, or a prefix plus one trailing `*`
- * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:` or `ci:`; the glob is a raw string
+ * rooted at `gh:`, `linear:`, `logfire:`, `yak:`, `executor:`, `demeter:`, `gates:`, `ci:`, `mandate:` or `host:`; the glob is a raw string
  * prefix, not a segment match.
  * - `delivery_id` is the source's own delivery id (Linear `webhookId` delivery, GitHub
  * `X-GitHub-Delivery`, Logfire `logfire:<alertRunId>`), the per-org dedupe key.
@@ -79,9 +83,12 @@ export declare const BUS_ACTIONS: {
     readonly "linear.agent_session": readonly ["created", "prompted", "stopped"];
     readonly "gates.policy": readonly ["updated"];
     readonly "ci.run": readonly ["queued", "running", "passed", "failed", "cancelled"];
+    readonly "mandate.request": readonly ["signed"];
+    readonly "mandate.node": readonly ["revoked"];
+    readonly "host.notice": readonly ["emitted", "cleared"];
 };
 /** The subject forms (`ParsedSubject["kind"]`) an event of each type can carry. A
- * `linear.comment` or `linear.agent_session` is emitted with issue and team only; the bus log stamps its project on append
+ * `linear.comment`, `linear.agent_session` or `ask` is emitted without a project; the bus log stamps its project on append
  * (`the hub/src/log.ts`). Emitter tests hold each list equal to what the producers send. */
 export declare const BUS_SUBJECTS: {
     readonly "linear.issue": readonly ["linear:issue", "linear:team", "linear:project"];
@@ -94,7 +101,7 @@ export declare const BUS_SUBJECTS: {
     readonly "gh.check_suite": readonly ["gh:check", "gh:pr", "gh:repo"];
     readonly "gh.workflow_run": readonly ["gh:check", "gh:pr", "gh:repo"];
     readonly "gh.push": readonly ["gh:repo", "gh:check"];
-    readonly ask: readonly ["linear:issue", "linear:team", "gh:pr"];
+    readonly ask: readonly ["linear:issue", "linear:team", "gh:pr", "linear:project"];
     readonly "logfire.alert": readonly ["logfire:alert", "logfire:project"];
     readonly "executor.event": readonly ["executor:event", "executor:app"];
     readonly "yak.checkpoint": readonly ["yak:observation"];
@@ -103,6 +110,9 @@ export declare const BUS_SUBJECTS: {
     readonly "linear.agent_session": readonly ["linear:issue", "linear:team", "linear:project"];
     readonly "gates.policy": readonly ["gates:policy"];
     readonly "ci.run": readonly ["ci:run", "gh:repo", "gh:pr", "gh:check", "linear:issue"];
+    readonly "mandate.request": readonly ["mandate:request", "mandate:node"];
+    readonly "mandate.node": readonly ["mandate:node"];
+    readonly "host.notice": readonly ["host:notice", "host:machine"];
 };
 export type BusType = keyof typeof BUS_ACTIONS;
 export type BusAction = (typeof BUS_ACTIONS)[BusType][number];
@@ -160,6 +170,9 @@ export declare const SUBJECT_MAX = 255;
 export declare const SUBJECTS_MAX = 16;
 /** A GitHub `owner/name` in lowercase: the repo grammar of the `gh:` subjects, shared with `ask@1` `binds.repo`. */
 export declare const GH_REPO_PATTERN = "[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}";
+/** A host notice topic slug (e.g. `change`, `horsemen`) and host slug (e.g. `mini`, `org`). */
+export declare const HOST_TOPIC_PATTERN = "[a-z0-9][a-z0-9._-]{0,31}";
+export declare const HOST_NAME_PATTERN = "[a-z0-9][a-z0-9._-]{0,63}";
 /** An Executor app slug: no dot, so `<app>.<event>` splits at its first one. */
 export declare const EXECUTOR_APP_PATTERN = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /** A declared Executor event name: dotted lower-case words, at most 64 characters. */
@@ -215,8 +228,21 @@ export type ParsedSubject = {
 } | {
     readonly kind: "ci:run";
     readonly id: string;
+} | {
+    readonly kind: "mandate:request";
+    readonly id: string;
+} | {
+    readonly kind: "mandate:node";
+    readonly id: string;
+} | {
+    readonly kind: "host:notice";
+    readonly topic: string;
+    readonly host: string;
+} | {
+    readonly kind: "host:machine";
+    readonly host: string;
 };
-/** Read a subject into its parts, or `null` when it is not exactly one of the sixteen forms. Total over
+/** Read a subject into its parts, or `null` when it is not exactly one of the twenty forms. Total over
  * `unknown`. */
 export declare function parseSubject(raw: unknown): ParsedSubject | null;
 /** The subject string for its parts; `parseSubject(formatSubject(p))` equals `p` for every part
@@ -282,17 +308,22 @@ export declare const BusFacts: Schema.Struct<{
     readonly ref: Schema.optionalKey<Schema.String>;
     readonly failed_gate: Schema.optionalKey<Schema.String>;
     readonly runner_size: Schema.optionalKey<Schema.String>;
+    readonly request_id: Schema.optionalKey<Schema.String>;
+    readonly mandate_id: Schema.optionalKey<Schema.String>;
+    readonly root_id: Schema.optionalKey<Schema.String>;
     readonly document_id: Schema.optionalKey<Schema.String>;
     readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
     readonly container_id: Schema.optionalKey<Schema.String>;
     readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
     readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+    readonly source: Schema.optionalKey<Schema.String>;
+    readonly tag: Schema.optionalKey<Schema.String>;
 }>;
 export type BusFacts = typeof BusFacts.Type;
 export declare const BusEnvelope: Schema.Struct<{
     readonly envelope: Schema.Literal<"bus-envelope@1">;
-    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "linear.comment" | "linear.document" | "gh.pull_request" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.issue_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "logfire.alert" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run")[]>;
-    readonly action: Schema.Literals<readonly ("fixed" | "cancelled" | "failed" | "update" | "edited" | "released" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "closed" | "opened" | "updated" | "create" | "errored" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "fired" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "waiting_human" | "succeeded" | "budget_exceeded" | "exported" | "warmed" | "prompted" | "passed")[]>;
+    readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
+    readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
     readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
     readonly actor: Schema.String;
     readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -333,11 +364,16 @@ export declare const BusEnvelope: Schema.Struct<{
         readonly ref: Schema.optionalKey<Schema.String>;
         readonly failed_gate: Schema.optionalKey<Schema.String>;
         readonly runner_size: Schema.optionalKey<Schema.String>;
+        readonly request_id: Schema.optionalKey<Schema.String>;
+        readonly mandate_id: Schema.optionalKey<Schema.String>;
+        readonly root_id: Schema.optionalKey<Schema.String>;
         readonly document_id: Schema.optionalKey<Schema.String>;
         readonly container: Schema.optionalKey<Schema.Literals<readonly ["project", "team", "initiative", "issue", "workspace"]>>;
         readonly container_id: Schema.optionalKey<Schema.String>;
         readonly actor_type: Schema.optionalKey<Schema.Literals<readonly ["user", "oauth_client", "integration", "external_user", "unknown"]>>;
         readonly actor_kind: Schema.optionalKey<Schema.Literals<readonly ["human", "bot"]>>;
+        readonly source: Schema.optionalKey<Schema.String>;
+        readonly tag: Schema.optionalKey<Schema.String>;
     }>;
 }>;
 export type BusEnvelope = typeof BusEnvelope.Type;

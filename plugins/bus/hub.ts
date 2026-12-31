@@ -24,6 +24,10 @@
  *  - A close `1000 "unsubscribed"` on an open socket (`eris bus unsubscribe` or Dash removed this
  *    machine's row) is terminal (`unsubscribed`, `bus.hub_unsubscribed`): reconnecting would register the
  *    row again at the head. Nothing reconnects after it.
+ *  - A connect proves nothing while the link is at fault: after `fail` (the store refused a write) or
+ *    `REPLACED_LIMIT` closes `1000 "replaced"` within `REPLACED_WINDOW_MS` (another machine uses this machine id),
+ *    neither a `hello` nor an open resets the backoff. `recovered()` ends a store fault; a socket that then holds for
+ *    `HUB_SETTLED_MS` ends either (`bus.hub_settled`). A released link never reconnects, so a handover is never counted.
  *  - `stop()` clears a pending reconnect and liveness timers, cancels a probe in flight and closes
  *    1000; nothing reconnects after it, and a probe result that arrives after it is dropped.
  *  - `release(deadlineMs)` keeps the live socket open, so the hub keeps pushing to it, until the
@@ -78,6 +82,18 @@ const PROBE_MAX_BYTES = 4096;
 export const HUB_UNSUBSCRIBED_CLOSE = { code: 1000, reason: "unsubscribed" } as const;
 /** What an operator does once the hub removed this machine's row. */
 export const HUB_UNSUBSCRIBED_FIX = "eris bus run --replace";
+
+/** The close the hub sends a socket when another connection takes its machine id. */
+const HUB_REPLACED_CLOSE = { code: 1000, reason: "replaced" } as const;
+/** This many replaced sockets within `REPLACED_WINDOW_MS` mean another machine uses this machine id. */
+const REPLACED_LIMIT = 3;
+const REPLACED_WINDOW_MS = 60_000;
+/** How long a socket holds before a fault is over: twice the longest wait, so a peer waiting its turn never looks like health. */
+export const HUB_SETTLED_MS = 2 * BACKOFF_CAP_MS;
+/** What an operator does when two machines share a machine id; `eris bus status` and `bus.hub_contested` carry it. */
+export const HUB_CONTESTED_FIX = "on the machine that was copied or restored from the other: eris bus run --new-machine-id --detach";
+/** The `docs/ERRORS.md` heading for a machine id two machines use. */
+export const HUB_CONTESTED_SLUG = "bus-machine-duplicate";
 
 /** What an operator does about a refused hub token; `eris bus status` and `bus.hub_refused` carry it. */
 export const HUB_REFUSED_FIX = "re-run eris login, then eris bus run --replace";
@@ -160,6 +176,9 @@ export interface HubHandlers {
   readonly onError?: (code: BusWireV3ErrorCode, ref?: string) => void;
   readonly onChannelEvent?: (frame: ChannelEventFrame) => void;
   readonly onRoster?: (frame: RosterFrame) => void;
+  readonly onPublished?: (frame: PublishedFrame) => void;
+  /** The current socket is gone (closed, silent past the liveness bound, or released); may run twice for one socket. */
+  readonly onDisconnect?: () => void;
   readonly onSessionEvent?: (frame: SessionEventFrame) => void;
   readonly onSessionHandover?: (frame: SessionHandoverFrame) => void;
 }
@@ -170,8 +189,16 @@ export type ChannelEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "ch
 export type SessionEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_event" }>, "t">;
 /** A `session_handover` frame without its tag. */
 export type SessionHandoverFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_handover" }>, "t">;
+/** A `published` frame without its tag. */
+export type PublishedFrame = Omit<Extract<BusServerFrameV3, { readonly t: "published" }>, "t">;
 /** A `roster` frame without its tag. */
 export type RosterFrame = Omit<Extract<BusServerFrameV3, { readonly t: "roster" }>, "t">;
+
+/** A store that refused a write: its error's code and when the first refusal was. */
+export interface StoreFault {
+  readonly code: string;
+  readonly since: string;
+}
 
 export interface ConnectHubOptions extends HubHandlers {
   readonly url: string;
@@ -184,6 +211,8 @@ export interface ConnectHubOptions extends HubHandlers {
   readonly pingIntervalMs?: number | undefined;
   /** Silence bound before a socket is terminated as lost; `HUB_LIVENESS_BOUND_MS` when absent. */
   readonly livenessBoundMs?: number | undefined;
+  /** How long a socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
+  readonly settleMs?: number | undefined;
   /** Clock in ms; `Date.now` when absent. */
   readonly now?: (() => number) | undefined;
   /** Runs on every socket open, first connect and each reconnect, with the link: a session re-sends its attach and subscribe here. */
@@ -199,8 +228,14 @@ export interface HubLink {
   replay(after: number): boolean;
   /** Send one `bus-wire@3` client frame on the live socket; `false` when none is open. */
   send(frame: BusClientFrameV3): boolean;
-  /** Close the live socket 1011 and reconnect after the backoff, reading none of its later frames. */
-  fail(): void;
+  /** The store refused a write with `code`: close the live socket 1011 and reconnect after a growing backoff, reading none of its later frames. */
+  fail(code: string): void;
+  /** The store took a new event: the fault is over. */
+  recovered(): void;
+  /** The store fault the link backs off for, or `null`. */
+  storeFault(): StoreFault | null;
+  /** Since when another machine has been taking this machine id's socket, or `null`. */
+  contestedSince(): string | null;
   /** Milliseconds since the last server frame or pong when older than `livenessBoundMs`, else `null`. */
   staleMs(): number | null;
   /** Close 1000 and never reconnect. */
@@ -260,7 +295,7 @@ function probeRefusal(options: ConnectHubOptions, signal: AbortSignal): Promise<
     Effect.match(request, {
       onSuccess: (): HubAnswer | null => null,
       onFailure: (err): HubAnswer | null => {
-        if (!RateLimitedError.is(err) && !(HeraHttpError.is(err) && err.reason === "HttpStatusError")) return null;
+        if (!RateLimitedError.is(err) && !(HeraHttpError.is(err) && (err.reason === "HttpStatusError" || err.reason === "RedirectRefused"))) return null;
         if (err.status === undefined) return null;
         const code = problemCode(err.body);
         return code === undefined ? { status: err.status } : { status: err.status, code };
@@ -289,7 +324,11 @@ export function connectHub(options: ConnectHubOptions): HubLink {
   const livenessBoundMs = options.livenessBoundMs ?? HUB_LIVENESS_BOUND_MS;
   const now = options.now ?? Date.now;
   const resetOn = options.backoffResetOn ?? "hello";
+  const settleMs = options.settleMs ?? HUB_SETTLED_MS;
   const startedAt = now();
+  let fault: StoreFault | null = null;
+  let contested: string | null = null;
+  let replacedAt: number[] = [];
   let lastFrameAt: number | null = null;
   let live: LiveWebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -302,7 +341,17 @@ export function connectHub(options: ConnectHubOptions): HubLink {
   let onStopped: (() => void) | null = null;
   let onReleased: (() => void) | null = null;
 
-  const receive = (data: unknown): void => {
+  /** Count a replaced socket; the one that reaches the limit marks the machine id contested. */
+  const noteReplaced = (): void => {
+    const at = now();
+    replacedAt = [...replacedAt.filter((t) => at - t < REPLACED_WINDOW_MS), at];
+    if (contested !== null || replacedAt.length < REPLACED_LIMIT) return;
+    contested = new Date(at).toISOString();
+    log.warn("bus.hub_contested", { replaced: replacedAt.length, window_ms: REPLACED_WINDOW_MS, fix: HUB_CONTESTED_FIX });
+  };
+
+  /** Handle one frame; `proven` runs when it proves the connection. */
+  const receive = (data: unknown, proven: () => void): void => {
     const read = readFrame(data);
     if (Result.isFailure(read)) {
       log.warn("bus.frame_refused", { ...read.failure });
@@ -311,7 +360,7 @@ export function connectHub(options: ConnectHubOptions): HubLink {
     const frame = read.success;
     switch (frame.t) {
       case "hello":
-        if (resetOn === "hello") attempt = 0;
+        if (resetOn === "hello") proven();
         options.onHello?.({ seq_head: frame.seq_head, cursor: frame.cursor, floor: frame.floor });
         return;
       case "replayed":
@@ -329,6 +378,11 @@ export function connectHub(options: ConnectHubOptions): HubLink {
       case "channel_event": {
         const { t: _t, ...rest } = frame;
         options.onChannelEvent?.(rest);
+        return;
+      }
+      case "published": {
+        const { t: _t, ...rest } = frame;
+        options.onPublished?.(rest);
         return;
       }
       case "roster": {
@@ -363,8 +417,13 @@ export function connectHub(options: ConnectHubOptions): HubLink {
     let lastActivityAt = now();
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let livenessTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
     const stopTimers = (): void => {
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
       if (pingTimer !== null) {
         clearInterval(pingTimer);
         pingTimer = null;
@@ -373,8 +432,26 @@ export function connectHub(options: ConnectHubOptions): HubLink {
         clearTimeout(livenessTimer);
         livenessTimer = null;
       }
+      options.onDisconnect?.();
     };
     clearSocketTimers = stopTimers;
+
+    /** The connection is up: reset the backoff, or, at fault, only once this socket has held for `settleMs`. */
+    const proven = (): void => {
+      if (fault === null && contested === null) {
+        attempt = 0;
+        return;
+      }
+      settleTimer ??= setTimeout(() => {
+        settleTimer = null;
+        if (live !== ws || evicted) return;
+        if (fault !== null || contested !== null) log.info("bus.hub_settled", {});
+        fault = null;
+        contested = null;
+        replacedAt = [];
+        attempt = 0;
+      }, settleMs);
+    };
 
     const armLiveness = (): void => {
       if (livenessTimer !== null) clearTimeout(livenessTimer);
@@ -422,7 +499,7 @@ export function connectHub(options: ConnectHubOptions): HubLink {
     ws.onopen = () => {
       if (live !== ws || evicted) return;
       opened = true;
-      if (resetOn === "open") attempt = 0;
+      if (resetOn === "open") proven();
       lastActivityAt = now();
       armLiveness();
       options.onOpen?.(link);
@@ -440,7 +517,7 @@ export function connectHub(options: ConnectHubOptions): HubLink {
       lastFrameAt = t;
       lastActivityAt = t;
       armLiveness();
-      receive(event.data);
+      receive(event.data, proven);
     };
     ws.onclose = (event) => {
       stopTimers();
@@ -462,6 +539,7 @@ export function connectHub(options: ConnectHubOptions): HubLink {
         log.warn("bus.hub_unsubscribed", { fix: HUB_UNSUBSCRIBED_FIX });
         return;
       }
+      if (opened && event.code === HUB_REPLACED_CLOSE.code && event.reason === HUB_REPLACED_CLOSE.reason) noteReplaced();
       const delay = backoff(attempt);
       if (opened) {
         log.warn("bus.disconnected", { code: event.code, attempt, retry_ms: Math.round(delay) });
@@ -529,7 +607,8 @@ export function connectHub(options: ConnectHubOptions): HubLink {
 
     send,
 
-    fail() {
+    fail(code) {
+      fault = { code, since: fault?.since ?? new Date(now()).toISOString() };
       const ws = live;
       if (ws === null) return;
       live = null;
@@ -544,6 +623,20 @@ export function connectHub(options: ConnectHubOptions): HubLink {
         }
       }, STOP_GRACE_MS);
       grace.unref?.();
+    },
+
+    recovered() {
+      if (fault === null) return;
+      fault = null;
+      if (contested === null) attempt = 0;
+    },
+
+    storeFault() {
+      return fault;
+    },
+
+    contestedSince() {
+      return contested;
     },
 
     staleMs() {

@@ -60,9 +60,12 @@ async function visibilityOf(deps: LocalDeps, origin: string): Promise<TpmRepo["v
   return v === "public" ? "public" : v === "private" || v === "internal" ? "private" : null;
 }
 
-async function reviewMdInSync(deps: LocalDeps, path: string): Promise<boolean | null> {
+async function reviewMdInSync(deps: LocalDeps, path: string, isPublic: boolean): Promise<boolean | null> {
   if (!deps.signedIn) return null;
-  const r = await runErisVerb(["socrates", "export-review", ...(deps.socratesProject !== undefined ? ["--project", deps.socratesProject] : []), "--out", join(path, "REVIEW.md"), "--check"], { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path });
+  const r = await runErisVerb(
+    ["socrates", "export-review", ...(deps.socratesProject !== undefined ? ["--project", deps.socratesProject] : []), ...(isPublic ? ["--public"] : []), "--out", join(path, "REVIEW.md"), "--check"],
+    { env: { ...deps.env }, timeoutMs: DEADLINE_MS, cwd: path },
+  );
   if (r.kind === "ok") return true;
   // Exit 1 also carries `socrates-refused` (several enrolled projects, no --project): that is a check
   // that did not run, never drift.
@@ -112,7 +115,7 @@ export async function readLocal(deps: LocalDeps, paths: readonly string[], polic
       }
     }
     const reviewMd = existsSync(join(path, "REVIEW.md"));
-    const inSync = reviewMd ? await reviewMdInSync(deps, path) : null;
+    const inSync = reviewMd ? await reviewMdInSync(deps, path, visibility === "public") : null;
     if (reviewMd && deps.signedIn && inSync === null) reviewMdUnchecked = true;
     repos.push({
       path,

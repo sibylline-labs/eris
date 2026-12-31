@@ -118,3 +118,11 @@ export function owedBy(gate: string, artifact: Uint8Array): EvidenceKind[] {
   const t = targetChanges(artifact);
   return t?.kind === "delta" && t.add + t.remove + t.change > 0 ? ["screenshot"] : [];
 }
+
+/** The stderr warning printed when a receipt owes artifact-derived evidence it does not carry. */
+export function owedWarning(gate: string, lacking: ReadonlyArray<EvidenceKind>): string {
+  return (
+    `WARN burden: ${gate}'s artifact is a non-empty target delta; its receipt carries no ${lacking.join(", ")} ` +
+    "(eris graph diff <baseline.json> <target.delta.json> --image <png>, then record it again with --screenshot <png>)"
+  );
+}

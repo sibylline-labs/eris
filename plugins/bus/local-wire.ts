@@ -12,12 +12,13 @@
  * strict (an undeclared key at any depth is refused) and bounded by bytes before it parses.
  */
 
+import { createHash } from "node:crypto";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { HeraSchema } from "@sibylline-labs/hera/core";
 import { ANCESTRY_MAX } from "./ancestry";
 import { BusEnvelope, SUBJECT_MAX } from "eris/bus-contract";
-import { BUS_CHANNEL_SUBS_MAX, BUS_SESSION_RUNTIMES, BusAgentName, BusIssueKey, BusLaneSlug, BusRepo, BusSessionId, ChannelSubjectPattern } from "eris/bus-contract";
+import { BUS_CHANNEL_SUBS_MAX, BUS_SESSION_RUNTIMES, BusActiveWithinSeconds, BusAgentName, BusChannelMessage, BusPublishId, BusIssueKey, BusLaneSlug, BusRepo, BusSessionId, ChannelSubjectPattern } from "eris/bus-contract";
 import { BUS_ROSTER_MAX, BusServerFrameV3 } from "eris/bus-contract";
 
 /** The longest request line, in UTF-8 bytes, newline excluded. */
@@ -115,6 +116,24 @@ export const LocalChannelFrame = Schema.Struct({
 });
 export type LocalChannelFrame = typeof LocalChannelFrame.Type;
 
+/** Names a login without carrying it: two processes hold the same gateway URL and token exactly when these match. */
+export function loginDigest(url: string, token: string): string {
+  return createHash("sha256").update(`${url.replace(/\/+$/, "")}\n${token}`).digest("hex");
+}
+
+/**
+ * Publish one channel message as the operator on the daemon's hub socket. The daemon sends it only for
+ * its own `login` (`loginDigest`), and answers `channel_publish_unsent` whenever it holds no
+ * confirmation: the caller then publishes over HTTP with the same `id`, which the hub delivers once.
+ */
+const ChannelPublishRequest = Schema.Struct({
+  op: Schema.Literal("channel_publish"),
+  login: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  id: BusPublishId,
+  message: BusChannelMessage,
+  active_within_seconds: Schema.optionalKey(BusActiveWithinSeconds),
+});
+
 const CSeqs = Schema.Array(PositiveId).check(Schema.isMinLength(1), Schema.isMaxLength(ACK_MANY_MAX));
 
 export const LocalRequest = Schema.Union([
@@ -143,6 +162,7 @@ export const LocalRequest = Schema.Union([
   Schema.Struct({ op: Schema.Literal("status") }),
   Schema.Struct({ op: Schema.Literal("roster") }),
   ChannelBindRequest,
+  ChannelPublishRequest,
   Schema.Struct({
     op: Schema.Literal("channel_subscribe"),
     session: BusSessionId,
@@ -220,6 +240,12 @@ export const LocalHubRefusal = Schema.Struct({
   at: Schema.String.check(Schema.isMaxLength(64)),
 });
 
+/** The store refusing writes: the store error's code and when it first refused. */
+export const LocalStoreFault = Schema.Struct({
+  code: Schema.String.check(Schema.isMaxLength(64)),
+  since: Schema.String.check(Schema.isMaxLength(64)),
+});
+
 /** What `eris bus status` and a starting `eris bus run` read about the running daemon. */
 export const LocalStatus = Schema.Struct({
   op: Schema.Literal("status"),
@@ -230,6 +256,10 @@ export const LocalStatus = Schema.Struct({
   started_at: Schema.String.check(Schema.isMaxLength(64)),
   hub: LocalHubState,
   hub_refusal: Schema.optionalKey(LocalHubRefusal),
+  /** Present while the store refuses events, so none arrive. */
+  store_fault: Schema.optionalKey(LocalStoreFault),
+  /** Present while another machine keeps taking this machine id's hub socket. */
+  hub_contested: Schema.optionalKey(Schema.Struct({ since: Schema.String.check(Schema.isMaxLength(64)) })),
   sessions: Schema.Array(LocalSessionStatus),
   /** Absent from an older daemon: never read as "no bindings". */
   channel_sessions: Schema.optionalKey(Schema.Array(LocalChannelBindingStatus)),
@@ -315,6 +345,8 @@ export const LocalReply = Schema.Union([
     unknown: Schema.Array(PositiveId).check(Schema.isMaxLength(ACK_MANY_MAX)),
   }),
   Schema.Struct({ op: Schema.Literal("channel_event"), ...LocalChannelFrame.fields }),
+  Schema.Struct({ op: Schema.Literal("channel_published"), id: BusPublishId, c_seq: Remainder, delivered: Remainder }),
+  Schema.Struct({ op: Schema.Literal("channel_publish_unsent"), id: BusPublishId }),
   Schema.Struct({ op: Schema.Literal("error"), code: LocalErrorCode }),
 ]);
 export type LocalReply = typeof LocalReply.Type;

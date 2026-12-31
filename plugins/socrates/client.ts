@@ -176,7 +176,7 @@ export interface SocratesEndpoint {
 /** The url and bearer `eris login` wrote (or ERIS_YAKS_URL / ERIS_YAKS_TOKEN); a failure block when none resolves. */
 export async function socratesEndpoint(ctx: VerbContext, deps: SocratesDeps): Promise<SocratesEndpoint> {
   const home = deps.home ?? ctx.env.HOME ?? homedir();
-  const bearer = await resolveOrgBearer({ home, env: ctx.env, cwd: deps.cwd ?? process.cwd() });
+  const bearer = await resolveOrgBearer({ home, env: ctx.env, cwd: deps.cwd ?? process.cwd(), surface: "tracker" });
   if ("reason" in bearer) fail(ctx, bearer.slug, bearer.reason, bearer.fix);
   return { base: bearer.value.url.replace(/\/+$/, ""), token: bearer.value.token };
 }

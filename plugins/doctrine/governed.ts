@@ -78,7 +78,7 @@ export async function governedTree(ctx: VerbContext, tree: OrgTree, at: Governed
   const project = at.project === undefined ? undefined : scopes.find((key) => key === `linear:project:${at.project!.toLowerCase()}`);
   if (project !== undefined) return fail(scopeUnresolved([project], "the gateway resolves a policy for an issue, not for a project", "Use a build that resolves a project's policy, or read the project's policy in the org's Gates settings."));
 
-  const bearer = await resolveOrgBearer({ home: at.home, env: ctx.env, cwd: at.cwd });
+  const bearer = await resolveOrgBearer({ home: at.home, env: ctx.env, cwd: at.cwd, surface: "tracker" });
   if ("reason" in bearer) return fail(scopeUnresolved(scopes, bearer.reason, bearer.fix));
   const ep = gatesEndpoint(bearer.value.url, bearer.value.token, { fetch: at.fetch });
   if (!ep.ok) return ep;

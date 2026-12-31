@@ -21,7 +21,7 @@ import { heldClaim, releaseClaim } from "./claims";
 import { stopClaude } from "./claude";
 import { endpoint, type Run, runtimeEnv } from "./deps";
 import { block, LoopFailure, stop, usage } from "./failure";
-import { loopOf } from "./names";
+import { loopOf, TPM_SLUG } from "./names";
 import { openTpmPrs, TRAIN_READY } from "./open-prs";
 import { dropRexRecord, rexClose } from "./rex";
 import { findSession, sessionIdOf, sessionNameOf } from "./sessions";
@@ -35,11 +35,8 @@ export function sessionReceipt(verb: string, id: string, name: string, legacyPre
   return l !== null ? `${verb} ${l.issue} → loop ${l.slug} · ${id}` : `${verb} ${name.trim() || id} · ${id}`;
 }
 
-/** The loop that manages a project's issues and lands their pull requests. */
-const TPM_SLUG = "tpm";
-
 /** Refuse to stop the tpm loop on `issue` while pull requests it manages are open and not handed on. */
-async function refuseOpenPrs(run: Run, issue: string): Promise<void> {
+export async function refuseOpenPrs(run: Run, issue: string): Promise<void> {
   const { open, unread } = await openTpmPrs(run, issue);
   if (unread.length > 0) run.warn(`eris loop: could not check every open PR of the tpm loop on ${issue}${open.length === 0 ? ", so stopping it without that check" : ""}: ${unread.join("; ")}`);
   if (open.length === 0) return;

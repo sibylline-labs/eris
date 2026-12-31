@@ -38,6 +38,8 @@ export { RexCoords };
 export declare const REX_MIN_VERSION = "1.0.0";
 /** The Rex session loops open their windows in, unless `--rex-session` names another. */
 export declare const REX_SESSION_DEFAULT = "eris-loops";
+/** The env var set inside every Rex window `openRexWindow` creates, naming its shared container session. */
+export declare const REX_LOOP_SESSION_ENV = "ERIS_LOOP_REX_SESSION";
 /** The wrapper's exit status when the env file cannot be read. */
 export declare const ENV_FILE_EXIT = 97;
 export declare const MULTIPLEXERS: readonly ["auto", "rex", "legacy"];
@@ -75,6 +77,19 @@ export type RexProbe = {
     readonly absent: boolean;
     readonly why: string;
 };
+export declare const Created: Schema.Struct<{
+    readonly window_id: Schema.NullOr<Schema.String>;
+    readonly block_ids: Schema.NullOr<Schema.$Array<Schema.NullOr<Schema.String>>>;
+}>;
+export declare const CreatedSession: Schema.Struct<{
+    readonly session_id: Schema.String;
+    readonly initial_windows: Schema.optionalKey<Schema.NullOr<Schema.$Array<Schema.Struct<{
+        readonly window_id: Schema.NullOr<Schema.String>;
+        readonly block_ids: Schema.NullOr<Schema.$Array<Schema.NullOr<Schema.String>>>;
+    }>>>>;
+}>;
+export declare const decodeOr: <S extends Schema.Top>(schema: S, raw: unknown) => S["Type"] | null;
+export declare function parseJson(text: string): unknown;
 /** The first `x.y.z[-pre]` in `raw`, or null. */
 export declare const versionIn: (raw: string) => string | null;
 /** Whether `version` is at least `REX_MIN_VERSION` in semver order (`1.0.2-preview.2` is; `1.0.0-rc.1` is not). */
@@ -88,6 +103,8 @@ export declare function normaliseRexSession(raw: string | undefined): string;
 /** The Rex a launch runs on (null: the headless launch), per `--multiplexer`. */
 export declare function resolveMultiplexer(run: Run, mode: Multiplexer): Promise<RexHost | null>;
 export declare const rexDir: (home: string) => string;
+/** Write `path` whole (temp file + rename) in `dir`, owner-only (dir 0700, file 0600). */
+export declare function writeOwnerOnly(dir: string, path: string, text: string): void;
 /** Record a Rex session; a failure only warns (the session runs, and `rex` still lists its window). */
 export declare function writeRexRecord(run: Run, record: RexRecord): void;
 export declare function dropRexRecord(home: string, id: string): void;
@@ -99,6 +116,8 @@ export declare function matchRexRecords(home: string, ref: string, legacyPrefixe
 export declare const rexRecordFor: (home: string, id: string) => RexRecord | null;
 /** The `rex` CLI to address a recorded block with: the PATH's, else `loop-launch-failed`. */
 export declare function rexBin(run: Run): string;
+/** `rex -S <server> <args>`'s stdout; a call that fails is `loop-launch-failed`. */
+export declare function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string>;
 /** Every name the env file must `unset` so the Rex server's own env cannot leak into the loop child. */
 export declare function rexUnsetNames(rawEnv: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>, child: Readonly<Record<string, string>>): ReadonlyArray<string>;
 /** The env file's text: an `export` per name the child gets, an `unset` per name it must not inherit from the server. */
@@ -154,5 +173,10 @@ export declare function rexSubmit(run: Run, coords: RexCoords, text: string): Pr
 export declare function rexClose(run: Run, coords: RexCoords, opts?: {
     readonly interrupt?: boolean;
 }): Promise<void>;
-/** Focus the block on the server, then ask the connected Rex app to show its session and window. */
-export declare function rexOpenInApp(run: Run, coords: RexCoords): Promise<void>;
+/**
+ * The label of the Rex app running on this machine, or null when there is not exactly one. An app has the
+ * same label on every server it is attached to, and here it is the one attached over the local socket.
+ */
+export declare function thisMachinesApp(run: Run): Promise<string | null>;
+/** Focus the block on the server, then ask a connected Rex app to show its session and window: the one labelled `app`, else the only one. */
+export declare function rexOpenInApp(run: Run, coords: RexCoords, app?: string): Promise<void>;

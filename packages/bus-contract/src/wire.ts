@@ -59,6 +59,9 @@
  * - A session has one owner. A `session_attach` from another socket acting for the same member takes
  * it over, and the previous owner gets `session_handover`: it stops acting for the session and does
  * not attach it again unless its user brings the session back.
+ * - A `publish` with `ack: true` is answered by `published` or by `error` naming its id. Without `ack`
+ * success is silent, so a client that cannot decode `published` never receives it. A hub that does
+ * not know `ack` refuses the frame as `bad_frame`.
  * - New frames are appended to the unions: a reader may index `BusServerFrameV3.members`.
  */
 
@@ -93,6 +96,10 @@ export const BUS_LEASES_PATH = "/v1/bus/leases";
 export const BUS_PUBLISH_PATH = "/v1/bus/publish";
 /** Where a `bus:write` token reports a CI run: `POST` one `ci.run` `bus-envelope@1`. */
 export const BUS_CI_EVENTS_PATH = "/v1/bus/ci-events";
+/** Where a `bus:write` token emits a host notice: `POST` one `host.notice` `bus-envelope@1`. */
+export const BUS_HOST_NOTICES_PATH = "/v1/bus/host-notices";
+/** Canonical allowlisted `url` for `host.notice` envelopes. */
+export const BUS_HOST_NOTICES_URL = "https://dash.sibylline.group/bus";
 /** The query parameter carrying the client's `BusMachineId` on a connect. Not a header: the gateway
  * reads no client-sent `x-bus-*` header, and builds the four below from verify and this value. */
 export const BUS_MACHINE_QUERY = "machine";
@@ -101,9 +108,12 @@ export const BUS_MACHINE_QUERY = "machine";
  * (`eris bus pull`, `eris doctor`) is not listed as a machine; its `ack` is refused. */
 export const BUS_EPHEMERAL_QUERY = "ephemeral";
 
-/** The bearer route prefix that removes one of the caller's machines:
+/** The bearer route that lists machines: a `GET` answers `BusMachinesResult`, a member's own or an
+ * admin's whole org. It is also the prefix that removes one of the caller's machines:
  * `DELETE /v1/bus/machines/<machine_id>`, with `?member=<member ulid>` for an admin naming another member's. */
 export const BUS_MACHINES_PATH = "/v1/bus/machines";
+/** The bearer route that lists the org's newest log rows: `GET`, with `?limit=<1..BUS_RECENT_MAX>`. */
+export const BUS_RECENT_PATH = "/v1/bus/recent";
 /** The query parameter naming whose machine a `DELETE` removes; absent, the caller's own. */
 export const BUS_MEMBER_QUERY = "member";
 
@@ -251,6 +261,8 @@ const PublishFrame = Schema.Struct({
   session: Schema.optionalKey(BusSessionId),
   message: BusChannelMessage,
   active_within_seconds: Schema.optionalKey(BusActiveWithinSeconds),
+  /** Ask the hub to confirm an admitted publish with a `published` frame. */
+  ack: Schema.optionalKey(Schema.Literal(true)),
 });
 const ChannelAckFrame = Schema.Struct({
   t: Schema.Literal("channel_ack"),
@@ -261,7 +273,7 @@ const ChannelAckFrame = Schema.Struct({
 /** An envelope subject or a prefix glob over the envelope forms (`linear:issue:*`), never a channel subject. */
 export const EventSubjectPattern = Schema.String.check(
   Schema.isMaxLength(SUBJECT_MAX),
-  Schema.isPattern(/^(?:gh|linear|logfire|yak|executor):[!-~]+$/, { expected: "an envelope subject form" }),
+  Schema.isPattern(/^(?:gh|linear|logfire|yak|executor|demeter|gates|ci|mandate|host):[!-~]+$/, { expected: "an envelope subject form" }),
   Schema.makeFilter((raw: string) => parseSubjectPattern(raw) !== null, { expected: "a bus subject or a prefix glob" }),
 );
 const EventPatterns = Schema.Array(EventSubjectPattern).check(Schema.isMinLength(1), Schema.isMaxLength(BUS_EVENT_SUBS_MAX), Schema.isUnique());
@@ -369,6 +381,15 @@ const SessionHandoverFrame = Schema.Struct({
   new_owner_machine: BusMachineId,
 });
 
+/** The answer to a `publish` that set `ack`: its position in the channel log and how many sessions
+ * took it, both 0 for a repeat `(sender, id)`. */
+const PublishedFrame = Schema.Struct({
+  t: Schema.Literal("published"),
+  id: BusPublishId,
+  c_seq: Schema.Union([Seq, Schema.Literal(0)]),
+  delivered: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+
 /** Every `bus-wire@3` server frame: the `@2` frames, an error with the widened codes, and the channel frames. */
 export const BusServerFrameV3 = Schema.Union([
   HelloFrame,
@@ -380,6 +401,7 @@ export const BusServerFrameV3 = Schema.Union([
   RosterFrame,
   SessionEventFrame,
   SessionHandoverFrame,
+  PublishedFrame,
 ]);
 export type BusServerFrameV3 = typeof BusServerFrameV3.Type;
 

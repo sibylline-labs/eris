@@ -332,3 +332,56 @@ describe("eris doctor flags and --fix", () => {
     expect(skillMd).toContain("https://raw.githubusercontent.com/sibylline-labs/eris/main/skills/eris-doctor/references/agentic-harness.md");
   });
 });
+
+describe("eris doctor bus.machine-id", () => {
+  // admits: [boundary-io] the finding crosses a child eris, bus.sock and the status JSON; a renamed field or a lost org selector turns it into a silent pass that no type sees.
+  it("fails with the re-key command while another machine uses this machine's bus id, and passes once it stops", async () => {
+    /** When doctor misreads the daemon's status, two cloned machines keep dropping each other's events under a clean checkup: observed on the check's status and fix in `eris doctor --output json`. */
+    sb = sandbox("eris-doctor-bus-");
+    const org = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const erisDir = join(sb.home, ".eris");
+    mkdirSync(erisDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(erisDir, "yaks.json"), JSON.stringify({ url: "http://127.0.0.1:9", token: ["sib", org, "x".repeat(43)].join("_") }), { mode: 0o600 });
+
+    let contested = true;
+    const daemon = Bun.listen({
+      unix: join(erisDir, "bus.sock"),
+      socket: {
+        data(socket) {
+          const status = { op: "status", pid: process.pid, version: "0.0.0", build: null, exe: "/eris", started_at: "2026-01-01T00:00:00.000Z", hub: "connecting", sessions: [] };
+          socket.write(`${JSON.stringify({ ...status, ...(contested ? { hub_contested: { since: "2026-01-01T00:01:00.000Z" } } : {}) })}\n`);
+        },
+      },
+    });
+    const check = async () => {
+      const res = await sb.run(["doctor", "--output", "json"]);
+      return (JSON.parse(res.stdout) as { checks: Array<{ id: string; status: string; fix?: string }> }).checks.find((c) => c.id === "bus.machine-id");
+    };
+    try {
+      expect(await check()).toMatchObject({ status: "fail", fix: "On the copy, run: eris bus run --new-machine-id --detach" });
+      contested = false;
+      expect(await check()).toMatchObject({ status: "pass", summary: `no other machine uses this machine's bus id in org ${org}` });
+    } finally {
+      daemon.stop(true);
+    }
+  });
+});
+
+describe("eris doctor loop.capacity", () => {
+  // admits: [boundary-io] the finding crosses a child eris and its JSON or its failure block; a renamed field or slug turns a broken hosts.json into a silent pass.
+  it("lists this machine's loops against its cap, and fails on a hosts.json nothing can read", async () => {
+    /** When doctor misreads the capacity reply, a machine that refuses every placed loop looks healthy: observed on the check's status and evidence in `eris doctor --output json`. */
+    sb = sandbox("eris-doctor-loops-");
+    const erisDir = join(sb.home, ".eris");
+    mkdirSync(erisDir, { recursive: true, mode: 0o700 });
+    const check = async (hosts: string) => {
+      writeFileSync(join(erisDir, "hosts.json"), hosts);
+      const res = await sb.run(["doctor", "--output", "json"]);
+      return (JSON.parse(res.stdout) as { checks: Array<{ id: string; status: string; evidence: string[] }> }).checks.find((c) => c.id === "loop.capacity")!;
+    };
+    const ok = await check('{"hosts":{"local":{"max_loops":4}}}');
+    expect(ok.status).toBe("pass");
+    expect(ok.evidence[0]).toStartWith("local: 0 of 4 loops");
+    expect((await check("{")).status).toBe("fail");
+  });
+});
