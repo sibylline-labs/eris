@@ -202,11 +202,12 @@ export declare function openFindings(c: Checking, latest: Latest, report: GateRe
     readonly now: readonly GateReviewFinding[];
     readonly then: readonly GateReviewFinding[];
 }>;
-/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted and the commit each report was matched to (`heads`, in full). */
 export type JudgedReports = {
     readonly failed: Judged;
 } | {
     readonly accepted: readonly string[];
+    readonly heads: readonly string[];
 };
 /**
  * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,

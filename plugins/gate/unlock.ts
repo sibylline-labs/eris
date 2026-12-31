@@ -697,9 +697,11 @@ async function carriedReview(
         if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${rev.slice(0, 12)}, so it may be about ${name}` };
       }
     }
+    const read: string[] = [];
     if (own.length > 0) {
       const judged = await judgeReports(checking, from, own);
       if ("failed" in judged) return { why: `${at} does not pass for ${name}: ${judged.failed.why ?? judged.failed.status}` };
+      read.push(...judged.heads);
     }
     // As of the block: an endorsement given later does not undo why the reviewer blocked, and one given before never was why.
     if (r.verdict === "BLOCKING" && !elsewhere.some((o) => o.then.length > 0)) return { why: `${at} is BLOCKING with no finding elsewhere to explain it` };
@@ -712,7 +714,7 @@ async function carriedReview(
     const forkNow = await mergeBase(g, top, on.tip, head);
     const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
     // A receipt may carry a report from before a merge, so the surface is held from each commit a report read too.
-    for (const start of new Set([...own.map((e) => e.report.target.head_sha.toLowerCase()), commit])) {
+    for (const start of new Set([...read, commit])) {
       const short = start.slice(0, 12);
       const forkThen = await mergeBase(g, top, on.tip, start);
       if (forkThen === null || forkNow === null) return { why: `git could not find where ${short} left the base` };

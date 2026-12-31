@@ -2380,6 +2380,19 @@ ${extra}    one_way_unlock:
     expect(unseen.stderr).toContain(`1 path(s) of billing changed since it was reviewed at ${guarded.c1.slice(0, 12)} (src/billing/guard.ts)`);
   });
 
+  // admits: boundary-io: git reads a short sha as a tag or branch of that name first.
+  it("compares from the commit a short head_sha was matched to, whatever a tag of that name says", async () => {
+    /** When the short sha is handed back to git, a tag of that name moves the comparison to another commit and refuses an unchanged surface: observed on the exit. */
+    const r = rounds(fixAuth);
+    const short = (e: Report): Report => {
+      const report = { ...e.report, target: { ...e.report.target, head_sha: r.c1.slice(0, 12) } };
+      return { ...e, report, sha256: reviewReportDigest(report, "") };
+    };
+    git(r.d, "tag", r.c1.slice(0, 12), `${r.c1}^`);
+    const out = await r.judge([r.round(r.c1, [short(r.on(r.c1, "auth")), short(r.on(r.c1, "billing"))]), r.second]);
+    expect([out.rc, out.stdout.includes("@carried\tadversarial-review\tbilling")]).toEqual([0, true]);
+  });
+
   // admits: integration: the qualifier a surface owes must bind the report that answers for it.
   it("holds the earlier report to the surface's effort and :clean", async () => {
     /** When the qualifier is judged on the scoped receipt alone, a weaker old review meets a stricter bar: observed on the exit. */

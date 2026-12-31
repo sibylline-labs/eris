@@ -525,8 +525,8 @@ export async function openFindings(c: Checking, latest: Latest, report: GateRevi
   return { now: admissible ? openBy(await endorsementOf(c, latest)) : unsettled, then: openBy(await endorsementOf(c, latest, earlier)) };
 }
 
-/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted. */
-export type JudgedReports = { readonly failed: Judged } | { readonly accepted: readonly string[] };
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted and the commit each report was matched to (`heads`, in full). */
+export type JudgedReports = { readonly failed: Judged } | { readonly accepted: readonly string[]; readonly heads: readonly string[] };
 
 /**
  * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,
@@ -536,6 +536,7 @@ export type JudgedReports = { readonly failed: Judged } | { readonly accepted: r
 export async function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports> {
   const r = latest.receipt;
   const accepted: string[] = [];
+  const heads: string[] = [];
   for (const e of reports) {
     const reviews = c.input.reviews;
     if (reviews === undefined) {
@@ -609,6 +610,7 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
         },
       };
     }
+    heads.push(headSha);
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
     const effectiveMain: ReviewMainState = tighterVocab === null ? fresh.main : { ...fresh.main, vocabulary: { sha256: tighterVocab.sha256 } };
     const stale = staleness(e.report, effectiveMain);
@@ -636,7 +638,7 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
     if (!isHumanGrant(r.authorized)) return { failed: { status: "review-stale", why: `${stale.join("; ")}; needs human approval` } };
     accepted.push(...stale);
   }
-  return { accepted };
+  return { accepted, heads };
 }
 
 async function judge(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged> {
