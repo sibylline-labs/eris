@@ -511,6 +511,8 @@ Not covered:
 - With no merge since the receipt, the target may have edited a file the change also edits, taken part of the
   change and reverted it, or added code through which an already linked door reaches the change. CI judges the
   merged tree and prints the `@reach` rows, but the receipt still holds.
+- A gate note committed after the receipt holds even where a registered surface covers `thoughts/`, though it may be
+  the first file of the change that surface covers. A class list or other governance file there does not.
 - Across a merge, the target may have changed code that the change calls but does not edit. Tests judge that.
 - A receipt does not name the branch the pull request targeted, so record it again after a retarget.
 - A branch commit pushed onto the target by fast-forward cannot be told from the target's own history.

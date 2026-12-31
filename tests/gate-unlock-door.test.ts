@@ -1560,6 +1560,7 @@ describe("receipts recorded before a merge of the base", () => {
     ["makes a signed file a class list", { change: (d) => write(d, "docs/payments.md", "none\n") }, (d) => write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), {}],
     ["rewrites the class list of a surface only a door crosses", { registry: REGISTRY(BILLING + LINKED), seed: (d) => write(d, "thoughts/vocabulary/portal.md", "## P1: one\n") }, (d) => write(d, "thoughts/vocabulary/portal.md", "## P1: one\n\n## P2: two\n"), { changeImpact: REACHED }],
     ["widens a crossed surface over another signed file", { registry: REGISTRY() }, (d) => write(d, ".claude/surfaces.yml", REGISTRY().replace("- src/auth/**", "- src/auth/**\n      - src/billing/**")), {}],
+    ["renames a signed file into a surface", { seed: (d) => write(d, "src/free.ts", LINES("a")), change: (d) => write(d, "src/free.ts", LINES("A")) }, (d) => git(d, "mv", "src/free.ts", "src/auth/free.ts"), {}],
     ["rewrites the class list of a surface only the change registers", { seed: (d) => write(d, "docs/payments.md", "## P1: one\n"), change: (d) => (write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), write(d, "src/payments/a.ts", "p\n")) }, (d) => write(d, "docs/payments.md", "## P1: one\n\n## P2: two\n"), {}],
     ["links a door that reaches the change", {}, (d) => write(d, ".claude/surfaces.yml", REGISTRY(BILLING + LINKED)), { changeImpact: REACHED }],
   ])("in a CI merge checkout, receipts at the PR head do not answer for a base that since %s", async (_, opts, edit, extra) => {
