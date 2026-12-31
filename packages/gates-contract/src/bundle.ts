@@ -284,6 +284,17 @@ export const GatesResolveReply = Schema.Struct({
     candidates_checked: Schema.Array(Schema.String),
     /** The dials the org's floor holds, as paths (`gates.plan-review`). */
     clamped_fields: Schema.Array(Schema.String),
+    /** Present when the issue was in flight before the org tightened its policy: `bundle` is the policy it was working under. */
+    grandfathered: Schema.optionalKey(
+      Schema.Struct({
+        /** The issue's first receipt. */
+        started_at: Schema.String,
+        /** The policy version kept. */
+        version: PositiveInt,
+        /** The posture an issue started now runs. */
+        live_posture: Schema.String,
+      }),
+    ),
   }),
 });
 export type GatesResolveReply = typeof GatesResolveReply.Type;

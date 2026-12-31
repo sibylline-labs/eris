@@ -132,6 +132,7 @@ export declare const spawnDetachedDaemon: SpawnDaemon;
 export declare const startDetached: (paths: BusPaths, env: Readonly<Record<string, string | undefined>>, notPid?: number | undefined, spawnDaemon?: SpawnDaemon | undefined, deadlineMs?: number | undefined, args?: readonly string[] | undefined) => Effect.Effect<{
     readonly pid: number;
     readonly version: string;
+    readonly started_at: string;
     readonly sessions: readonly {
         readonly pid: number;
         readonly patterns: readonly string[];
@@ -142,7 +143,6 @@ export declare const startDetached: (paths: BusPaths, env: Readonly<Record<strin
     readonly op: "status";
     readonly build: string | null;
     readonly exe: string;
-    readonly started_at: string;
     readonly hub: "refused" | "unsubscribed" | "connected" | "connecting" | "handing_over";
     readonly hub_refusal?: {
         readonly at: string;
@@ -203,6 +203,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
     status: {
         readonly pid: number;
         readonly version: string;
+        readonly started_at: string;
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
@@ -213,7 +214,6 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly op: "status";
         readonly build: string | null;
         readonly exe: string;
-        readonly started_at: string;
         readonly hub: "refused" | "unsubscribed" | "connected" | "connecting" | "handing_over";
         readonly hub_refusal?: {
             readonly at: string;
@@ -245,6 +245,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
     status: {
         readonly pid: number;
         readonly version: string;
+        readonly started_at: string;
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
@@ -255,7 +256,6 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly op: "status";
         readonly build: string | null;
         readonly exe: string;
-        readonly started_at: string;
         readonly hub: "refused" | "unsubscribed" | "connected" | "connecting" | "handing_over";
         readonly hub_refusal?: {
             readonly at: string;
@@ -287,6 +287,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
     status: {
         readonly pid: number;
         readonly version: string;
+        readonly started_at: string;
         readonly sessions: readonly {
             readonly pid: number;
             readonly patterns: readonly string[];
@@ -297,7 +298,6 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly op: "status";
         readonly build: string | null;
         readonly exe: string;
-        readonly started_at: string;
         readonly hub: "refused" | "unsubscribed" | "connected" | "connecting" | "handing_over";
         readonly hub_refusal?: {
             readonly at: string;

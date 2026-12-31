@@ -889,6 +889,15 @@ export declare const GatesResolveReply: Schema.Struct<{
         readonly candidates_checked: Schema.$Array<Schema.String>;
         /** The dials the org's floor holds, as paths (`gates.plan-review`). */
         readonly clamped_fields: Schema.$Array<Schema.String>;
+        /** Present when the issue was in flight before the org tightened its policy: `bundle` is the policy it was working under. */
+        readonly grandfathered: Schema.optionalKey<Schema.Struct<{
+            /** The issue's first receipt. */
+            readonly started_at: Schema.String;
+            /** The policy version kept. */
+            readonly version: Schema.Number;
+            /** The posture an issue started now runs. */
+            readonly live_posture: Schema.String;
+        }>>;
     }>;
 }>;
 export type GatesResolveReply = typeof GatesResolveReply.Type;

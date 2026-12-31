@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { posix, resolve } from "node:path";
 import { activePosture, type ContractFailure, fetchResolvedPolicy, gateProfilesOf, type GatesEndpoint, invalidDoctrine, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { checkGates } from "./check";
+import { checkGates, grandfatheredRow } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
 import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot, revParse } from "./git";
@@ -59,9 +59,11 @@ The required CI check: read the pull_request event, fetch the org's hosted
 policy and settings on the eris login bearer (ERIS_YAKS_TOKEN + ERIS_YAKS_URL
 in CI), and run the legs the settings route the PR to. The policy is the one
 that governs the PR's issue and repo: the org's override for that project, team
-or repo when it has one, held to the org's floor. Every request is a GET;
-nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
+or repo when it has one, held to the org's floor. An issue in flight before the
+org tightened its policy keeps the one it was working under. Every request is a
+GET; nothing is recorded. Prints '@policy\\t<bundle_sha>\\t<active posture>',
 '@scope\\t<scope key|org>\\t<complete|layer|->\\t<fields the floor holds|->',
+'@grandfathered\\t<first receipt>\\t<posture kept> -> <live posture>' when one is kept,
 '@issue\\t<KEY|->\\t<ref|title|none>', each leg's rows, then
 '@ci\\t<leg>\\t<pass|fail|skipped>'. Exit 0 only when every leg passes.
 A build that reads simulation-test obligations also prints, last, one
@@ -213,6 +215,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const posture = activePosture(read);
   out(`@policy\t${pulled.bundle_sha}\t${posture?.slug ?? "-"}`);
   if (resolution !== null) out(`@scope\t${resolution.matched_scope}\t${resolution.mode ?? "-"}\t${resolution.clamped_fields.join(",") || "-"}`);
+  if (resolution?.grandfathered !== undefined) out(grandfatheredRow({ ...resolution.grandfathered, posture: resolution.active_posture }));
   out(`@issue\t${key ?? "-"}\t${from}`);
   const route = decideCi({ key, author: pr.user.login, ci: pulled.settings.ci });
   if (route.kind === "missing") return issueMissing(pr.head.ref, pr.title);
