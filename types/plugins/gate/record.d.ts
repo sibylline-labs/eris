@@ -15,6 +15,8 @@
  *  - `skipGate` is the only writer of SKIPPED. A doctrine-shaped grant holds only as
  *    `doctrine:<posture>` that `--doctrine` bears out; a repo-shaped one only as `repo:no-eris-yaml` on
  *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
+ *  - A passing `understand-scope` over more registered surfaces than one change may cross is refused
+ *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";
@@ -111,6 +113,8 @@ export interface RecordInput {
     readonly authorized?: string | undefined;
     readonly reason?: string | undefined;
     readonly evidence: ReadonlyArray<EvidenceInput>;
+    /** The ref an `understand-scope` receipt's crossed surfaces are measured from (`origin/main` when absent). */
+    readonly base?: string | undefined;
     /** Pre-parsed `--review-report` files already validated by `resolveMandateRecord` (eliminates TOCTOU). */
     readonly parsedReports?: ReadonlyMap<string, ParsedGateReviewReport> | undefined;
     readonly actor: string;

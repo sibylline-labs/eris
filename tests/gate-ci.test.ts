@@ -511,6 +511,15 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(noLogin.err).toContain("GH_TOKEN in CI");
   });
 
+  // admits: integration: CI judges the hosted posture on its default profile; if that name stops reaching check, a merge passes on a gate the posture raised there. Seen on the profile leg.
+  it("owes a gate the hosted posture raises on its default profile", async () => {
+    /** When ci-verb drops the profile name, the raised gate reads skipped and the leg passes; observed at the sdk-check row. */
+    const posture = BUNDLE.postures.ci!;
+    bundle = { ...BUNDLE, postures: { ci: { ...posture, policy: { ...posture.policy, profile_gates: { ci: { "sdk-check": "on" } } } } } };
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    expect((await gateCi(d, event(head, base))).out).toContain("sdk-check\tmissing\t-\n");
+  });
+
   // admits: integration: once a stack's parent is squash-merged and deleted, only the event's head ref tells the child from the branch whose final-gates it would pass on; seen on the profile leg.
   it("fails the profile leg on a final-gates receipt recorded for another branch", async () => {
     bundle = { ...BUNDLE, profiles: { ci: ["final-gates"] } };

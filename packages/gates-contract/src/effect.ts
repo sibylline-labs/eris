@@ -181,8 +181,22 @@ function signoffView(policy: DoctrinePolicy | null | undefined, other: DoctrineP
 }
 
 /**
+ * Each gate either side raises on a profile, at the mode it runs at there: `off` when nothing raises it.
+ * A gate the profile does not require (it leaves it out, or forbids it) never runs there, and a name no
+ * profile has raises nothing, so neither is an effect: the view is empty then, never the entries as written.
+ */
+function profileGatesView(profiles: Readonly<Record<string, Profile>>, policy: DoctrinePolicy | null | undefined, other: DoctrinePolicy | null | undefined): Json | undefined {
+  const sides = [policy?.profile_gates ?? {}, other?.profile_gates ?? {}];
+  if (sides.every((s) => Object.keys(s).length === 0)) return undefined;
+  const raising = Object.keys(profiles).filter((name) => sides.some((s) => Object.hasOwn(s, name)));
+  const gatesOf = (profile: string) => (profiles[profile]?.require ?? []).filter((gate) => sides.some((s) => Object.hasOwn(s[profile] ?? {}, gate)));
+  return Object.fromEntries(raising.map((profile) => [profile, Object.fromEntries(gatesOf(profile).map((gate) => [gate, gateMode(policy, gate, profile)]))]));
+}
+
+/**
  * The policy as it takes effect, over one key universe for both sides: every
  * gate the profiles require or either side names, at its effective mode; every
+ * gate either side raises on a profile, at its effective mode there; every
  * close stage either side names, default `on`; each class's requirements as
  * floor ∪ raise; `signoff` with `unlock` default `off` and `raise` surfaces aligned; a `remediate` block with its defaults filled; an `ask` block, when either side has one, with its defaults filled. A null policy is the all-defaults posture.
  */
@@ -192,9 +206,11 @@ export function effectivePolicyView(profiles: Readonly<Record<string, Profile>>,
   for (const g of [...Object.keys(policy?.gates ?? {}), ...Object.keys(other?.gates ?? {})]) gates.add(g);
   const closes = [...new Set([...Object.keys(policy?.close ?? {}), ...Object.keys(other?.close ?? {})])];
   const signoff = signoffView(policy, other);
+  const raised = profileGatesView(profiles, policy, other);
   return {
     ...(policy ?? {}),
     gates: Object.fromEntries([...gates].map((g) => [g, gateMode(policy, g)])),
+    ...(raised !== undefined ? { profile_gates: raised } : {}),
     ...(closes.length > 0 ? { close: Object.fromEntries(closes.map((s) => [s, policy?.close?.[s] ?? "on"])) } : {}),
     ...(signoff !== undefined ? { signoff } : {}),
     user_impact: Object.fromEntries(U_CLASSES.map((u) => [u, requirementsFor(u, policy?.user_impact?.[u])])),

@@ -294,6 +294,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         writeRetry: readRetry,
         doctrine,
         applyModes: true,
+        profile: name,
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),

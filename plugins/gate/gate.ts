@@ -137,7 +137,8 @@ the receipt; no flag takes comment text.
                  the org's pulled doctrine.md, when one is pulled)
   --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
                  the change's class refuses a lower one with no human grant
-  --base         The ref such a build measures the change from (origin/main)
+  --base         The ref such a build measures the change from (origin/main), and
+                 the ref understand-scope counts crossed surfaces from
   --authorized   The human grant behind this receipt ('<name> asked: ...').
                  Lowering a U2/U3 class takes this or a mandate. Beside
                  --mandate, recorded as context; the stamp authorizes.
@@ -150,7 +151,11 @@ the receipt; no flag takes comment text.
                  --review-report, or else the class --impact names. All but the
                  last need a direct passkey root. ERIS_MANDATE is read only for
                  a refuted finding, when --authorized is absent
-  --evidence     One text evidence line; repeat for several
+  --evidence     One text evidence line; repeat for several. A passing
+                 understand-scope that crosses more than 3 surfaces of
+                 .claude/surfaces.yml, by the branch's changes or a
+                 'surfaces: <name>, ...' line, is refused without a
+                 'carve-override: <why>' line
   --log, --test-run, --e2e
                  A text file (at most 16 KiB) carried inline with its sha256
   --review-report
@@ -578,6 +583,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     impact,
     authorized: fl["--authorized"],
     evidence,
+    base: fl["--base"],
     ...(parsedReports.size > 0 ? { parsedReports } : {}),
     actor: who.actor,
     actorInfo: who.actorInfo,
@@ -871,6 +877,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
     ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
     applyModes: profile !== undefined,
+    ...(profile !== undefined ? { profile } : {}),
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),

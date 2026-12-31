@@ -15,6 +15,8 @@
  *  - `skipGate` is the only writer of SKIPPED. A doctrine-shaped grant holds only as
  *    `doctrine:<posture>` that `--doctrine` bears out; a repo-shaped one only as `repo:no-eris-yaml` on
  *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
+ *  - A passing `understand-scope` over more registered surfaces than one change may cross is refused
+ *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 
@@ -97,6 +99,7 @@ import { assertValidListing, precondition, stop, unwrap, usage } from "./failure
 import { type Git, repoRoot } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
 import type { AcceptanceVerb } from "./mandate";
+import { refuseMegaSlice, SCOPE_GATE } from "./slice";
 import { SURFACE_WIDEN } from "./unlock";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
@@ -465,6 +468,8 @@ export interface RecordInput {
   readonly authorized?: string | undefined;
   readonly reason?: string | undefined;
   readonly evidence: ReadonlyArray<EvidenceInput>;
+  /** The ref an `understand-scope` receipt's crossed surfaces are measured from (`origin/main` when absent). */
+  readonly base?: string | undefined;
   /** Pre-parsed `--review-report` files already validated by `resolveMandateRecord` (eliminates TOCTOU). */
   readonly parsedReports?: ReadonlyMap<string, ParsedGateReviewReport> | undefined;
   readonly actor: string;
@@ -638,6 +643,11 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       `--artifact ${input.artifact}: surface-widen needs a committed, pushed git file at HEAD (this path resolved to a file artifact, which 'eris gate check --unlock' rejects as stale-head)`,
       "Commit and push the widening note on the PR branch first, then record again:\n  git add <note> && git commit -m \"...\" && git push",
     );
+  }
+
+  if (input.gate === SCOPE_GATE && COPIED.has(verdict)) {
+    const texts = read.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+    await timedStep(run, "the surfaces this change crosses", () => refuseMegaSlice({ g: run.g, cwd: run.cwd, base: input.base, texts, say: run.progress }));
   }
 
   let unboundDoorSignoff: true | undefined;

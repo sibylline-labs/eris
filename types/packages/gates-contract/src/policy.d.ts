@@ -115,6 +115,7 @@ export declare const DoctrinePolicy: Schema.Struct<{
     readonly profile_default: Schema.optionalKey<Schema.String>;
     readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
     readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+    readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
     readonly close: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "file-only", "off"]>>>;
     readonly ceilings: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>>;
     readonly lifts: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["R1", "R2"]>>>;

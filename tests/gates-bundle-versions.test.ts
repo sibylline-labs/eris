@@ -25,10 +25,10 @@ const baseBundle = (): GatesOrgBundle => ({
 });
 
 describe("gates bundle versions", () => {
-  // admits: algorithmic: ensures version assignment matches the v1-v4 boundaries so older eris releases are not stranded by bundles using only older fields.
-  it("classifies v1, v2, v3 and v4 bundles and omits min_eris when none is published", () => {
-    expect(GATES_BUNDLE_VERSION).toBe(4);
-    expect(GATES_BUNDLE_VERSIONS.map((v) => v.version)).toEqual([1, 2, 3, 4]);
+  // admits: algorithmic: ensures version assignment matches the v1-v5 boundaries so older eris releases are not stranded by bundles using only older fields.
+  it("classifies v1 to v5 bundles and omits min_eris when none is published", () => {
+    expect(GATES_BUNDLE_VERSION).toBe(5);
+    expect(GATES_BUNDLE_VERSIONS.map((v) => v.version)).toEqual([1, 2, 3, 4, 5]);
     expect(GATES_BUNDLE_VERSION_UNSUPPORTED).toBe("bundle_version_unsupported");
 
     const v1 = baseBundle();
@@ -62,6 +62,34 @@ describe("gates bundle versions", () => {
     };
     expect(gatesBundleVersionOf(v4)).toBe(4);
     expect(gatesBundleNeeds(v4)).toEqual({ bundle_version: 4 });
+
+    // The key raises the version wherever a policy can sit: a posture, a layer override, a complete override's posture.
+    const raised = { profile_gates: { spine: { "plan-review": "on" as const } } };
+    const posture = { ...v1.postures["business-as-usual"]!, policy: { ...v1.postures["business-as-usual"]!.policy, ...raised } };
+    const v5s: GatesOrgBundle[] = [
+      { ...v1, postures: { "business-as-usual": posture } },
+      { ...v1, overrides: { "repo:acme/shop": { policy: raised } } },
+      { ...v1, overrides: { "repo:acme/shop": { mode: "complete", postures: { "business-as-usual": posture } } } },
+    ];
+    for (const v5 of v5s) expect(gatesBundleNeeds(v5)).toEqual({ bundle_version: 5 });
+    // A profile the bundle does not have would raise nothing, silently.
+    expect(openGatesOrgBundle({ ...v1, overrides: { "repo:acme/shop": { policy: { profile_gates: { deeep: { "plan-review": "on" } } } } } })).toEqual({ _tag: "invalid" });
+  });
+
+  // admits: algorithmic: a name no profile has raises nothing; under a complete override the names are held to the postures and profiles that scope resolves to, so a typo fails on the save and not in every client that reads the scope.
+  it("refuses a profile_gates name the scope's own profiles do not hold, under a complete override too", () => {
+    /** When complete overrides go unchecked, a typo is saved and every client then refuses the resolved policy; observed at the opened tag. */
+    const v1 = baseBundle();
+    const own = v1.postures["business-as-usual"]!;
+    const raising = (profile: string) => ({ ...own, policy: { ...own.policy, profile_gates: { [profile]: { "plan-review": "on" as const } } } });
+    const under = (override: object, base: object = v1) => openGatesOrgBundle({ ...base, overrides: { "repo:acme/shop": { mode: "complete", ...override } } })._tag;
+    const spine = v1.profiles.spine!;
+
+    expect(under({ postures: { "business-as-usual": raising("deeep") } })).toBe("invalid");
+    expect(under({ policy: { profile_gates: { deeep: { "plan-review": "on" } } } })).toBe("invalid");
+    // The override's own profiles replace the org's, for its postures and for the ones it inherits.
+    expect(under({ postures: { "business-as-usual": raising("deep") }, profiles: { spine, deep: spine } })).toBe("current");
+    expect(under({ profiles: { spine } }, { ...v1, profiles: { spine, deep: spine }, postures: { "business-as-usual": raising("deep") } })).toBe("invalid");
   });
 
   // admits: boundary-io: prevents unknown keys from silently decoding away or corrupt bundles from masking as ahead versions.
@@ -70,9 +98,9 @@ describe("gates bundle versions", () => {
     expect(openGatesOrgBundle(v1)).toEqual({ _tag: "current", bundle: v1 });
 
     const topAhead = { ...v1, future_section: { enabled: true } };
-    expect(openGatesOrgBundle(topAhead, 4)).toEqual({ _tag: "invalid" });
+    expect(openGatesOrgBundle(topAhead, 5)).toEqual({ _tag: "invalid" });
     expect(openGatesOrgBundle(topAhead)).toEqual({ _tag: "invalid" });
-    expect(openGatesOrgBundle(topAhead, 5)).toEqual({ _tag: "ahead", needs: 5, supports: 4, known: v1 });
+    expect(openGatesOrgBundle(topAhead, 6)).toEqual({ _tag: "ahead", needs: 6, supports: 5, known: v1 });
 
     const nestedAhead = {
       ...v1,
@@ -83,11 +111,11 @@ describe("gates bundle versions", () => {
         },
       },
     };
-    const openedNested = openGatesOrgBundle(nestedAhead, 5);
+    const openedNested = openGatesOrgBundle(nestedAhead, 6);
     expect(openedNested._tag).toBe("ahead");
     if (openedNested._tag === "ahead") {
-      expect(openedNested.needs).toBe(5);
-      expect(openedNested.supports).toBe(4);
+      expect(openedNested.needs).toBe(6);
+      expect(openedNested.supports).toBe(5);
       expect(openedNested.known).toEqual(v1);
     }
 
@@ -97,7 +125,7 @@ describe("gates bundle versions", () => {
     const wire = decodeResult(GatesPolicyWireReply, {
       contract: "gates-contract/v1.5",
       bundle: nestedAhead,
-      bundle_version: 5,
+      bundle_version: 6,
       min_eris: "0.6.0",
       bundle_sha: "a".repeat(12),
     });

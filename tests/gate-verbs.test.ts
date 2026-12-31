@@ -802,6 +802,116 @@ describe("check statuses", () => {
   });
 });
 
+describe("understand-scope surface count", () => {
+  const registry = (...names: string[]) => `surfaces:\n${names.map((n) => `  ${n}:\n    paths: [${n}/**]\n`).join("")}`;
+  const FOUR = ["auth", "cors", "secrets", "webhooks"];
+  const scope = (dir: string, ...evidence: string[]) =>
+    gate(["record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...evidence.flatMap((e) => ["--evidence", e])], { cwd: dir });
+
+  // admits: integration: the crossing comes from a real git diff, untracked files and the registry at the fork; a guard that reads only one of them records an unsplit change, observed at the exit, the named surfaces and the POST log.
+  it("refuses a branch that crosses more than three registered surfaces until a carve-override says why", async () => {
+    /** When the branch diff, its untracked files or the fork's registry stop counting, a four-surface change records its scope unchallenged; observed at the slug and the empty POST log. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR), "README.md": "x\n" });
+    const touch = (name: string) => {
+      mkdirSync(join(dir, name), { recursive: true });
+      writeFileSync(join(dir, name, "a.ts"), "x\n");
+    };
+    for (const name of FOUR.slice(0, 3)) touch(name);
+    // The branch also drops a surface from its own registry: the fork's still counts.
+    writeFileSync(join(dir, ".claude/surfaces.yml"), registry("auth"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "three surfaces");
+    expect((await scope(dir)).code).toBe(0);
+    expect(posts()).toHaveLength(1);
+
+    touch("webhooks");
+    const refused = await scope(dir);
+    expect({ code: refused.code, posted: posts().length }).toEqual({ code: 3, posted: 1 });
+    expect(refused.err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+    expect(refused.err).toContain("slug: gate-mega-slice-uncarved");
+
+    // Committed, then undone in the working tree only: the commit still merges, so it still counts.
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "fourth surface");
+    rmSync(join(dir, "webhooks"), { recursive: true });
+    expect((await scope(dir)).err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+
+    for (const empty of ["carve-override:", "carve-override: no", "carve-override: <why it cannot be split>"]) expect((await scope(dir, empty)).code).toBe(3);
+    expect((await scope(dir, "carve-override: one rename that must land in every surface at once")).code).toBe(0);
+    // Brackets inside a written reason are not a placeholder.
+    expect((await scope(dir, "carve-override: Result<T> changes shape in every surface at once")).code).toBe(0);
+    expect(posts()).toHaveLength(3);
+  });
+
+  // admits: integration: each side of git can register a surface the others lack; one left unread lets an edit to the registry hide a crossing. Observed at the named surfaces over real commits.
+  it("counts a surface registered on any one side: the base's tip, HEAD or the working tree", async () => {
+    /** When a side of the registry stops being read, an edit on another side hides the fourth surface; observed at the refusal. */
+    const three = registry(...FOUR.slice(0, 3));
+    const path = ".claude/surfaces.yml";
+    const start = () => {
+      const dir = checkout("o/r", { [path]: three, "README.md": "x\n" });
+      git(dir, "checkout", "-qb", "feat");
+      for (const name of FOUR) {
+        mkdirSync(join(dir, name), { recursive: true });
+        writeFileSync(join(dir, name, "a.ts"), "x\n");
+      }
+      git(dir, "add", ...FOUR);
+      git(dir, "commit", "-qm", "four paths, three registered");
+      return dir;
+    };
+    const commitRegistry = (dir: string) => {
+      writeFileSync(join(dir, path), registry(...FOUR));
+      git(dir, "commit", "-qm", "register the fourth", path);
+    };
+    const refused = "crosses 4 registered surfaces (auth, cors, secrets, webhooks)";
+    expect((await scope(start())).code).toBe(0);
+
+    const inTree = start();
+    writeFileSync(join(inTree, path), registry(...FOUR));
+    expect((await scope(inTree)).err).toContain(refused);
+
+    const atHead = start();
+    commitRegistry(atHead);
+    writeFileSync(join(atHead, path), three);
+    expect((await scope(atHead)).err).toContain(refused);
+
+    const onMain = start();
+    git(onMain, "checkout", "-q", "main");
+    commitRegistry(onMain);
+    git(onMain, "update-ref", "refs/remotes/origin/main", "main");
+    git(onMain, "checkout", "-q", "feat");
+    expect((await scope(onMain)).err).toContain(refused);
+  });
+
+  // admits: algorithmic: a scope is recorded before any code exists, so the declared names are the only signal; counting unregistered or repeated names, or another gate's evidence, would refuse work that is small enough.
+  it("counts the registered names a surfaces: line declares, once each, on a passing understand-scope only", async () => {
+    /** When declared names are ignored, or unregistered and repeated ones count, the guard misses planned work or blocks small work; observed at the exit code. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR) });
+    expect((await scope(dir, "surfaces: auth, cors, secrets, auth, billing, docs")).code).toBe(0);
+    expect((await scope(dir, "surfaces: auth, cors", "- Surfaces: `secrets`, `webhooks`")).code).toBe(3);
+    const other = (name: string, verdict: string) => gate(["record", name, "--issue", ISSUE, "--verdict", verdict, "--artifact", artifactFile(), "--actor", "a@example.com", "--evidence", `surfaces: ${FOUR.join(", ")}`], { cwd: dir });
+    expect((await other("understand-scope", "BLOCKING")).code).toBe(0);
+    expect((await other("plan-review", "PASS")).code).toBe(0);
+    const bare = checkout("o/r", { "README.md": "x\n" });
+    expect((await scope(bare, `surfaces: ${FOUR.join(", ")}`)).code).toBe(0);
+
+    // A repo with no commit yet: no HEAD to read, and the working tree's registry still holds the names.
+    const fresh = realpathSync(mkdtempSync(join(sandbox, "fresh-")));
+    git(fresh, "init", "-q", "-b", "main");
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    mkdirSync(join(fresh, ".claude"));
+    writeFileSync(join(fresh, ".claude/surfaces.yml"), registry(...FOUR));
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    expect((await scope(fresh, `surfaces: ${FOUR.join(", ")}`)).err).toContain("slug: gate-mega-slice-uncarved");
+
+    // Nothing to measure the branch from: the declared names still hold, and the gap is said.
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    const unmeasured = await scope(dir, "surfaces: auth");
+    expect({ code: unmeasured.code, warned: unmeasured.err.includes("WARN gate record: origin/main shares no commit") }).toEqual({ code: 0, warned: true });
+    expect((await scope(dir, `surfaces: ${FOUR.join(", ")}`)).code).toBe(3);
+  });
+});
+
 describe("profiles and doctrine", () => {
   const doctrine = (gates: string) => `active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n${gates}\n\`\`\`\n`;
 
@@ -858,6 +968,33 @@ describe("profiles and doctrine", () => {
     writeFileSync(profiles, `quick: [${opts.gates ?? "plan-review"}]\n`);
     return gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file, ...(opts.args ?? [])], { cwd });
   };
+
+  // admits: integration: the posture skip a run records on the default profile must not carry an escalated run past the gate; seen across the doctrine file, the stored receipt and check's rows.
+  it("holds a gate the posture raises on one profile, even over a doctrine skip already recorded", async () => {
+    /** When the profile stops reaching check, a deep run passes on the posture's skip; observed at the row, the exit and the POST log. */
+    const plain = branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" });
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine("    plan-review: off\n  profile_gates:\n    deep:\n      plan-review: on"));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "spine: [plan-review]\ndeep: [plan-review]\n");
+    const check = (profile: string, cwd = plain) => gate(["check", "--issue", ISSUE, "--profile", profile, "--profiles", profiles, "--doctrine", file], { cwd });
+
+    const missing = await check("deep");
+    expect({ code: missing.code, out: missing.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n", posted: 0 });
+    expect((await check("spine")).out).toBe("plan-review\tskipped\tSKIPPED\n");
+    const stale = await check("deep");
+    expect({ code: stale.code, out: stale.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n", posted: 1 });
+    expect(stale.err).toContain("profile_gates.deep.plan-review: on");
+
+    // The raise adds to the tier-1 floor: the profile it does not name is still held on a registered surface.
+    const tierOne = await check("spine", branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" }));
+    expect({ code: tierOne.code, out: tierOne.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
+    expect(tierOne.err).toContain("touches registered surface(s) auth");
+
+    // A human's skip still holds on any profile.
+    put(receipt({ verdict: "SKIPPED", authorized: "someone asked: skip", reason: "not needed here" }));
+    expect((await check("deep")).code).toBe(0);
+  });
 
   // admits: integration: a posture's `off` honoured on a tier-1 diff ships a security change no one planned or reviewed; the crossing is read from real git, observed at the row, the exit code and the POST log.
   it("holds an off plan-review and adversarial-review on a change to a registered surface, and still skips other gates and other paths", async () => {

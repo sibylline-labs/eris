@@ -22,7 +22,7 @@ export interface Stage {
 /** The stage id that marks the whole plan finished. */
 export declare const DONE = "done";
 /** The stages of a loop: the profile's gates that the posture leaves on, with the work between planning and verification. */
-export declare function stagesOf(gates: ReadonlyArray<string>, policy: GateDoctrinePolicy | null): ReadonlyArray<Stage>;
+export declare function stagesOf(gates: ReadonlyArray<string>, policy: GateDoctrinePolicy | null, profile?: string): ReadonlyArray<Stage>;
 /** A plan update for `stages` with the agent on `current` (null: not started; `done`: finished). */
 export declare function planUpdate(stages: ReadonlyArray<Stage>, current: string | null): {
     sessionUpdate: "plan";
