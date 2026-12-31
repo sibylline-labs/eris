@@ -660,7 +660,7 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
   a merge brings in, or drops, needs a new review of `S`. Both diffs are also taken from the commit each report
   for `S` names as its `target.head_sha`, which can be earlier than `C`;
 - no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered
-  between `C` and the head, and a surface that links one needs a new review once a merge moves where the change
+  between `C`, or the commit such a report names, and the head, and a surface that links one needs a new review once a merge moves where the change
   left the base. A door that cannot be compared does not stand;
 - no commit since `C` edits what the review was judged by, even to put it back: the registry, any class list, the
   review skill its report names, a `gates.yaml`, `.gates/jwks.json` or the root eris manifest;
