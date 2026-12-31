@@ -154,12 +154,16 @@ export interface ChangeDoor {
   /** Set when the door reaches a service owning a changed runtime file: that service and file, one line. */
   readonly reaches?: string | undefined;
   /**
-   * Every changed runtime file, on either side of the change, in a service the door reaches, repo-relative.
-   * `check --unlock merge` lets the reviews of the surfaces that own these files stand for the one that links the
-   * door, so a partial list passes code nobody reviewed: leave it absent whenever a changed runtime file cannot be
-   * placed in a service. Absent, the linking surface owes its own review.
+   * Every changed file, on either side of the change, that a service the door reaches owns, bundles (a shared
+   * package it imports) or is configured by, repo-relative. `check --unlock merge` lets the reviews of the surfaces
+   * that own these files stand for the one that links the door. Absent, the linking surface owes its own review.
    */
   readonly through?: ReadonlyArray<string> | undefined;
+  /**
+   * Every other changed file, each one the build knows to be in no such service. A changed file in neither list is one
+   * the build cannot place, and then no other surface's review stands.
+   */
+  readonly clear?: ReadonlyArray<string> | undefined;
   /** What the change does to the door's own declaration; absent: nothing. */
   readonly change?: "added" | "removed" | "changed" | undefined;
 }

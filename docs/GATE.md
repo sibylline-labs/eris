@@ -629,18 +629,23 @@ A review is owed by the surface whose files changed. When a review gate would re
 `S` that is only reached, and no receipt for that gate ever carried a report on `S`, the reviews of the crossed
 surfaces stand for it when all of these hold:
 
-- the build lists every changed file behind each door of `S` the change reaches (`ChangeDoor.through`). `@reach`
-  names only the first, so it never proves this;
+- for each door of `S` the change reaches, the build places every changed file: behind the door
+  (`ChangeDoor.through`: owned, bundled or configured by a service it reaches) or clear of it (`clear`). A changed
+  file in neither list refuses. `@reach` names only the first file, so it never proves this;
 - each of those files is one a crossed surface of the merge-base registry matches. A file no surface registers, or
   only a surface the change itself adds, has no reviewer;
 - every surface that owns one of them passes the gate as `S` asks for it, `:<effort>` and `:clean` included;
-- the change removes or alters no door `S` links, and edits nothing `S` is judged by.
+- no other surface's newest review left a blocking or major finding open on one of those files;
+- the change adds, removes or alters no door `S` links;
+- the change edits nothing any surface is judged by: the registry, a class list, a registered review skill, a
+  `gates.yaml`, `.gates/jwks.json` or the root eris manifest.
 
 The gate then reads `pass` for `S`, followed by `@covered\t<gate>\t<S>\t<owner>[,<owner>...]`. Otherwise it stays
 `wrong-surface`, naming the first of these that failed. Only a review gate that eris judges by report can be
 covered: `S`'s lock, `posture-check`, external reviews and an unlisted action are asked of `S` as before. Once a
 review has reported on `S`, later rounds owe one too, or an
-[earlier review standing](#re-reviewing-only-what-changed).
+[earlier review standing](#re-reviewing-only-what-changed). An earlier round that may speak against `S` counts as
+one: a `BLOCKING` receipt with no report, or an open finding on a file the head no longer has.
 
 #### Reviews the posture asks for (`policy.review`)
 
@@ -690,7 +695,8 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
 
 Each surface that rests on an earlier review prints
 `@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that
-receipt under `bar:`. Otherwise the gate reads `wrong-surface` for `S`, with the reason.
+receipt under `bar:`. Otherwise the gate reads `wrong-surface` for `S`, with the reason, unless `S` is only reached and
+[its files are all reviewed](#a-reached-surface-whose-files-are-all-reviewed).
 
 #### External review gates (`linear-review`)
 
@@ -978,7 +984,7 @@ leg's failure:
 |---|---|
 | `profile` | when `settings.ci.check_profile_in_ci` is `on`: the hosted posture's `profile_default` (default `spine`) from the hosted bundle's profiles, as `check --profile --dry-run` does. A gate the posture sets `off` reads `skipped`, except a [review no posture can turn off](#reviews-a-posture-cannot-turn-off). |
 | `monotone` | `.claude/surfaces.yml` (`--registry`), each surface's vocabulary, each registered review skill and each ratchet file the root manifest declares ([Ratchets](#ratchets)) at the merge-base against the head, one `@monotone\t<scope>\t<subject>\t<field>\t<tighter\|wider>\t<detail>` row per changed dimension. Any wider row fails (`gate-monotone-wider`) unless the issue's latest `surface-widen` receipt passes with a human grant, is bound to the PR head, and its artifact carries every wider row verbatim. |
-| `unlock` | whether the merge may proceed without a human on each registered surface the diff crosses. When a surface is crossed it first prints `@door\t<one-way\|two-way>\t<source>`: every signal can only close the door, so it reads one-way when the latest `define-future` (bar a valid doctrine/repo skip) does not pass or is not bound to the head, its verified artifact is a graph-target delta removing or changing anything (including sparse v1 deltas omitting empty fields) or failing strict decode, or a `door:` evidence line says `one-way` or counts `-n`, `−n` (`U+2212`), or `~n` above 0; when any earlier `define-future` on the issue (`define-future history`) has unverifiable recorded bytes, an invalid or removing/changing delta, or an inline one-way `door:` line (`text`, `log`, `test-run`, `e2e`); or when the issue has no valid head-bound `user_impact` receipt or its class's unladdered rung is human-before. A clean two-way merge with no non-tighter governance path prints `@surface` and `@lock` per crossed surface (and `@lock` per door-reached surface) and `@unlock\tnot-needed\tmerge` (a locked crossed or reached surface, unreadable/invalid/active-less doctrine, or `signoff.two-way: human` keeps it human-signed); a strictly-tighter committed governance diff with no uncommitted governance edits (zero `wider` rows across every scope, at least one `tighter` row on `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly added surface setting `one_way_unlock`/`ledger` or looser-than-default thresholds, no zero-class/non-class new vocabulary, and positive repo-relative added globs) prints `@governance` and `@monotone` rows and does not force human sign-off on its own, returning `not-needed` when no surface or door is crossed, doctrine is readable and valid and does not set `signoff.two-way: human`, no affected surface is locked, and no hard rule holds. A one-way merge checks the bar's gate rows (unioning stricter posture review qualifiers and failing closed `unjudged` on unknown or compound qualifiers), `@baseline`, `@budget`, `@announce`, and `@governance` plus `@monotone` rows for a governance edit; when `adversarial-review` has no receipt bound to the head (and no receipt naming no commit) it prints `@dispatch\tadversarial-review\teris loop launch ...` with the shell-quoted main clone just before `@unlock\thuman`. It reads `unlocked` when `signoff.unlock: on` and every bar gate passes bound to the head (or [rests on an earlier review](#re-reviewing-only-what-changed) of a surface unchanged since), or `human-signed` on a passing human `door-signoff` carrying `door: merge`; anything else fails (`gate-unlock-human`), naming every reason. |
+| `unlock` | whether the merge may proceed without a human on each registered surface the diff crosses. When a surface is crossed it first prints `@door\t<one-way\|two-way>\t<source>`: every signal can only close the door, so it reads one-way when the latest `define-future` (bar a valid doctrine/repo skip) does not pass or is not bound to the head, its verified artifact is a graph-target delta removing or changing anything (including sparse v1 deltas omitting empty fields) or failing strict decode, or a `door:` evidence line says `one-way` or counts `-n`, `−n` (`U+2212`), or `~n` above 0; when any earlier `define-future` on the issue (`define-future history`) has unverifiable recorded bytes, an invalid or removing/changing delta, or an inline one-way `door:` line (`text`, `log`, `test-run`, `e2e`); or when the issue has no valid head-bound `user_impact` receipt or its class's unladdered rung is human-before. A clean two-way merge with no non-tighter governance path prints `@surface` and `@lock` per crossed surface (and `@lock` per door-reached surface) and `@unlock\tnot-needed\tmerge` (a locked crossed or reached surface, unreadable/invalid/active-less doctrine, or `signoff.two-way: human` keeps it human-signed); a strictly-tighter committed governance diff with no uncommitted governance edits (zero `wider` rows across every scope, at least one `tighter` row on `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly added surface setting `one_way_unlock`/`ledger` or looser-than-default thresholds, no zero-class/non-class new vocabulary, and positive repo-relative added globs) prints `@governance` and `@monotone` rows and does not force human sign-off on its own, returning `not-needed` when no surface or door is crossed, doctrine is readable and valid and does not set `signoff.two-way: human`, no affected surface is locked, and no hard rule holds. A one-way merge checks the bar's gate rows (unioning stricter posture review qualifiers and failing closed `unjudged` on unknown or compound qualifiers), `@baseline`, `@budget`, `@announce`, and `@governance` plus `@monotone` rows for a governance edit; when `adversarial-review` has no receipt bound to the head (and no receipt naming no commit) it prints `@dispatch\tadversarial-review\teris loop launch ...` with the shell-quoted main clone just before `@unlock\thuman`. It reads `unlocked` when `signoff.unlock: on` and every bar gate passes bound to the head (or [rests on an earlier review](#re-reviewing-only-what-changed) of a surface unchanged since, or, for a surface only reached, on [reviews of every changed file behind its doors](#a-reached-surface-whose-files-are-all-reviewed)), or `human-signed` on a passing human `door-signoff` carrying `door: merge`; anything else fails (`gate-unlock-human`), naming every reason. |
 
 A PR with no key: under `settings.ci.untracked_prs: block` it fails (`gate-issue-missing`). An author
 on `settings.ci.bot_allowlist`, or `untracked_prs: warn` (one `WARN` line) or `allow`, runs the
@@ -1075,7 +1081,7 @@ in place of this build's gate plugin:
   owes by the external doors it reaches and the targets it replaces: the lowest class it may claim
   (`floor`, with a one-line `reason`), the doors it adds or widens (`ingress`), what it must not
   merge with (`refusals`), optional replaced targets (`replaces`, defaulting absent/empty), and every
-  external door on either side with what the change does to it (`doors`: `ChangeDoor` `id`, `reaches`, `through`,
+  external door on either side with what the change does to it (`doors`: `ChangeDoor` `id`, `reaches`, `through`, `clear`,
   `change`), which `check --unlock merge` reads when the registry links doors.
   `null` makes no claim. A reader that cannot tell throws `GateFailure`, which stops the verb: an
   unreadable change is never a pass. Without it, the class is the agent's own and ingress or

@@ -227,16 +227,18 @@ export interface Reached {
     readonly surface: string;
     readonly door: string;
     readonly via: string;
-    /** Every changed file behind the door; absent when the build does not list them. */
+    /** The changed files behind the door, and those known not to be (`ChangeDoor.through`, `ChangeDoor.clear`); absent when the build does not list them. */
     readonly through?: readonly string[] | undefined;
+    readonly clear?: readonly string[] | undefined;
 }
 /**
- * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
- * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ * What the change does to the doors `linked` names: the ones it reaches, the ones whose declaration it removes
+ * or alters, and the ones it adds. A link with no reader, naming a door neither side declares, or reported twice, refuses.
  */
 export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, read: UnlockInput["changeImpact"], req: ChangeImpactRequest, registry: string): Promise<{
     readonly reached: Reached[];
     readonly changed: string[];
+    readonly added: string[];
 }>;
 /**
  * The event's head sha, resolved, when it is the checkout's HEAD or the PR parent of the merge commit
