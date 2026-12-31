@@ -47,6 +47,8 @@ export declare function linkedDoors(registry: SurfacesFile | null): Map<string, 
 export declare function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, changed: readonly string[]): string[];
 /** What each review report on `receipt` names; none for a receipt that carries no report. */
 export declare const judgedBy: (receipt: Pick<GateReceipt, "evidence">) => JudgedBy[];
+/** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, the root manifest, and what the report names. */
+export declare function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by?: readonly JudgedBy[]): string[];
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held

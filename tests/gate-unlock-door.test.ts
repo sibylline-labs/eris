@@ -128,11 +128,12 @@ const REGISTRY = (extra = "") => `surfaces:
     change_budget: 2
 ${extra}${REVIEW_SKILLS}`;
 
-function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(d, "src/auth/login.ts", "export const a = 2;\n")) {
+function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(d, "src/auth/login.ts", "export const a = 2;\n"), standing: readonly string[] = []) {
   const d = realpathSync(mkdtempSync(join(sandbox, "repo-")));
   write(d, ".claude/surfaces.yml", registry);
   write(d, "src/auth/login.ts", "export const a = 1;\n");
   write(d, "src/other.ts", "x\n");
+  for (const file of standing) write(d, file, "x\n");
   git(d, "init", "-q", "-b", "main");
   git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
   git(d, "add", "-A");
@@ -2036,6 +2037,254 @@ ${REVIEW_SKILLS}`;
       changeImpact: reachBilling,
     });
     expect({ rc: passed.rc, last: passed.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\tunlocked\tmerge" });
+  });
+});
+
+describe("checkUnlock merge: a reached surface and the reviews of the files behind its door", () => {
+  const BILL = "srn:entrypoint:shop-api/bill";
+  const REFUND = "srn:entrypoint:shop-api/refund";
+  const LOGIN_TS = "src/auth/login.ts";
+  type Bars = { auth?: string; billing?: string; extra?: string };
+  const registryOf = ({ auth = "adversarial-review", billing = "adversarial-review", extra = "" }: Bars = {}) => `surfaces:
+  auth:
+    paths:
+      - src/auth/**
+    class_taxonomy: thoughts/vocabulary/auth.md
+    one_way_unlock:
+      merge: [${auth}]
+    ledger: ${LEDGER}
+  billing:
+    paths:
+      - src/billing/**
+    class_taxonomy: thoughts/vocabulary/billing.md
+    entrypoints: [${BILL}, ${REFUND}]
+    one_way_unlock:
+      merge: [${billing}]
+    ledger: ${LEDGER2}
+${extra}${REVIEW_SKILLS}`;
+  /** `through` behind the bill door, and every other file these changes touch clear of it. */
+  const reachedThrough = (...through: string[]) => doors({ id: BILL, reaches: `srn:svc:shop (${LOGIN_TS})`, through, clear: [".claude/surfaces.yml", "review.md"] }, { id: REFUND });
+
+  /** A one-way change of `auth` that reaches `billing`, with every gate but the reviews in place. */
+  function reachedShop(bars: Bars = {}, change: (d: string) => void = () => {}) {
+    const { d, head, base } = shop(registryOf(bars), (dir) => {
+      write(dir, LOGIN_TS, "export const a = 2;\n");
+      change(dir);
+    }, ["src/billing/kept.ts"]);
+    const on = (commit: string, surface: string, effort: "low" | "high" = "high"): GateReviewReportEvidence =>
+      reviewed({ actor: "op@example.com" }, { dir: d, base, head: commit, surface, effort }).evidence[0]!;
+    const review = (commit: string, evidence: GateReviewReportEvidence[], verdict = "PASS") => bound("adversarial-review", commit, ISSUE, { verdict, evidence });
+    const judge = (reviews: Record<string, unknown>[], changeImpact: (req: ChangeImpactRequest) => Promise<ChangeImpact | null>, over: { posture?: boolean; billingLedger?: Record<string, unknown>[] } = {}) => {
+      const at = git(d, "rev-parse", "HEAD");
+      return unlock(d, {
+        doctrineText: POSTURE("{ one-way: human, two-way: self, unlock: on }"),
+        issue: [defineFuture(at, ["door: one-way (+0 -1 ~0)"], { authorized: "Pat asked: drop it" }), ...(over.posture === false ? [] : [bound("posture-check", at)]), ...reviews],
+        ledger: [
+          fileReceipt("audit-surfaces", LEDGER),
+          fileReceipt("unlocked-merge", LEDGER, { evidence: [line(["unlocked one-way: merge", "surface: auth", `issue: ${ISSUE} head: ${at}`].join("\n"))] }),
+        ],
+        ledgers: { [LEDGER2]: over.billingLedger ?? [] },
+        changeImpact,
+      });
+    };
+    return { d, head, on, review, judge };
+  }
+  const covered = (out: { stdout: string }) => out.stdout.split("\n").filter((l) => l.startsWith("@covered"));
+
+  // admits: integration: which surface owns each changed file behind a door, and whether its review passes, is git, registry and receipt data read at runtime.
+  it("lets a reached surface rest on the reviews of the surfaces that own every file behind its door", async () => {
+    /** When this refuses, one edit behind shared doors owes a review for each surface no line of which changed: observed on the exit and the @covered row. */
+    const r = reachedShop();
+    const out = await r.judge([r.review(r.head, [r.on(r.head, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: out.rc, last: out.stdout.split("\n").at(-2), covered: covered(out) }).toEqual({
+      rc: 0,
+      last: "@unlock\tunlocked\tmerge",
+      covered: ["@covered\tadversarial-review\tbilling\tauth"],
+    });
+    expect(out.stdout).toContain("@lock\topen\tbilling\n");
+  });
+
+  // admits: integration: each case is a different way a change no surface's reviewer judged could pass behind a door.
+  it("still asks for the reached surface's own report when any file behind its door is not known to be reviewed", async () => {
+    /** When any of these passes, a review of one surface stands for code it does not own: observed on the exit, the missing @covered row and the reason. */
+    const refused = async (out: Awaited<ReturnType<ReturnType<typeof reachedShop>["judge"]>>, why: string) => {
+      expect({ why, rc: out.rc, covered: covered(out) }).toEqual({ why, rc: 3, covered: [] });
+      expect(out.stderr).toContain("billing: adversarial-review");
+      expect(out.stderr).toContain(why);
+    };
+    const r = reachedShop();
+    const authReview = r.review(r.head, [r.on(r.head, "auth")]);
+    const via = `srn:svc:shop (${LOGIN_TS})`;
+    await refused(await r.judge([authReview], doors({ id: BILL, reaches: via }, { id: REFUND })), "does not list the changed files behind");
+    await refused(await r.judge([authReview], reachedThrough()), "does not list the changed files behind");
+    // One door's list says nothing of another's.
+    await refused(await r.judge([authReview], doors({ id: BILL, reaches: via, through: [LOGIN_TS] }, { id: REFUND, reaches: via })), REFUND);
+    await refused(await r.judge([authReview], doors({ id: BILL, reaches: via, through: [LOGIN_TS], change: "changed" }, { id: REFUND })), "was added, removed or altered");
+    await refused(await r.judge([authReview], doors({ id: BILL, reaches: via, through: [LOGIN_TS], clear: ["review.md"] }, { id: REFUND, change: "added" })), "was added, removed or altered");
+    // A file the diff does not hold has no reviewer either.
+    await refused(await r.judge([authReview], reachedThrough(LOGIN_TS, "src/auth/unseen.ts")), "src/auth/unseen.ts");
+
+    const loose = reachedShop({}, (d) => write(d, "src/other.ts", "y\n"));
+    await refused(await loose.judge([loose.review(loose.head, [loose.on(loose.head, "auth")])], reachedThrough(LOGIN_TS, "src/other.ts")), "src/other.ts");
+
+    // Left out of the list, the same file is one the build could not place; known clear of the door, it is no one's concern here.
+    const looseReview = [loose.review(loose.head, [loose.on(loose.head, "auth")])];
+    await refused(await loose.judge(looseReview, reachedThrough(LOGIN_TS)), `whether src/other.ts is behind ${BILL}`);
+    const clear = await loose.judge(looseReview, doors({ id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
+    expect({ rc: clear.rc, covered: covered(clear).length }).toEqual({ rc: 0, covered: 1 });
+    // Each door places every file, and what is behind any of them is behind the surface.
+    const whole = { id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] };
+    await refused(await loose.judge(looseReview, doors(whole, { id: REFUND, reaches: via, through: [LOGIN_TS] })), `whether review.md, src/other.ts is behind ${REFUND}`);
+    await refused(await loose.judge(looseReview, doors(whole, { id: REFUND, reaches: via, through: [LOGIN_TS, "src/other.ts"], clear: ["review.md"] })), "src/other.ts, behind a door billing links, belongs to no surface");
+    const torn = await loose.judge(looseReview, doors({ id: BILL, reaches: "srn:svc:shop (src/other.ts)", through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
+    await refused(torn, "src/other.ts is both behind");
+    const twice = await loose.judge(looseReview, doors({ id: BILL, reaches: via, through: [LOGIN_TS, "src/other.ts"] }, { id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
+    expect({ rc: twice.rc, said: twice.stderr.includes(`more than once: ${BILL}`) }).toEqual({ rc: 3, said: true });
+
+    for (const file of ["gates.yaml", ".gates/jwks.json", "eris.config.ts"]) {
+      const bent = reachedShop({}, (d) => write(d, file, "x\n"));
+      const list = doors({ id: BILL, reaches: via, through: [LOGIN_TS], clear: [file, "review.md"] }, { id: REFUND });
+      await refused(await bent.judge([bent.review(bent.head, [bent.on(bent.head, "auth")])], list), `what surfaces are judged by (${file})`);
+    }
+    // Nor may the change register an owner for the file.
+    const claimed = reachedShop({}, (d) => {
+      write(d, "src/other.ts", "y\n");
+      write(d, ".claude/surfaces.yml", registryOf({ extra: "  misc:\n    paths:\n      - src/other.ts\n    class_taxonomy: thoughts/vocabulary/misc.md\n" }));
+    });
+    await refused(await claimed.judge([claimed.review(claimed.head, [claimed.on(claimed.head, "auth"), claimed.on(claimed.head, "misc")])], reachedThrough(LOGIN_TS, "src/other.ts")), "what surfaces are judged by (.claude/surfaces.yml)");
+  });
+
+  // admits: integration: the reached surface's own bar and history decide, read from receipts at runtime.
+  it("holds the owners to the reached surface's own bar, and never reads past a report on it", async () => {
+    /** When these pass, a reached surface's stricter effort, or a reviewer's block on it, is dropped by reviewing something else: observed on the exit. */
+    const strict = reachedShop({ auth: "adversarial-review:low", billing: "adversarial-review:high" });
+    const low = await strict.judge([strict.review(strict.head, [strict.on(strict.head, "auth", "low")])], reachedThrough(LOGIN_TS));
+    expect({ rc: low.rc, covered: covered(low) }).toEqual({ rc: 3, covered: [] });
+    expect(low.stdout).toContain("adversarial-review:low\tpass\tPASS\n");
+    expect(low.stderr).toContain("the review of auth does not pass here");
+    const high = await strict.judge([strict.review(strict.head, [strict.on(strict.head, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: high.rc, covered: covered(high) }).toEqual({ rc: 0, covered: ["@covered\tadversarial-review:high\tbilling\tauth"] });
+
+    // Round 1 blocks on billing, over a file clear of the door; round 2 reviews auth alone.
+    const r = reachedShop();
+    const own = r.on(r.head, "billing");
+    const report = { ...own.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: "src/other.ts", line: 1, status: "open" as const, evidence: "seen" }] };
+    const blocked = r.review(r.head, [r.on(r.head, "auth"), { ...own, report, sha256: reviewReportDigest(report, "") }], "BLOCKING");
+    write(r.d, LOGIN_TS, "export const a = 3;\n");
+    git(r.d, "commit", "-qam", "fix");
+    const at = git(r.d, "rev-parse", "HEAD");
+    const next = await r.judge([blocked, r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: next.rc, covered: covered(next), wrong: next.stdout.includes("adversarial-review\twrong-surface\tPASS\n") }).toEqual({ rc: 3, covered: [], wrong: true });
+  });
+
+  // admits: integration: ownership and binding come from git, the registry and the receipt together.
+  it("covers no surface with a changed file of its own, and needs every owner of a file, at the head", async () => {
+    /** When any of these passes, code its own surface never saw reviewed merges on another surface's report: observed on the exit and the missing @covered row. */
+    const own = reachedShop({}, (d) => write(d, "src/billing/pay.ts", "export const p = 1;\n"));
+    const list = doors({ id: BILL, reaches: `srn:svc:shop (${LOGIN_TS})`, through: [LOGIN_TS], clear: ["src/billing/pay.ts", "review.md"] }, { id: REFUND });
+    const crossed = await own.judge([own.review(own.head, [own.on(own.head, "auth")])], list);
+    expect({ rc: crossed.rc, covered: covered(crossed), wrong: crossed.stderr.includes("billing: adversarial-review: wrong-surface") }).toEqual({ rc: 3, covered: [], wrong: true });
+
+    const misc = "  misc:\n    paths:\n      - src/auth/login.ts\n    class_taxonomy: thoughts/vocabulary/misc.md\n    one_way_unlock:\n      merge: [posture-check]\n";
+    const shared = reachedShop({ extra: misc });
+    const one = await shared.judge([shared.review(shared.head, [shared.on(shared.head, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ covered: covered(one), said: one.stderr.includes("the review of misc does not pass here") }).toEqual({ covered: [], said: true });
+    const both = await shared.judge([shared.review(shared.head, [shared.on(shared.head, "auth"), shared.on(shared.head, "misc")])], reachedThrough(LOGIN_TS));
+    expect(covered(both)).toEqual(["@covered\tadversarial-review\tbilling\tauth,misc"]);
+
+    // A review that names no commit speaks for no head.
+    const r = reachedShop();
+    const loose = { ...fileReceipt("adversarial-review"), evidence: [r.on(r.head, "auth")] };
+    const unbound = await r.judge([loose], reachedThrough(LOGIN_TS));
+    expect({ rc: unbound.rc, covered: covered(unbound), said: unbound.stderr.includes("billing: adversarial-review: the receipt names no commit") }).toEqual({ rc: 3, covered: [], said: true });
+  });
+
+  // admits: integration: which earlier finding is still open on a file behind the door is receipt history read at runtime.
+  it("does not read past another surface's open finding on a file behind the door", async () => {
+    /** When this passes, a block on the very code behind the door is dropped by no longer crossing the surface that raised it: observed on the exit and the reason. */
+    const web = `  web:\n    paths:\n      - src/web/**\n    class_taxonomy: thoughts/vocabulary/web.md\n`;
+    const r = reachedShop({ extra: web }, (d) => write(d, "src/web/page.ts", "export const w = 1;\n"));
+    const raised = r.on(r.head, "web");
+    const report = { ...raised.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: `./${LOGIN_TS}`, line: 1, status: "open" as const, evidence: "seen" }] };
+    const first = r.review(r.head, [r.on(r.head, "auth"), { ...raised, report, sha256: reviewReportDigest(report, "") }], "BLOCKING");
+    git(r.d, "rm", "-q", "src/web/page.ts");
+    git(r.d, "commit", "-qm", "drop web");
+    const at = git(r.d, "rev-parse", "HEAD");
+    const dropped = await r.judge([first, r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: dropped.rc, covered: covered(dropped) }).toEqual({ rc: 3, covered: [] });
+    expect(dropped.stderr).toContain(`has an open finding on ${LOGIN_TS}`);
+    // Nor does a later clean report on that surface settle it, which nothing here judges as a review.
+    const quiet = { ...raised, report: { ...raised.report, effort: "low" as const, reviewer: { ...raised.report.reviewer, fresh_context: false } } };
+    const later = await r.judge([first, r.review(at, [{ ...quiet, sha256: reviewReportDigest(quiet.report, "") }]), r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: later.rc, covered: covered(later), said: later.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
+    const own = await r.judge([first, r.review(at, [r.on(at, "auth"), r.on(at, "billing")])], reachedThrough(LOGIN_TS));
+    expect({ rc: own.rc, covered: covered(own) }).toEqual({ rc: 0, covered: [] });
+
+    // A finding counts on a passing receipt too, in any round, and behind another report on it.
+    const buried = r.review(at, [r.on(at, "ghost"), { ...raised, report, sha256: reviewReportDigest(report, "") }]);
+    const middle = await r.judge([r.review(at, [r.on(at, "auth")]), buried, r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: middle.rc, covered: covered(middle), said: middle.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
+
+    // A refutation is endorsed at the stricter of the two bars: the reached surface's, and that of the surface that raised it.
+    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high", files: string | readonly string[] = LOGIN_TS, since?: (d: string) => void) => {
+      const shopped = reachedShop({ billing, extra: `${web}    one_way_unlock:\n      merge: [${webBar}]\n` });
+      const { head, on, review } = shopped;
+      const by = on(head, raisedBy);
+      const refuted = { ...by.report, findings: [files].flat().map((file, n) => ({ ...report.findings[0]!, id: `open-${n}`, file, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] })) };
+      const evidence = (r: typeof refuted) => ({ ...by, report: r, sha256: reviewReportDigest(r, "") });
+      const block = review(head, [evidence(refuted), on(head, "auth")], "BLOCKING");
+      // The endorser carries the finding, as an endorsement must.
+      const endorser = { ...review(head, [evidence({ ...refuted, effort, reviewer: { ...refuted.reviewer, actor: "second@example.com" } })]), actor: "second@example.com" };
+      if (since !== undefined) {
+        since(shopped.d);
+        git(shopped.d, "add", "-A");
+        git(shopped.d, "commit", "-qm", "since");
+      }
+      const now = git(shopped.d, "rev-parse", "HEAD");
+      const list = doors({ id: BILL, reaches: `srn:svc:shop (${LOGIN_TS})`, through: [LOGIN_TS], clear: ["review.md", "src/new.ts", "src/other.ts"] }, { id: REFUND });
+      const out = await shopped.judge([block, endorser, review(now, [on(now, "auth")])], list);
+      return [out.rc, covered(out).length, out.stderr.includes(`the review of ${raisedBy} recorded`)];
+    };
+    const [HIGH, LOW] = ["adversarial-review:high", "adversarial-review:low"];
+    for (const [billing, webBar, raisedBy] of [[HIGH, LOW, "ghost"], [HIGH, LOW, "web"], [HIGH, "posture-check", "web"]] as const) {
+      expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "low")]).toEqual([billing, webBar, raisedBy, [3, 0, true]]);
+      expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "high")]).toEqual([billing, webBar, raisedBy, [0, 1, false]]);
+    }
+    expect((await endorsedAt(LOW, HIGH, "web", "low"))[0]).toBe(3);
+    // So is a finding on a file of the reached surface itself, which the change leaves as it was.
+    for (const raisedBy of ["web", "auth"]) {
+      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "low", "./src/billing/kept.ts")]).toEqual([raisedBy, [3, 0, true]]);
+      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "high", "src/billing/kept.ts")]).toEqual([raisedBy, [0, 1, false]]);
+    }
+    // A path the head no longer has may be the old name of a file behind the door, so it is held to the same bar.
+    const moved = (d: string) => (git(d, "rm", "-q", "src/other.ts"), write(d, LOGIN_TS, "export const a = 3;\n"));
+    const added = (d: string) => write(d, "src/new.ts", "y\n");
+    const kept = "review.md";
+    for (const [raisedBy, files, since] of [
+      ["web", "src/other.ts", moved],
+      ["auth", "src/other.ts", moved],
+      ["web", "src/new.ts", added],
+      ["web", [kept, "src/other.ts"], moved],
+    ] as const) {
+      expect([raisedBy, files, await endorsedAt(HIGH, LOW, raisedBy, "low", files, since)]).toEqual([raisedBy, files, [3, 0, true]]);
+      expect([raisedBy, files, await endorsedAt(HIGH, LOW, raisedBy, "high", files, since)]).toEqual([raisedBy, files, [0, 1, false]]);
+    }
+  });
+
+  // admits: integration: the lock and the gates that are not reviews of one surface are read per run, beside the review.
+  it("keeps the reached surface's lock, posture-check and external review", async () => {
+    /** When a covered review skips the rest of the bar, the kill switch of a reached surface stops working: observed on the exit and each gate's row. */
+    const r = reachedShop();
+    const reviews = [r.review(r.head, [r.on(r.head, "auth")])];
+    const lock = fileReceipt("surface-lock", LEDGER2, { evidence: [line("locked billing: incident in flight")], authorized: "Pat asked: freeze billing" });
+    const locked = await r.judge(reviews, reachedThrough(LOGIN_TS), { billingLedger: [lock] });
+    expect({ rc: locked.rc, lock: locked.stdout.includes("@lock\tlocked\tbilling\n"), covered: covered(locked) }).toEqual({ rc: 3, lock: true, covered: [] });
+    const bare = await r.judge(reviews, reachedThrough(LOGIN_TS), { posture: false });
+    expect(bare.rc).toBe(3);
+    expect(bare.stderr).toContain("billing: posture-check: missing");
+    const external = reachedShop({ billing: "adversarial-review, linear-review" });
+    const out = await external.judge([external.review(external.head, [external.on(external.head, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: out.rc, linear: out.stdout.includes("linear-review\tmissing\t-\n"), covered: covered(out).length }).toEqual({ rc: 3, linear: true, covered: 1 });
   });
 });
 

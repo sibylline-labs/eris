@@ -40,7 +40,9 @@
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
  * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
- * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * (its baseline and budget stay with changes to its own paths). A review gate in that bar passes on a report for
+ * the reached surface, or, when none ever named it, on the reviews of the crossed surfaces that own every changed
+ * file behind its doors (`coveredReview`, printed `@covered`). A linked door the change removes or alters
  * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
  * refuses (`gate-unlock-unresolved`).
  *
@@ -225,14 +227,18 @@ export interface Reached {
     readonly surface: string;
     readonly door: string;
     readonly via: string;
+    /** The changed files behind the door, and those known not to be (`ChangeDoor.through`, `ChangeDoor.clear`); absent when the build does not list them. */
+    readonly through?: readonly string[] | undefined;
+    readonly clear?: readonly string[] | undefined;
 }
 /**
- * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
- * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ * What the change does to the doors `linked` names: the ones it reaches, the ones whose declaration it removes
+ * or alters, and the ones it adds. A link with no reader, naming a door neither side declares, or reported twice, refuses.
  */
 export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, read: UnlockInput["changeImpact"], req: ChangeImpactRequest, registry: string): Promise<{
     readonly reached: Reached[];
     readonly changed: string[];
+    readonly added: string[];
 }>;
 /**
  * The event's head sha, resolved, when it is the checkout's HEAD or the PR parent of the merge commit

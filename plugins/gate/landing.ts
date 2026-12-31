@@ -103,7 +103,7 @@ async function unnamedList(g: Git, top: string, rev: string, by: readonly Judged
 }
 
 /** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, the root manifest, and what the report names. */
-function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by: readonly JudgedBy[]): string[] {
+export function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by: readonly JudgedBy[] = []): string[] {
   const governed = new Set([...governancePaths(registry, sides, paths), ...namedBy(by, paths)]);
   return paths.filter((p) => governed.has(p) || WIDER_PATH.test(p) || (MANIFEST_FILES as readonly string[]).includes(p));
 }

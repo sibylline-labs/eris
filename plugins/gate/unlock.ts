@@ -40,7 +40,9 @@
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
  * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
- * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * (its baseline and budget stay with changes to its own paths). A review gate in that bar passes on a report for
+ * the reached surface, or, when none ever named it, on the reviews of the crossed surfaces that own every changed
+ * file behind its doors (`coveredReview`, printed `@covered`). A linked door the change removes or alters
  * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
  * refuses (`gate-unlock-unresolved`).
  *
@@ -113,7 +115,7 @@ import { baseGap, onDefaultBranch, originHost, readContained } from "./contained
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, isAncestor, isCleanMerge, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
-import { gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
+import { barPaths, gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
@@ -408,19 +410,22 @@ export interface Reached {
   readonly surface: string;
   readonly door: string;
   readonly via: string;
+  /** The changed files behind the door, and those known not to be (`ChangeDoor.through`, `ChangeDoor.clear`); absent when the build does not list them. */
+  readonly through?: readonly string[] | undefined;
+  readonly clear?: readonly string[] | undefined;
 }
 
 /**
- * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
- * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.
+ * What the change does to the doors `linked` names: the ones it reaches, the ones whose declaration it removes
+ * or alters, and the ones it adds. A link with no reader, naming a door neither side declares, or reported twice, refuses.
  */
 export async function readLinkedDoors(
   linked: ReadonlyMap<string, string>,
   read: UnlockInput["changeImpact"],
   req: ChangeImpactRequest,
   registry: string,
-): Promise<{ readonly reached: Reached[]; readonly changed: string[] }> {
-  if (linked.size === 0) return { reached: [], changed: [] };
+): Promise<{ readonly reached: Reached[]; readonly changed: string[]; readonly added: string[] }> {
+  if (linked.size === 0) return { reached: [], changed: [], added: [] };
   if (read === undefined) {
     return unresolved(
       `${registry} at the merge-base links external doors, and this build reads no door facts`,
@@ -436,14 +441,19 @@ export async function readLinkedDoors(
       "Link only doors the estate declares ('eris lint surfaces' names a dangling link), then re-run.",
     );
   }
+  const ids = (impact?.doors ?? []).map((d) => d.id).filter((id) => linked.has(id));
+  const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))].sort();
+  if (twice.length > 0) return unresolved(`this build reports door(s) more than once: ${twice.join(", ")}`, "Fix the build's door reader: one row per door.");
   const reached: Reached[] = [];
   const changed: string[] = [];
+  const added: string[] = [];
   for (const [id, surface] of [...linked].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const d = doors.get(id)!;
-    if (d.reaches !== undefined) reached.push({ surface, door: id, via: d.reaches.replace(/\s+/g, " ").trim() });
+    if (d.reaches !== undefined) reached.push({ surface, door: id, via: d.reaches.replace(/\s+/g, " ").trim(), through: d.through?.map((p) => posix.normalize(p)), clear: d.clear?.map((p) => posix.normalize(p)) });
     if (d.change === "removed" || d.change === "changed") changed.push(id);
+    if (d.change === "added") added.push(id);
   }
-  return { reached, changed };
+  return { reached, changed, added };
 }
 
 const GH_TIMEOUT_MS = 60_000;
@@ -626,12 +636,21 @@ function reportsFor(receipt: GateReceipt, surface: Pick<MatchedSurface, "name" |
   return receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => e.report.surface === surface.name && e.report.reviewer.vocabulary.path === surface.class_taxonomy);
 }
 
-/** An earlier review that still answers for a surface, or why none does. */
-type Carried = { readonly from: Latest; readonly commit: string } | { readonly why: string };
+/** An earlier review that still answers for a surface, or why none does; `unnamed` when no earlier review speaks of it at all. */
+type Carried = { readonly from: Latest; readonly commit: string } | { readonly why: string; readonly unnamed?: true };
 
 /** The path globs of `surface` matched against `paths`, on either registry side. */
 const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string, paths: readonly string[]): string[] =>
   sides.flatMap((reg) => (reg === null ? [] : matchSurfaces(reg, paths).filter((s) => s.name === surface).flatMap((s) => s.matched_files)));
+
+/** Where a finding's `file` names no file at one of `revs`, or null: a path deleted or moved may name what is now a file of another surface. */
+async function namesNoFile(g: Git, top: string, file: string, revs: readonly string[]): Promise<string | null> {
+  for (const rev of revs) {
+    const kind = await run(g, top, ["cat-file", "-t", `${rev}:${posix.normalize(file)}`]);
+    if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return `${JSON.stringify(file)}, which names no file at ${rev.slice(0, 12)}`;
+  }
+  return null;
+}
 
 /**
  * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
@@ -691,11 +710,8 @@ async function carriedReview(
     for (const f of elsewhere.flatMap((o) => o.now)) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
-      // At the commit and still at the head: a path deleted or moved may name what is now a file of this surface.
-      for (const rev of [commit, head]) {
-        const kind = await run(g, top, ["cat-file", "-t", `${rev}:${file}`]);
-        if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${rev.slice(0, 12)}, so it may be about ${name}` };
-      }
+      const lost = await namesNoFile(g, top, f.file, [commit, head]);
+      if (lost !== null) return { why: `${at} has an open finding on ${lost}, so it may be about ${name}` };
     }
     const read: string[] = [];
     if (own.length > 0) {
@@ -740,7 +756,7 @@ async function carriedReview(
     if (gap !== null) return { why: `${at} is at ${commit.slice(0, 12)}, and ${gap}` };
     return { from, commit };
   }
-  return { why: `no earlier review names ${name}` };
+  return { why: `no earlier review names ${name}`, unnamed: true };
 }
 
 /** A gate named for a review: `review` is one of its kebab segments (`adversarial-review`); an external review gate is judged apart. */
@@ -753,7 +769,7 @@ const isReviewGate = (gate: string): boolean => !EXTERNAL_REVIEW_GATES.has(gate)
  * them all. `:clean` passes only on a `PASS`; any other qualifier never passes. A receipt that carries reports must carry one for this surface and its
  * vocabulary, qualified or not, except that `carry` may answer with an earlier review of a surface the
  * latest one does not name; the latest is then judged without this surface's effort, which the earlier
- * report owes instead.
+ * report owes instead. `unnamed` marks a `wrong-surface` for a surface no review, latest or earlier, speaks of.
  */
 async function judgeBarGate(
   surface: Pick<MatchedSurface, "name" | "class_taxonomy">,
@@ -762,7 +778,7 @@ async function judgeBarGate(
   latest: Latest | undefined,
   judge: (requiredEffort: GateReviewEffort | undefined) => Promise<Judged>,
   carry: (requiredEffort: GateReviewEffort | undefined, clean: boolean) => Promise<Carried>,
-): Promise<{ readonly status: string; readonly why?: string | undefined; readonly carried?: Extract<Carried, { readonly from: Latest }> | undefined }> {
+): Promise<{ readonly status: string; readonly why?: string | undefined; readonly carried?: Extract<Carried, { readonly from: Latest }> | undefined; readonly unnamed?: true | undefined }> {
   if (EXTERNAL_REVIEW_GATES.has(gate)) {
     // An external review carries no review-report@1, so it has no effort to judge: only `:clean` is read.
     if (qualifier !== undefined && qualifier !== CLEAN_QUALIFIER) {
@@ -787,7 +803,7 @@ async function judgeBarGate(
   const carried = elsewhere ? await carry(effort, qualifier === CLEAN_QUALIFIER) : undefined;
   if (reviewed && reportsFor(latest.receipt, surface).length === 0 && !(carried !== undefined && "from" in carried)) {
     const earlier = carried !== undefined ? `, and no earlier one stands for it (${carried.why})` : "";
-    return { status: "wrong-surface", why: `no review-report@1 on the receipt names surface ${surface.name} and vocabulary ${surface.class_taxonomy}${earlier}; ${fix}` };
+    return { status: "wrong-surface", why: `no review-report@1 on the receipt names surface ${surface.name} and vocabulary ${surface.class_taxonomy}${earlier}; ${fix}`, unnamed: carried !== undefined && "unnamed" in carried ? carried.unnamed : undefined };
   }
   if (qualifier === CLEAN_QUALIFIER && latest.receipt.verdict !== "PASS") return { status: "not-clean", why: `the latest receipt is ${latest.receipt.verdict}, not PASS; re-run it clean and record PASS` };
   return carried !== undefined && "from" in carried ? { ...judged, carried } : judged;
@@ -1283,11 +1299,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const asked = barOf({ name: surface, ...(one_way_unlock !== undefined ? { one_way_unlock } : {}) }).gates.map(splitGate).filter(([base]) => base === gate);
     return GATE_REVIEW_EFFORTS[Math.max(...asked.map(([, qualifier]) => effortIndex(qualifier)))];
   };
-  /** Judge one bar gate owed to `surface` against its own name and vocabulary. */
-  const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
+  /** `gate`'s latest receipt judged for `surface`, against that surface's own name and vocabulary. */
+  const judgeFor = (surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
+    const { name } = surface;
     const [gateName, qualifier] = splitGate(gate);
     const l = latest.get(gateName);
-    const judged = await judgeBarGate(
+    return judgeBarGate(
       surface,
       gateName,
       qualifier,
@@ -1312,7 +1329,76 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           doorGap: (commit, baseMoved) => doorGapSince(name, commit, baseMoved),
         }),
     );
-    let status = judged.status;
+  };
+  /**
+   * The path-crossed surfaces whose reviews stand for `name`, a surface only reached through a door, at the bar
+   * `gate` sets for it; or why they do not. A review is owed by the surface whose files changed, so it stands only
+   * when the build places every changed file behind each reached door or clear of it, each one behind is a file of a
+   * crossed merge-base surface, each surface that owns one passes `gate` as `name` asks it, and no other surface's
+   * review left a finding open on one.
+   */
+  const coveredReview = async (name: string, gate: string): Promise<{ readonly owners: readonly string[]; readonly carried: readonly Extract<Carried, { readonly from: Latest }>[] } | { readonly why: string }> => {
+    const altered = [...doorFacts.changed, ...doorFacts.added].filter((id) => linked.get(id) === name);
+    if (altered.length > 0) return { why: `door ${altered.join(", ")}, which ${name} links, was added, removed or altered` };
+    const bar = barPaths(input.registry, [baseRegistry, headRegistry], changed);
+    if (bar.length > 0) return { why: `the change edits what surfaces are judged by (${bar.slice(0, 3).join(", ")})` };
+    const reached = doorFacts.reached.filter((r) => r.surface === name);
+    const unlisted = reached.filter((r) => r.through === undefined || r.through.length === 0).map((r) => r.door);
+    if (reached.length === 0 || unlisted.length > 0) return { why: `this build does not list the changed files behind ${unlisted.join(", ") || name}` };
+    for (const r of reached) {
+      const placed = new Set([...(r.through ?? []), ...(r.clear ?? [])]);
+      const denied = (r.clear ?? []).find((p) => r.via.endsWith(`(${p})`));
+      if (denied !== undefined) return { why: `this build says ${denied} is both behind ${r.door} and clear of it` };
+      const lost = changed.filter((p) => !placed.has(p));
+      if (lost.length > 0) return { why: `this build does not say whether ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? `, and ${lost.length - 3} more` : ""} is behind ${r.door}` };
+    }
+    const owners = new Map<string, MatchedSurface>();
+    const behind = new Set(reached.flatMap((r) => r.through ?? []));
+    for (const file of behind) {
+      const own = fromBase.filter((s) => s.matched_files.includes(file));
+      if (own.length === 0) return { why: `${file}, behind a door ${name} links, belongs to no surface this change crosses` };
+      for (const s of own) owners.set(s.name, s);
+    }
+    const carried: Extract<Carried, { readonly from: Latest }>[] = [];
+    for (const [owner, surface] of [...owners].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      const judged = await judgeFor(surface, gate);
+      if (judged.status !== "pass") return { why: `the review of ${owner} does not pass here: ${judged.status}${judged.why !== undefined ? `, ${judged.why}` : ""}` };
+      if (judged.carried !== undefined) carried.push(judged.carried);
+    }
+    // An owner's review was judged above. Any other surface's finding stands however many reports follow it: none of those is judged here.
+    const [gateName, qualifier] = splitGate(gate);
+    /** The stricter of what `name` asks and what the bar of the surface that raised the finding asks. */
+    const asked = (raisedBy: string) => GATE_REVIEW_EFFORTS[Math.max(effortIndex(qualifier), effortIndex(effortOwed(raisedBy, gateName, undefined)))];
+    for (const from of gateHistory(input.issue, gateName, listing.receipts)) {
+      const a = from.receipt.artifact;
+      for (const { report } of from.receipt.evidence.filter(isGateReviewReportEvidence)) {
+        if (a._tag !== "git" || a.commit === undefined) {
+          // An owner's is refused by the head binding when it is the latest, and by `carriedReview` when it is not.
+          if (owners.has(report.surface)) continue;
+          return { why: `the review recorded ${from.at} names no commit` };
+        }
+        const commit = a.commit.toLowerCase();
+        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: commit }, asked(report.surface)), from, report);
+        for (const f of now) {
+          const at = `the review of ${report.surface} recorded ${from.at} has an open finding on`;
+          if (!owners.has(report.surface) && behind.has(posix.normalize(f.file))) return { why: `${at} ${posix.normalize(f.file)}` };
+          // `carriedReview` asked these two at the raising surface's own effort.
+          if (surfacePaths([baseRegistry, headRegistry], name, [posix.normalize(f.file)]).length > 0) return { why: `${at} ${posix.normalize(f.file)}` };
+          const lost = await namesNoFile(g, top, f.file, [commit, head]);
+          if (lost !== null) return { why: `${at} ${lost}` };
+        }
+      }
+    }
+    return { owners: [...owners.keys()].sort(), carried };
+  };
+  /** Judge one bar gate owed to `surface`; a surface only reached through a door may rest on its files' owners (`coveredReview`). */
+  const judgeGate = async (name: string, surface: Pick<MatchedSurface, "name" | "class_taxonomy">, gate: string) => {
+    const [gateName] = splitGate(gate);
+    const l = latest.get(gateName);
+    const judged = await judgeFor(surface, gate);
+    const covered = judged.status === "wrong-surface" && judged.unnamed === true && reachOnly.includes(name) && isReviewGate(gateName) ? await coveredReview(name, gate) : undefined;
+    const owned = covered !== undefined && "owners" in covered ? covered : undefined;
+    let status = owned !== undefined ? "pass" : judged.status;
     if (status === "pass" && l !== undefined) {
       const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
       if (!b.bound) {
@@ -1320,7 +1406,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         reasons.push(`${name}: ${gate}: ${b.why}`);
       }
     } else if (status !== "pass") {
-      reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why})` : ""}`);
+      const uncovered = covered !== undefined && "why" in covered ? `; the reviews of the crossed surfaces do not stand for it: ${covered.why}` : "";
+      reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why}${uncovered})` : ""}`);
     }
     input.out(`${gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
     if (gateName === REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
@@ -1355,6 +1442,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const { from, commit } = judged.carried;
       input.out(`@carried\t${gate}\t${name}\t${from.id ?? "-"}\t${commit.slice(0, 12)}`);
       if (!barUsed.some((b) => b.gate === gate && b.id === from.id)) barUsed.push({ gate, id: from.id, receipt: from.receipt });
+    }
+    if (status === "pass" && owned !== undefined) {
+      input.out(`@covered\t${gate}\t${name}\t${owned.owners.join(",")}`);
+      for (const { from } of owned.carried) if (!barUsed.some((b) => b.gate === gate && b.id === from.id)) barUsed.push({ gate, id: from.id, receipt: from.receipt });
     }
   };
 
@@ -1433,7 +1524,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   // A surface crossed only through a door it links always checks its lock (even on a two-way merge),
-  // and on a one-way merge owes its bar against its own name and vocabulary; its baseline and budget
+  // and on a one-way merge owes its bar (`judgeGate`, `coveredReview`); its baseline and budget
   // stay with changes to its own paths.
   if (reachOnly.length > 0 && baseRegistry !== null) {
     const asBar = (name: string) => {
