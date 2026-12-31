@@ -881,11 +881,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const why = await gap;
     return why === null ? b : { bound: false, why };
   };
-  /** Whether the code has moved past a review. A blocking one is not outrun by a merge that leaves the code it blocked as it was. */
-  const movedPast = async (receipt: GateReceipt): Promise<boolean> => {
-    const b = await speaksFor(receipt);
-    return !b.bound && b.moved === true && !(receipt.verdict === "BLOCKING" && b.sameCode === true);
-  };
+  /** Whether the code has moved past a review with this binding. A blocking one is not outrun by a merge that leaves the code it blocked as it was. */
+  const movedPast = (receipt: GateReceipt, b: CommitBound): boolean => !b.bound && !(receipt.verdict === "BLOCKING" && b.sameCode === true);
   const atHead: CheckInput["head"] = { headSha: head, headSource: "--head-sha", base: input.base, repo: expectedRepo, ...(landing !== undefined ? { landing } : {}) };
   const judgeOn = (
     issue: string,
@@ -1145,12 +1142,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       // second review on the same code (no verdict shopping).
       const a = l?.receipt.artifact;
       const namedCommit = a?._tag === "git" && a.commit !== undefined;
-      const moved = l === undefined || (namedCommit && (await movedPast(l.receipt)));
+      const past = l === undefined ? undefined : await speaksFor(l.receipt);
+      const moved = l === undefined || (namedCommit && past?.moved === true && movedPast(l.receipt, past));
       if (moved) dispatch = true;
       else if (l !== undefined && !namedCommit) reasons.push(`${name}: ${gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
       // `no-report` names its own fix (record the report at this head): there are no findings to build.
       // `stale-head` here is a bar the base changed since: its own reason says to take the base first.
-      else if (status !== "no-report" && status !== "stale-head") reasons.push(`${name}: ${gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+      else if (status !== "no-report" && status !== "stale-head") reasons.push(`${name}: ${gate} covers this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
     }
     if (gateName === LINEAR_REVIEW_DISPATCH.gate && status !== "pass" && door?.door === "one-way") {
       // As for adversarial-review: only a review the code has moved past (or one recorded for another PR)
@@ -1158,7 +1156,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const lr = l === undefined ? null : linearReviewHead(l.receipt);
       const moved =
         l === undefined ||
-        (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || !(await commitBoundToHead(g, top, lr.headSha, head)).bound));
+        (lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || movedPast(l.receipt, await commitBoundToHead(g, top, lr.headSha, head))));
       if (moved) dispatchLinear = true;
       else if (l !== undefined && lr === null) reasons.push(`${name}: ${gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
       else if (l !== undefined && input.pr === undefined) {

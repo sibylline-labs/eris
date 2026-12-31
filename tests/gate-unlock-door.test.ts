@@ -1587,6 +1587,14 @@ describe("receipts recorded before a merge of the base", () => {
     expect((await unlock(b.d, { pr: 1, issue: [signed(head)] })).rc).toBe(0);
   });
 
+  // admits: integration: every gate commits its own note, so a surface whose glob takes in the note directory had each note void the receipts before it.
+  it("a gate note after the receipts leaves them bound under a surface that covers the note directory", async () => {
+    const b = branch({ registry: TWO.replace("- src/auth/**", '- "**"') });
+    write(b.d, "thoughts/n.md", "n\n");
+    commit(b.d, "note");
+    expect(await judge(b)).toMatchObject(HELD);
+  });
+
   // admits: integration: with two merge-bases the older bar cannot be named; the refusal must hold, and say how to clear it, since signing the same head again does not.
   it("in a CI merge checkout, a criss-cross history refuses a sign-off until the base is merged", async () => {
     const b = branch();
@@ -1740,11 +1748,16 @@ describe("receipts recorded before a merge of the base", () => {
 
   // admits: integration: a blocking review read as moved past by a merge would buy a second verdict on the same code.
   it.each<[string, string[]]>([["a clean merge", []], ["a merge that leaves the code it blocked as it was", ["-s", "ours"]]])("a blocking review is not dispatched again after %s", async (_, flags) => {
-    const b = branch();
+    const b = branch({ registry: TWO.replace("merge: [adversarial-review]", "merge: [adversarial-review, linear-review]") });
     onMain(b.d, unrelated);
     const head = mergeMain(b.d, undefined, flags);
-    const r = await unlock(b.d, { pr: 1, doctrineText: ON, issue: [review(b, { verdict: "BLOCKING" }), bound("posture-check", b.at)], ledgers: ledgersAt(head) });
-    expect({ rc: r.rc, dispatched: r.stdout.includes("@dispatch\tadversarial-review") }).toEqual({ rc: 3, dispatched: false });
+    const linear = (verdict: string) => bound("linear-review", b.at, ISSUE, { verdict, evidence: [line(`pr: 1 @ ${b.at}`)] });
+    const dispatched = async (verdict: string) =>
+      (await unlock(b.d, { pr: 1, doctrineText: ON, issue: [review(b, { verdict }), linear(verdict), bound("posture-check", b.at)], ledgers: ledgersAt(head) })).stdout.split("\n").flatMap((l) => (l.startsWith("@dispatch\t") ? [l.split("\t")[1]] : []));
+    // A clean merge brings the base's files, which linear-review reads whole; the other merge brings nothing to review.
+    expect(await dispatched("BLOCKING")).toEqual(flags.length === 0 ? ["linear-review"] : []);
+    // A passing review the merge unbound must run again, or nothing could clear the bar.
+    expect(await dispatched("PASS")).toEqual(flags.length === 0 ? ["linear-review"] : ["adversarial-review", "linear-review"]);
   });
 });
 

@@ -454,8 +454,9 @@ stays bound across merges of the target, when all of these hold:
   commit on the target's first-parent chain. The merge-base before and after is on that chain too.
 - **The change.** The branch's net change (files, modes, blobs; `thoughts/` left out) is the same against both
   merge-bases, and no commit on the target since the first one touched a file the change edits, even to put it back.
-- **The bar.** No commit on the target since then touched the surface registry, a class list, a review skill,
-  `gates.yaml`, `.gates/jwks.json` or the root eris manifest.
+- **The bar.** No commit on the target since then touched the surface registry, a class list (or any file in
+  `docs/dev/surfaces/`, `docs/vocabulary/` or `thoughts/vocabulary/`), a review or audit skill, a `gates.yaml`,
+  `.gates/jwks.json` or the root eris manifest.
 - **Doors.** The registry links no external door (`entrypoints:`). Which doors reached the change at the earlier
   commit cannot be read back, so a repo that links any keeps the strict rule.
 

@@ -22,7 +22,7 @@ import { posix } from "node:path";
 import { type SurfacesFile, WIDER_PATH } from "eris/gates-contract";
 import { MANIFEST_FILES } from "../../src/cli/plugin";
 import { GateFailure, precondition } from "./failure";
-import { type CommitBound, commitBoundToHead, firstParentsTo, FULL_SHA, type Git, isCleanMerge, netEntries, ok, revParse, run, soleMergeBase, steppedPaths } from "./git";
+import { type CommitBound, commitBoundToHead, firstParentsTo, FULL_SHA, type Git, isCleanMerge, netEntries, NOTE_PREFIX, ok, revParse, run, soleMergeBase, steppedPaths } from "./git";
 import { DOOR_SIGNOFF } from "./ladder";
 import { changedBetween, inSkillDir } from "./monotone";
 import { issuesText, matchSurfaces, surfacesInvalid, validateSurfacesYaml, vocabularyPath } from "./registry";
@@ -138,13 +138,11 @@ export async function gateBoundToHead(g: Git, top: string, gate: string, commit:
 }
 
 /**
- * What a change between two commits is held to, each with the class lists it may be judged by: every surface
+ * What a change of `paths` between two commits is held to, each with the class lists it may be judged by: every surface
  * and the changed file that crosses it, every one of `doors` and the surface that links it at `from`, and every
  * governance file it sets. Null when git failed.
  */
-async function crossings(g: Git, top: string, registry: string, from: string, to: string, doors: readonly string[]): Promise<Map<string, Set<string>> | null> {
-  const paths = await changedBetween(g, top, from, to);
-  if (paths === null) return null;
+async function crossings(g: Git, top: string, registry: string, from: string, to: string, paths: readonly string[], doors: readonly string[]): Promise<Map<string, Set<string>> | null> {
   const at = new Map<string, Set<string>>();
   const add = (key: string, value: string) => void at.set(key, (at.get(key) ?? new Set()).add(value));
   const [base, head] = [await registryAt(g, top, from, registry), await registryAt(g, top, to, registry)];
@@ -189,7 +187,11 @@ export async function unjudgedCrossing(
   const unread = `what it was judged against at ${commit.slice(0, 12)} could not be read: ${again}`;
   const forkThen = await soleMergeBase(g, top, at.tip, commit);
   if (forkThen === null) return unread;
-  const [then, now] = [await crossings(g, top, at.registry, forkThen, commit, at.doors), await crossings(g, top, at.registry, at.fork, "HEAD", at.doors)];
+  const [signed, held] = [await changedBetween(g, top, forkThen, commit), await changedBetween(g, top, at.fork, "HEAD")];
+  if (signed === null || held === null) return unread;
+  // A gate note may follow the receipt, so it is read as if it had been there: only a surface registered since is new to it.
+  const noted = [...new Set([...signed, ...held.filter((p) => p.startsWith(NOTE_PREFIX))])];
+  const [then, now] = [await crossings(g, top, at.registry, forkThen, commit, noted, at.doors), await crossings(g, top, at.registry, at.fork, "HEAD", held, at.doors)];
   if (then === null || now === null) return unread;
   const gone = [...now].filter(([key, values]) => [...values].some((v) => then.get(key)?.has(v) !== true)).map(([key]) => key);
   return gone.length === 0 ? null : `it was recorded at ${commit.slice(0, 12)}, before ${some(gone)} read as it does here: ${again}`;
