@@ -2243,7 +2243,8 @@ and the side (`merge-base` or `working tree`). Fix the file, or list only existi
 reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or does not set
 `signoff.unlock: on` for a one-way merge; a bar gate is missing, failing or not bound to the PR head
 (`stale-head`, including a review naming no commit, which is not re-dispatched), names other surfaces only
-with no [earlier review standing](GATE.md#re-reviewing-only-what-changed) for this one (`wrong-surface`), or its qualifier is
+with no [earlier review standing](GATE.md#re-reviewing-only-what-changed) for this one, nor, when it is only reached,
+[reviews of every changed file behind its doors](GATE.md#a-reached-surface-whose-files-are-all-reviewed) (`wrong-surface`), or its qualifier is
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`

@@ -40,7 +40,9 @@
  * A surface that links external doors (`entrypoints:`, merge-base registry) is also crossed, on a merge, by
  * a change one of its doors reaches (`GateDefaults.changeImpact`'s `doors`): it prints `@reach`, checks
  * that surface's lock on every merge (including two-way), and on a one-way merge adds that surface's bar
- * (its baseline and budget stay with changes to its own paths). A linked door the change removes or alters
+ * (its baseline and budget stay with changes to its own paths). A review gate in that bar passes on a report for
+ * the reached surface, or, when none ever named it, on the reviews of the crossed surfaces that own every changed
+ * file behind its doors (`coveredReview`, printed `@covered`). A linked door the change removes or alters
  * makes the merge one-way. A registry that links doors with no `changeImpact`, or a link no side declares,
  * refuses (`gate-unlock-unresolved`).
  *
@@ -225,6 +227,8 @@ export interface Reached {
     readonly surface: string;
     readonly door: string;
     readonly via: string;
+    /** Every changed file behind the door; absent when the build does not list them. */
+    readonly through?: readonly string[] | undefined;
 }
 /**
  * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration

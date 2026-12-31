@@ -614,13 +614,33 @@ changed runtime file. Then:
 - a surface crossed only through a door (no `paths:` glob matches) always checks its lock (even on a
   two-way merge), and on a one-way merge adds its bar (`one_way_unlock.merge`, the posture's raise and
   review gates, and `posture-check`; an unlisted action stays human-signed). Each reached surface judges
-  every gate in its bar against its own surface name and `class_taxonomy` (a review report for a different
-  crossed surface does not satisfy it). Its `audit-surfaces` baseline and change budget stay with changes to
+  every gate in its bar against its own surface name and `class_taxonomy`: a review report for a different
+  crossed surface does not satisfy it, unless the change behind its doors is
+  [known to be reviewed](#a-reached-surface-whose-files-are-all-reviewed). Its `audit-surfaces` baseline and change budget stay with changes to
   its own paths, so an announcement spends no budget on it;
 - a two-way merge gains no review bar: reach never widens the review trigger, and prints `not-needed` once
   the reached surface's lock reads open;
 - a build with no `changeImpact`, or a link no side of the change declares, refuses
   ([`gate-unlock-unresolved`](ERRORS.md#gate-unlock-unresolved)).
+
+#### A reached surface whose files are all reviewed
+
+A review is owed by the surface whose files changed. When a review gate would read `wrong-surface` for a surface
+`S` that is only reached, and no receipt for that gate ever carried a report on `S`, the reviews of the crossed
+surfaces stand for it when all of these hold:
+
+- the build lists every changed file behind each door of `S` the change reaches (`ChangeDoor.through`). `@reach`
+  names only the first, so it never proves this;
+- each of those files is one a crossed surface of the merge-base registry matches. A file no surface registers, or
+  only a surface the change itself adds, has no reviewer;
+- every surface that owns one of them passes the gate as `S` asks for it, `:<effort>` and `:clean` included;
+- the change removes or alters no door `S` links, and edits nothing `S` is judged by.
+
+The gate then reads `pass` for `S`, followed by `@covered\t<gate>\t<S>\t<owner>[,<owner>...]`. Otherwise it stays
+`wrong-surface`, naming the first of these that failed. Only a review gate that eris judges by report can be
+covered: `S`'s lock, `posture-check`, external reviews and an unlisted action are asked of `S` as before. Once a
+review has reported on `S`, later rounds owe one too, or an
+[earlier review standing](#re-reviewing-only-what-changed).
 
 #### Reviews the posture asks for (`policy.review`)
 
@@ -1055,7 +1075,7 @@ in place of this build's gate plugin:
   owes by the external doors it reaches and the targets it replaces: the lowest class it may claim
   (`floor`, with a one-line `reason`), the doors it adds or widens (`ingress`), what it must not
   merge with (`refusals`), optional replaced targets (`replaces`, defaulting absent/empty), and every
-  external door on either side with what the change does to it (`doors`: `ChangeDoor` `id`, `reaches`,
+  external door on either side with what the change does to it (`doors`: `ChangeDoor` `id`, `reaches`, `through`,
   `change`), which `check --unlock merge` reads when the registry links doors.
   `null` makes no claim. A reader that cannot tell throws `GateFailure`, which stops the verb: an
   unreadable change is never a pass. Without it, the class is the agent's own and ingress or
