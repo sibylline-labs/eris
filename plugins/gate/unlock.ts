@@ -110,7 +110,7 @@ import { baseGap, onDefaultBranch, originHost, readContained } from "./contained
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, isCleanMerge, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
-import { gateBoundToHead, governancePaths, type Landing, linkedDoors, registryAt, unjudgedCrossing } from "./landing";
+import { gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
@@ -871,9 +871,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const doorIds = [...new Set([...doorFacts.reached.map((r) => r.door), ...doorFacts.changed])].sort();
   const unjudged = new Map<string, Promise<string | null>>();
   /** Whether a judgement of the change (a bar gate's or a sign-off's) speaks for `head`: bound to it, and made against all that it is held to here. */
-  const speaksFor = async ({ gate, artifact }: Pick<GateReceipt, "gate" | "artifact">): Promise<CommitBound & { readonly moved?: boolean }> => {
+  const speaksFor = async (receipt: GateReceipt): Promise<CommitBound & { readonly moved?: boolean }> => {
+    const { gate, artifact } = receipt;
     if (artifact._tag !== "git" || artifact.commit === undefined) return { bound: false, why: "the receipt names no commit (a file artifact)" };
-    const b = await gateBoundToHead(g, top, gate, artifact.commit, head, landing);
+    const b = await gateBoundToHead(g, top, gate, artifact.commit, head, landing, judgedBy(receipt));
     if (!b.bound) return { ...b, moved: true };
     const commit = artifact.commit.toLowerCase();
     const gap = unjudged.get(commit) ?? unjudgedCrossing(g, top, commit, { tip, fork, registry: input.registry, doors: doorIds });

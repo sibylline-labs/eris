@@ -18,7 +18,7 @@
  *
  * The target's steps run to its tip, not to what the branch merged: CI judges the merge into that tip.
  */
-import { type SurfacesFile } from "../../packages/gates-contract/src/index";
+import { type GateReceipt, type SurfacesFile } from "../../packages/gates-contract/src/index";
 import { type CommitBound, type Git } from "./git";
 /** The branch a verified pull request lands on: its tip's full sha, and the registry path the bar is read from. */
 export interface Landing {
@@ -45,13 +45,15 @@ export declare function linkedDoors(registry: SurfacesFile | null): Map<string, 
  * are normalised (`./x` is `x`) to match git's changed paths.
  */
 export declare function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, changed: readonly string[]): string[];
+/** What each review report on `receipt` names; none for a receipt that carries no report. */
+export declare const judgedBy: (receipt: Pick<GateReceipt, "evidence">) => JudgedBy[];
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
  * across the merges of the base since. Any gate's receipt is unbound, merge or no merge, once
  * the branch has edited what it is judged by: what its report names (`by`), and with a `landing` the whole bar.
  */
-export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: JudgedBy): Promise<CommitBound>;
+export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: readonly JudgedBy[]): Promise<CommitBound>;
 /**
  * Why a receipt recorded at `commit` was not judged against all the head is held to, or null when it was.
  * The bar is read at `fork`, the merge-base of the target's tip and the checkout, which in CI's merge checkout

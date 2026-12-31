@@ -10,7 +10,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { gatesEndpoint, readDoctrine, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
@@ -1626,6 +1626,27 @@ describe("receipts recorded before a merge of the base", () => {
     const landing = { tip: git(b.d, "rev-parse", "main"), registry: ".claude/surfaces.yml" };
     expect(await gateBoundToHead(live(), b.d, "adversarial-review", b.at, head, landing)).toMatchObject({ bound: false, why: expect.stringContaining(list) });
     expect(await gateBoundToHead(live(), b.d, "adversarial-review", b.at, head, { ...landing, tip: b.base })).toEqual({ bound: true });
+  });
+
+  // admits: boundary-io: a report may name its class list and skill freely; a spelling git never prints, or a link on the way, hid the branch's edit, and the base's edit of either reached only the merge proof.
+  it("holds a review to the list and skill its report names, however it spells them and whoever edits them", async () => {
+    const list = "thoughts/lists/own.md";
+    const b = branch({ seed: (d) => (write(d, list, "## P1: one\n"), write(d, "skills/own-check/SKILL.md", "# s\n"), symlinkSync("own.md", join(d, "thoughts/lists/link.md")), symlinkSync("lists", join(d, "thoughts/linked"))) });
+    const by = (vocabulary: string, skill = "other") => [{ vocabulary, skill }];
+    const at = (head: string, names: ReturnType<typeof by>, tip?: string) => gateBoundToHead(live(), b.d, "adversarial-review", b.at, head, tip === undefined ? undefined : { tip, registry: ".claude/surfaces.yml" }, names).then((r) => r.bound);
+    write(b.d, "thoughts/n.md", "n\n");
+    const note = commit(b.d, "a note");
+    for (const plain of [list, `./${list}`, "thoughts/vocabulary/absent.md"]) expect(await at(note, by(plain)), plain).toBe(true);
+    write(b.d, list, "none\n");
+    const edited = commit(b.d, "edit the list");
+    for (const spelled of [list, `./${list}`, "thoughts/lists/OWN.md", join(b.d, list), `../${b.d.split("/").at(-1)}/${list}`, `${list}/`, `${list} `, "thoughts\\lists\\own.md", "thoughts/lists/link.md", "thoughts/linked/own.md"]) expect(await at(edited, by(spelled)), spelled).toBe(false);
+    for (const [file, held] of [["src/other.ts", true], [list, false], ["skills/own-check/SKILL.md", false]] as const) {
+      git(b.d, "checkout", "-q", "-B", "main", b.base);
+      write(b.d, file, "edited\n");
+      const tip = commit(b.d, "on main");
+      git(b.d, "checkout", "-q", "-B", "feat", b.at);
+      expect(await at(mergeMain(b.d), by(list, "own-check"), tip), file).toBe(held);
+    }
   });
 
   // admits: integration: registry edits land daily; voiding a signature for one that does not touch what the change crosses costs a passkey per open pull request.

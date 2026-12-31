@@ -20,7 +20,7 @@
  */
 
 import { posix } from "node:path";
-import { type SurfacesFile, WIDER_PATH } from "eris/gates-contract";
+import { type GateReceipt, isGateReviewReportEvidence, type SurfacesFile, WIDER_PATH } from "eris/gates-contract";
 import { MANIFEST_FILES } from "../../src/cli/plugin";
 import { GateFailure, precondition } from "./failure";
 import { type CommitBound, commitBoundToHead, firstParentsTo, FULL_SHA, type Git, isCleanMerge, netEntries, NOTE_PREFIX, ok, revParse, run, soleMergeBase, steppedPaths } from "./git";
@@ -80,12 +80,30 @@ export function governancePaths(registry: string, sides: ReadonlyArray<SurfacesF
   return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 
-/** Those of `paths` a report names as what it was judged by. */
-const namedBy = (by: JudgedBy | undefined, paths: readonly string[]): string[] =>
-  by === undefined ? [] : paths.filter((p) => p === posix.normalize(by.vocabulary) || inSkillDir(p, by.skill));
+/** What each review report on `receipt` names; none for a receipt that carries no report. */
+export const judgedBy = (receipt: Pick<GateReceipt, "evidence">): JudgedBy[] =>
+  receipt.evidence.filter(isGateReviewReportEvidence).map(({ report: { reviewer } }) => ({ vocabulary: reviewer.vocabulary.path, skill: reviewer.skill.name }));
+
+/** Those of `paths` a report names as what it was judged by; case is ignored, as a checkout may ignore it. */
+const namedBy = (by: readonly JudgedBy[], paths: readonly string[]): string[] =>
+  paths.filter((p) => by.some((b) => p.toLowerCase() === posix.normalize(b.vocabulary).toLowerCase() || inSkillDir(p, b.skill)));
+
+/** Why an edit of the class list a report names could not be told by its path, or null when it could: a spelling git never prints, or a symlink on the way to it at `rev`. */
+async function unnamedList(g: Git, top: string, rev: string, by: readonly JudgedBy[]): Promise<string | null> {
+  for (const { vocabulary } of by) {
+    const path = posix.normalize(vocabulary);
+    if (/^\/|^\.\.?(?:\/|$)|\/$|\\|^\s|\s$|[\x00-\x1f\x7f]/.test(path)) return `its report names a class list by a path git does not use (${JSON.stringify(vocabulary)})`;
+    const parts = path.split("/");
+    const steps = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+    const listed = await run(g, top, ["ls-tree", "-z", rev, "--", ...steps]);
+    if (!ok(listed)) return `git could not read ${path}`;
+    if (listed.stdout.toString("utf8").split("\0").some((r) => /^1[26]0000 /.test(r) && steps.includes(r.slice(r.indexOf("\t") + 1)))) return `its report names a class list through a symlink or submodule (${path})`;
+  }
+  return null;
+}
 
 /** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, the root manifest, and what the report names. */
-function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by: JudgedBy | undefined): string[] {
+function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by: readonly JudgedBy[]): string[] {
   const governed = new Set([...governancePaths(registry, sides, paths), ...namedBy(by, paths)]);
   return paths.filter((p) => governed.has(p) || WIDER_PATH.test(p) || (MANIFEST_FILES as readonly string[]).includes(p));
 }
@@ -100,7 +118,7 @@ const utf8 = (raw: string): string => Buffer.from(raw, "latin1").toString("utf8"
 const some = (paths: readonly string[]): string => `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? `, and ${paths.length - 3} more` : ""}`;
 
 /** Why a receipt at `lc` does not speak for `lh` across the merges between them, or null when it does; undefined when none is there to judge. */
-async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing, by: JudgedBy | undefined): Promise<string | null | undefined> {
+async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing, by: readonly JudgedBy[]): Promise<string | null | undefined> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null || !since.some((row) => row.length > 2)) return undefined;
   const tip = at.tip.toLowerCase();
@@ -139,9 +157,11 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
  * class list at its own commit, so nothing downstream would see the edit. With no landing, only what the report
  * names is known to have judged it.
  */
-async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landing | undefined, by: JudgedBy | undefined): Promise<string | null> {
+async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landing | undefined, by: readonly JudgedBy[]): Promise<string | null> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null) return "git could not list the commits since";
+  const unnamed = await unnamedList(g, top, lc, by);
+  if (unnamed !== null) return unnamed;
   const edited = new Set<string>();
   for (const [sha, first, second] of since) {
     if (second !== undefined) continue;
@@ -161,9 +181,9 @@ async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landin
  * across the merges of the base since. Any gate's receipt is unbound, merge or no merge, once
  * the branch has edited what it is judged by: what its report names (`by`), and with a `landing` the whole bar.
  */
-export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: JudgedBy): Promise<CommitBound> {
+export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by: readonly JudgedBy[] = []): Promise<CommitBound> {
   const strict = await commitBoundToHead(g, top, commit, head);
-  if ((landing === undefined && (by === undefined || !strict.bound)) || commit.toLowerCase() === head.toLowerCase() || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
+  if ((landing === undefined && (by.length === 0 || !strict.bound)) || commit.toLowerCase() === head.toLowerCase() || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
   if (landing !== undefined && !FULL_SHA.test(landing.tip)) return { bound: false, why: `the target's tip '${landing.tip.slice(0, 40)}' is not a full 40-hex commit sha` };
   const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
   const at = `recorded at ${commit.slice(0, 12)}`;

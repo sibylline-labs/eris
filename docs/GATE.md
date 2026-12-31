@@ -510,7 +510,8 @@ these leave the receipt alone.
 The profile leg of `gate ci` holds review reports to less. Once the branch edits a class list or other governance file
 after a review, even to put it back and even under `thoughts/`, the report is no longer bound and reads `drift`. The
 class list and review skill the report itself names count too, whether or not a registry lists them, and those two
-hold in a plain `gate check` as well. What
+hold in a plain `gate check` as well. A report that names its list by a path git does not use (absolute, `..`) or
+through a symlink is not bound past its own commit. What
 the base changed since is seen there through the report's freshness check and, after a merge, the conditions above.
 That leg binds no receipt without a report to the head: a `posture-check` or `door-signoff` is held to it by the unlock
 leg alone, and only where the merge needs one.
