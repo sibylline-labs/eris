@@ -34,6 +34,12 @@ export interface Landing {
   readonly registry: string;
 }
 
+/** What a review report itself says it was judged by; neither need be in any registry. */
+export interface JudgedBy {
+  readonly vocabulary: string;
+  readonly skill: string;
+}
+
 /** The gates whose receipt judges the branch's own change, and so can outlive a merge of the base. */
 export const MERGE_CARRIED_GATES: ReadonlySet<string> = new Set([DOOR_SIGNOFF, "posture-check", "adversarial-review"]);
 
@@ -74,9 +80,13 @@ export function governancePaths(registry: string, sides: ReadonlyArray<SurfacesF
   return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 
-/** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, and the root manifest. */
-function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[]): string[] {
-  const governed = new Set(governancePaths(registry, sides, paths));
+/** Those of `paths` a report names as what it was judged by. */
+const namedBy = (by: JudgedBy | undefined, paths: readonly string[]): string[] =>
+  by === undefined ? [] : paths.filter((p) => p === posix.normalize(by.vocabulary) || inSkillDir(p, by.skill));
+
+/** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, the root manifest, and what the report names. */
+function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[], by: JudgedBy | undefined): string[] {
+  const governed = new Set([...governancePaths(registry, sides, paths), ...namedBy(by, paths)]);
   return paths.filter((p) => governed.has(p) || WIDER_PATH.test(p) || (MANIFEST_FILES as readonly string[]).includes(p));
 }
 
@@ -90,7 +100,7 @@ const utf8 = (raw: string): string => Buffer.from(raw, "latin1").toString("utf8"
 const some = (paths: readonly string[]): string => `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? `, and ${paths.length - 3} more` : ""}`;
 
 /** Why a receipt at `lc` does not speak for `lh` across the merges between them, or null when it does; undefined when none is there to judge. */
-async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing): Promise<string | null | undefined> {
+async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing, by: JudgedBy | undefined): Promise<string | null | undefined> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null || !since.some((row) => row.length > 2)) return undefined;
   const tip = at.tip.toLowerCase();
@@ -117,7 +127,7 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
   if (shared.length > 0) return `the target has since changed ${some(shared.map(utf8))}, which this change edits`;
 
   const sides = [await registryAt(g, top, forkThen, at.registry), await registryAt(g, top, lh, at.registry)];
-  const bar = barPaths(at.registry, sides, touched.map(utf8));
+  const bar = barPaths(at.registry, sides, touched.map(utf8), by);
   if (bar.length > 0) return `the target has since changed what it is judged by (${some(bar)})`;
   if (sides.some((r) => linkedDoors(r).size > 0)) return `${at.registry} links external doors, and which of them reached the change then is not known`;
   return null;
@@ -126,9 +136,10 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
 /**
  * Why the branch's own commits since `lc` changed what a receipt there was judged by, or null when they did not.
  * They change no code by then, but `NOTE_PREFIX` can hold a class list. A review report is checked against the
- * class list at its own commit, so nothing downstream would see the edit.
+ * class list at its own commit, so nothing downstream would see the edit. With no landing, only what the report
+ * names is known to have judged it.
  */
-async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landing): Promise<string | null> {
+async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landing | undefined, by: JudgedBy | undefined): Promise<string | null> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null) return "git could not list the commits since";
   const edited = new Set<string>();
@@ -139,32 +150,31 @@ async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landin
     for (const p of paths) edited.add(p);
   }
   if (edited.size === 0) return null;
-  const sides = [];
-  for (const rev of [at.tip, lh]) sides.push(await registryAt(g, top, rev, at.registry));
-  const bar = barPaths(at.registry, sides, [...edited]);
+  let bar = namedBy(by, [...edited]);
+  if (at !== undefined) bar = barPaths(at.registry, [await registryAt(g, top, at.tip, at.registry), await registryAt(g, top, lh, at.registry)], [...edited], by);
   return bar.length === 0 ? null : `the branch has since changed what it is judged by (${some(bar)})`;
 }
 
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since. With a `landing`, any gate's receipt is unbound, merge or no merge, once the
- * branch has edited what it is judged by.
+ * across the merges of the base since. Any gate's receipt is unbound, merge or no merge, once
+ * the branch has edited what it is judged by: what its report names (`by`), and with a `landing` the whole bar.
  */
-export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound> {
+export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: JudgedBy): Promise<CommitBound> {
   const strict = await commitBoundToHead(g, top, commit, head);
-  if (landing === undefined || commit.toLowerCase() === head.toLowerCase() || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
-  if (!FULL_SHA.test(landing.tip)) return { bound: false, why: `the target's tip '${landing.tip.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if ((landing === undefined && (by === undefined || !strict.bound)) || commit.toLowerCase() === head.toLowerCase() || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
+  if (landing !== undefined && !FULL_SHA.test(landing.tip)) return { bound: false, why: `the target's tip '${landing.tip.slice(0, 40)}' is not a full 40-hex commit sha` };
   const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
   const at = `recorded at ${commit.slice(0, 12)}`;
   try {
     if (!strict.bound) {
-      if (!MERGE_CARRIED_GATES.has(gate)) return strict;
-      const gap = await carryGap(g, top, lc, lh, landing);
+      if (landing === undefined || !MERGE_CARRIED_GATES.has(gate)) return strict;
+      const gap = await carryGap(g, top, lc, lh, landing, by);
       if (gap === undefined) return strict;
       if (gap !== null) return { ...strict, why: `${at}, before a merge of the base, and ${gap}` };
     }
-    const gap = await ownBarGap(g, top, lc, lh, landing);
+    const gap = await ownBarGap(g, top, lc, lh, landing, by);
     return gap === null ? { bound: true } : { bound: false, why: `${at}, and ${gap}`, sameCode: true };
   } catch (e) {
     if (!(e instanceof GateFailure)) throw e;

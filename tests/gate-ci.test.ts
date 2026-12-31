@@ -364,8 +364,7 @@ describe("eris gate ci: a ticketed PR", () => {
   });
 
   // admits: integration: the profile leg checks a review against the class list at the review's own commit, so an edit of that list among the gate notes passed there, and on a two-way merge no other leg asks.
-  it.each([["an adversarial-review with no merge", "adversarial-review", false], ["an adversarial-review after a clean merge of main", "adversarial-review", true], ["any other review report", "security-review", false]] as const)("fails the profile leg once the branch edits the class list of %s", async (_, gate, merges) => {
-    const list = "thoughts/vocabulary/auth.md";
+  it.each([["an adversarial-review with no merge", "adversarial-review", false, "thoughts/vocabulary/auth.md"], ["an adversarial-review after a clean merge of main", "adversarial-review", true, "thoughts/vocabulary/auth.md"], ["any other review report", "security-review", false, "thoughts/vocabulary/auth.md"], ["a review whose list only the report names", "adversarial-review", false, "thoughts/lists/own.md"], ["a review whose list only the report names, after a clean merge", "adversarial-review", true, "thoughts/lists/own.md"]] as const)("fails the profile leg once the branch edits the class list of %s", async (_, gate, merges, list) => {
     bundle = { ...BUNDLE, profiles: { ci: [gate] } };
     for (const [edit, code] of [["thoughts/note.md", 0], [list, 3]] as const) {
       const { d, head: at, base } = shop(undefined, (x) => write(x, list, "## S1: one\n\n## S2: two\n"));
@@ -383,7 +382,7 @@ describe("eris gate ci: a ticketed PR", () => {
       const main = git(d, "rev-parse", "main");
       git(d, "update-ref", "refs/remotes/origin/main", main);
       store = {};
-      put("ABC-1", reviewed(bound(gate, at), { dir: d, base, head: at, surface: "auth" }));
+      put("ABC-1", reviewed(bound(gate, at), { dir: d, base, head: at, surface: "auth", vocabulary: list }));
       const r = await gateCi(d, event(git(d, "rev-parse", "HEAD"), main));
       const row = r.out.split("\n").find((l) => l.startsWith(`${gate}\t`));
       expect({ row, leg: r.out.includes(`@ci\tprofile\t${code === 0 ? "pass" : "fail"}\n`) }, edit).toEqual({ row: `${gate}\t${code === 0 ? "pass" : "drift"}\tPASS`, leg: true });

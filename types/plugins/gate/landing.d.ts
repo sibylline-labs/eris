@@ -25,6 +25,11 @@ export interface Landing {
     readonly tip: string;
     readonly registry: string;
 }
+/** What a review report itself says it was judged by; neither need be in any registry. */
+export interface JudgedBy {
+    readonly vocabulary: string;
+    readonly skill: string;
+}
 /** The gates whose receipt judges the branch's own change, and so can outlive a merge of the base. */
 export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
 /**
@@ -43,10 +48,10 @@ export declare function governancePaths(registry: string, sides: ReadonlyArray<S
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since. With a `landing`, any gate's receipt is unbound, merge or no merge, once the
- * branch has edited what it is judged by.
+ * across the merges of the base since. Any gate's receipt is unbound, merge or no merge, once
+ * the branch has edited what it is judged by: what its report names (`by`), and with a `landing` the whole bar.
  */
-export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound>;
+export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: JudgedBy): Promise<CommitBound>;
 /**
  * Why a receipt recorded at `commit` was not judged against all the head is held to, or null when it was.
  * The bar is read at `fork`, the merge-base of the target's tip and the checkout, which in CI's merge checkout

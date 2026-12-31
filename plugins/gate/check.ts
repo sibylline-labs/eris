@@ -499,7 +499,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       }
     }
     const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
-      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.head?.landing),
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.head?.landing, { vocabulary: e.report.reviewer.vocabulary.path, skill }),
     );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
