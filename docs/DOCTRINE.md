@@ -72,7 +72,7 @@ builder or form reads both from there; nothing restates them.
 | `profile_default` | The review profile an issue starts on (`spine`, `deep`). |
 | `escalate_on` | The kinds of change that move an issue up to the deep profile. |
 | `gates` | Each gate's mode, by name: `on`, `lite`, `once-at-end`, `off`. An unnamed gate is `on`. |
-| `profile_gates` | Gates run more strictly on one work profile, by profile then gate: `deep: { plan-review: on }` runs `plan-review` in full on `deep` under a posture whose `gates.plan-review` is `off`. Modes are `on`, `lite`, `once-at-end`. An entry only raises the mode `gates` (or `close`) sets: one that is not stricter changes nothing, so it never lowers a gate. |
+| `profile_gates` | Gates run more strictly on one work profile, by profile then gate: `deep: { plan-review: on }` runs `plan-review` in full on `deep` under a posture whose `gates.plan-review` is `off`. Modes are `on`, `lite`, `once-at-end`. An entry only raises the mode `gates` (or `close`) sets, by the mode lattice (`off` below `lite` and `once-at-end`, which are unordered, below `on`): `lite` against `once-at-end`, either way round, is `on`, and an entry that does not raise the mode changes nothing, so it never lowers a gate. |
 | `close` | Each close stage's mode, by name: `on`, `file-only`, `off`. |
 | `signoff` | Who approves each door (`one-way`, `two-way`: `human` or `self`), whether registered surfaces may unlock one-way doors (`unlock`), and the gates a posture adds to a surface's unlock bar (`raise`). |
 | `ceilings` | The highest autonomy rung (`R0` human first, `R1` review after, `R2` automatic) a door class may reach. |

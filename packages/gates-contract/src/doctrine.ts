@@ -196,12 +196,21 @@ export interface GateModeSource {
   readonly raised?: true;
 }
 
-const STRICTNESS: Readonly<Record<GateMode, number>> = { off: 0, "once-at-end": 1, lite: 2, on: 3 };
+/**
+ * The join of two gate modes in the mode lattice: `off` below `lite` and `once-at-end`, which are
+ * unordered, below `on`. `lite` joined with `once-at-end` is `on`, since neither covers the other.
+ */
+export function joinGateMode(a: GateMode, b: GateMode): GateMode {
+  if (a === b || b === "off") return a;
+  if (a === "off") return b;
+  return "on";
+}
 
 /**
  * Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined.
- * Under `profile`, a stricter `profile_gates.<profile>.<gate>` wins; one that is not stricter changes
- * nothing, so no profile entry lowers a gate the posture or the org's floor holds up.
+ * Under `profile`, `profile_gates.<profile>.<gate>` is joined to it (`joinGateMode`): an entry that
+ * raises the mode wins, and one that does not changes nothing, so none lowers a gate the posture or
+ * the org's floor holds up. `lite` against `once-at-end`, either way round, resolves to `on`.
  */
 export function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateModeSource | undefined {
   const set = own(policy?.gates, gate);
@@ -209,8 +218,9 @@ export function gateModeSource(policy: GateDoctrinePolicy | null | undefined, ga
   const base: GateModeSource | undefined =
     set !== undefined ? { key: `gates.${gate}`, mode: set } : close !== undefined ? { key: `close.${gate}`, mode: close === "off" ? "off" : "on" } : undefined;
   const raised = profile === undefined ? undefined : own(own(policy?.profile_gates, profile), gate);
-  if (raised === undefined || base === undefined || STRICTNESS[raised] <= STRICTNESS[base.mode]) return base;
-  return { key: `profile_gates.${profile}.${gate}`, mode: raised, raised: true };
+  if (raised === undefined || base === undefined) return base;
+  const mode = joinGateMode(base.mode, raised);
+  return mode === base.mode ? base : { key: `profile_gates.${profile}.${gate}`, mode, raised: true };
 }
 export const modeSource = gateModeSource;
 

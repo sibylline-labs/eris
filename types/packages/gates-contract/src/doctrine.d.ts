@@ -148,9 +148,15 @@ export interface GateModeSource {
     readonly raised?: true;
 }
 /**
+ * The join of two gate modes in the mode lattice: `off` below `lite` and `once-at-end`, which are
+ * unordered, below `on`. `lite` joined with `once-at-end` is `on`, since neither covers the other.
+ */
+export declare function joinGateMode(a: GateMode, b: GateMode): GateMode;
+/**
  * Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined.
- * Under `profile`, a stricter `profile_gates.<profile>.<gate>` wins; one that is not stricter changes
- * nothing, so no profile entry lowers a gate the posture or the org's floor holds up.
+ * Under `profile`, `profile_gates.<profile>.<gate>` is joined to it (`joinGateMode`): an entry that
+ * raises the mode wins, and one that does not changes nothing, so none lowers a gate the posture or
+ * the org's floor holds up. `lite` against `once-at-end`, either way round, resolves to `on`.
  */
 export declare function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateModeSource | undefined;
 export declare const modeSource: typeof gateModeSource;
