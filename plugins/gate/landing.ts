@@ -140,7 +140,7 @@ async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landin
   }
   if (edited.size === 0) return null;
   const sides = [];
-  for (const rev of [at.tip, lc, lh]) sides.push(await registryAt(g, top, rev, at.registry));
+  for (const rev of [at.tip, lh]) sides.push(await registryAt(g, top, rev, at.registry));
   const bar = barPaths(at.registry, sides, [...edited]);
   return bar.length === 0 ? null : `the branch has since changed what it is judged by (${some(bar)})`;
 }
@@ -148,17 +148,18 @@ async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landin
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since. With a `landing`, such a gate's receipt is unbound either way once the
- * branch has edited what it was judged by.
+ * across the merges of the base since. With a `landing`, any gate's receipt is unbound, merge or no merge, once the
+ * branch has edited what it is judged by.
  */
 export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound> {
   const strict = await commitBoundToHead(g, top, commit, head);
-  if (landing === undefined || commit.toLowerCase() === head.toLowerCase() || !MERGE_CARRIED_GATES.has(gate) || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
+  if (landing === undefined || commit.toLowerCase() === head.toLowerCase() || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
   if (!FULL_SHA.test(landing.tip)) return { bound: false, why: `the target's tip '${landing.tip.slice(0, 40)}' is not a full 40-hex commit sha` };
   const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
   const at = `recorded at ${commit.slice(0, 12)}`;
   try {
     if (!strict.bound) {
+      if (!MERGE_CARRIED_GATES.has(gate)) return strict;
       const gap = await carryGap(g, top, lc, lh, landing);
       if (gap === undefined) return strict;
       if (gap !== null) return { ...strict, why: `${at}, before a merge of the base, and ${gap}` };

@@ -490,9 +490,7 @@ stays bound across merges of the target, when all of these hold:
 - **Doors.** The registry links no external door (`entrypoints:`). Which doors reached the change at the earlier
   commit cannot be read back, so a repo that links any keeps the strict rule.
 
-Anything else reads `stale-head` and names the first condition that failed. On a verified target these three
-receipts also read `stale-head` with no merge at all once the branch edits a class list or other governance file
-under `thoughts/`, in every leg. "On the target" means up to the
+Anything else reads `stale-head` and names the first condition that failed. "On the target" means up to the
 target's tip, whether or not the branch has merged that far: run `git fetch` first.
 
 The target is verified under `--unlock merge --pr <N>`, which reads the tip of the branch the pull request
@@ -508,6 +506,11 @@ recorded, a file of the change has come under a surface it was not under, a clas
 changed, a file it edits has become a governance file, or a linked door that crosses a surface was linked. A new signature at
 the same head does not help: merge the base into the branch, then record it again. Registry edits that do none of
 these leave the receipt alone.
+
+The profile leg of `gate ci` holds review reports to less. Once the branch edits a class list or other governance file
+after a review, even to put it back and even under `thoughts/`, the report is no longer bound and reads `drift`. What
+the base changed since is seen there only through the report's freshness check. That leg binds no receipt without a
+report to the head, so a `posture-check` or `door-signoff` is judged by the unlock leg alone.
 
 Not covered:
 

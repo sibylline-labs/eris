@@ -43,8 +43,8 @@ export declare function governancePaths(registry: string, sides: ReadonlyArray<S
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since. With a `landing`, such a gate's receipt is unbound either way once the
- * branch has edited what it was judged by.
+ * across the merges of the base since. With a `landing`, any gate's receipt is unbound, merge or no merge, once the
+ * branch has edited what it is judged by.
  */
 export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound>;
 /**

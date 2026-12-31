@@ -1616,6 +1616,18 @@ describe("receipts recorded before a merge of the base", () => {
     expect((await unlock(b.d, { pr: 1, headSha: head, issue: [signed(head)] })).rc).toBe(0);
   });
 
+  // admits: integration: the target alone may name a file as a class list; read from the branch's registry, the branch's later edit of that file looked like a plain note.
+  it("a note the target has since made a class list unbinds a receipt once the branch edits it", async () => {
+    const list = "thoughts/lists/payments.md";
+    const b = branch({ seed: (d) => write(d, list, "## P1: one\n") });
+    onMain(b.d, (d) => write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS.replace("docs/payments.md", list))));
+    write(b.d, list, "none\n");
+    const head = commit(b.d, "a note");
+    const landing = { tip: git(b.d, "rev-parse", "main"), registry: ".claude/surfaces.yml" };
+    expect(await gateBoundToHead(live(), b.d, "adversarial-review", b.at, head, landing)).toMatchObject({ bound: false, why: expect.stringContaining(list) });
+    expect(await gateBoundToHead(live(), b.d, "adversarial-review", b.at, head, { ...landing, tip: b.base })).toEqual({ bound: true });
+  });
+
   // admits: integration: registry edits land daily; voiding a signature for one that does not touch what the change crosses costs a passkey per open pull request.
   it("in a CI merge checkout, receipts at the PR head survive registry edits that leave the change's surfaces alone", async () => {
     const b = branch();
@@ -1760,6 +1772,11 @@ describe("receipts recorded before a merge of the base", () => {
     expect(await dispatched("BLOCKING")).toEqual(flags.length === 0 ? ["linear-review"] : []);
     // A passing review the merge unbound must run again, or nothing could clear the bar.
     expect(await dispatched("PASS")).toEqual(flags.length === 0 ? ["linear-review"] : ["adversarial-review", "linear-review"]);
+    // Nor does an edit of the class list among the notes buy a second verdict on the blocked code.
+    write(b.d, "thoughts/vocabulary/auth.md", "## A1: one\n");
+    commit(b.d, "a note");
+    expect(await dispatched("BLOCKING")).not.toContain("adversarial-review");
+    expect(await dispatched("PASS")).toContain("adversarial-review");
   });
 });
 
