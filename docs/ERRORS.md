@@ -29,7 +29,7 @@ the slot/path being resolved — never secret contents.
 Exit codes: `1` = hard failure (a failure block or a `die`). `2` = idempotent
 no-op where a command documents one (or a locally rejected argument in plugins that distinguish
 usage errors). `3` = precondition, refusal, or failed check (for example `eris-login-required` or
-`gate-check-failed`). `124` = wait timeout (`eris ask wait --timeout`,
+`gate-check-failed`). `4` = the ask is held (`eris ask wait`). `124` = wait timeout (`eris ask wait --timeout`,
 `eris mandate request --wait --timeout`).
 The full stream + exit-code contract is
 [OUTPUT-CONTRACT.md §1](OUTPUT-CONTRACT.md#1-the-stream-split).
@@ -2552,6 +2552,13 @@ before anyone answered, so there is no answer to return. From `eris ask
 withdraw`: it was already answered or withdrawn (409); an answer
 stands. Exit status 3. Fix: read the record with `eris ask list --issue <KEY>`;
 raise a new ask if the question still stands.
+
+### ask-held
+
+The operator rejected the options and held the ask. `eris ask wait` prints the hold
+reason, if any, on stdout. Exit status 4. Fix: save your work and stop; read the record with
+`eris ask show <id>`. A person releases the hold with `eris ask withdraw <id> --note <direction>`.
+A held ask also fails `eris gate check`'s terminal gate (`@asks held`) until it is withdrawn.
 
 ### ask-human-required
 

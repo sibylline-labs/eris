@@ -108,7 +108,7 @@ export const BUS_ACTIONS = {
   "gh.workflow_run": ["completed", "in_progress", "requested"],
   // GitHub's `push` carries no action: the ingest derives it from whether the ref still points at a commit.
   "gh.push": ["pushed", "deleted"],
-  ask: ["created", "answered", "withdrawn"],
+  ask: ["created", "answered", "withdrawn", "held"],
   "logfire.alert": ["fired", "cleared", "errored"],
   "executor.event": ["emitted"],
   // A fix loop's checkpoint on a vendor report: `yak.ts` `YAK_CHECKPOINT_STAGES`, copied because this

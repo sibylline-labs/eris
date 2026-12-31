@@ -72,6 +72,14 @@ export function answerAsk(state: AsksGatewayState, id: string, answer: Record<st
 }
 
 /** the service's timeout job: answers due open two-way asks with their recommend, via timeout. */
+/** The service's hold path (a Slack press): an open ask becomes `held`, its answer still null. */
+export function holdAsk(state: AsksGatewayState, id: string, hold: Record<string, unknown>): void {
+  const a = state.asks.find((x) => x.id === id);
+  if (a === undefined || a.state !== "open") throw new Error(`fixture: ${id} is not an open ask`);
+  a.state = "held";
+  (a as { hold?: unknown }).hold = hold;
+}
+
 export function timeoutSweep(state: AsksGatewayState, nowIso: string): void {
   for (const a of state.asks) {
     if (
@@ -129,6 +137,7 @@ function countersOf(rows: readonly WireAsk[]) {
     open: 0,
     answered: 0,
     withdrawn: 0,
+    held: 0,
     via: { slack: 0, cli: 0, dash: 0, timeout: 0 },
     answer_ms: null as { p50: number; p90: number; max: number } | null,
   };
@@ -314,7 +323,7 @@ export function asksGatewayAnswer(state: AsksGatewayState): (r: Recorded) => Ans
     if (seg.length === 4 && seg[3] === "withdraw" && r.method === "POST") {
       if (ask === undefined) return problem(404, "ask_not_found");
       if (ask.door === "one-way" && state.principal.kind !== "user") return problem(403, "human_required");
-      if (ask.state !== "open") return problem(409, "ask_not_open");
+      if (ask.state !== "open" && ask.state !== "held") return problem(409, "ask_not_open");
       ask.state = "withdrawn";
       return ok(200, view(ask));
     }

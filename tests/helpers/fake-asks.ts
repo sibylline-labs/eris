@@ -94,6 +94,7 @@ function countersOf(rows: ReadonlyArray<Ask>): AskCounters {
     open: 0,
     answered: 0,
     withdrawn: 0,
+    held: 0,
     via: { slack: 0, cli: 0, dash: 0, timeout: 0 },
     answer_ms: null as { p50: number; p90: number; max: number } | null,
   };
@@ -152,7 +153,7 @@ export function makeFakeAsks(opts: FakeAsksOptions = {}): FakeAsks {
   /** Moves an open ask to `to` (with `answer` when answered); a non-open one is `ask-closed`. */
   const close = (id: string, to: Exclude<AskState, "open">, answer?: AskAnswer): Effect.Effect<Ask, ErisError> =>
     Effect.flatMap(find(id), (cur) =>
-      cur.state !== "open"
+      cur.state !== "open" && !(cur.state === "held" && to === "withdrawn")
         ? Effect.fail(askClosed(id, cur.state))
         : to === "withdrawn" && cur.door === "one-way" && principal.kind !== "user"
           ? Effect.fail(askHumanRequired(id))

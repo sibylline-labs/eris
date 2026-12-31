@@ -134,6 +134,9 @@ export const BUS_LEASE_ID_HEADER = "x-bus-lease-id";
 export const BUS_SERVICE_TOKEN_HEADER = "x-bus-service-token";
 /** Set to `1` on a forwarded upgrade the gateway admitted with `ephemeral=1`; absent otherwise. */
 export const BUS_EPHEMERAL_HEADER = "x-bus-ephemeral";
+/** Set to `1` on a forwarded upgrade whose member's token `verify` admits at `bus:write`; absent
+ * otherwise, and the hub then refuses that socket's `publish` frames `scope_denied`. */
+export const BUS_WRITE_HEADER = "x-bus-write";
 
 /** The largest client frame, in UTF-8 bytes. An ack is about thirty. */
 export const BUS_FRAME_MAX_BYTES = 1024;
@@ -357,6 +360,7 @@ const RosterEntry = Schema.Struct({
   attached_at: Timestamp,
   last_active_at: Schema.optionalKey(Timestamp),
 });
+export type BusRosterSession = typeof RosterEntry.Type;
 const RosterFrame = Schema.Struct({
   t: Schema.Literal("roster"),
   sessions: Schema.Array(RosterEntry).check(Schema.isMaxLength(BUS_ROSTER_MAX)),

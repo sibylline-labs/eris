@@ -411,14 +411,14 @@ export declare function artifactCopy(ep: GatesEndpoint, sha256: string): Promise
 /** The most rows one asks listing returns; the route has no cursor, so a full page may be partial. */
 export declare const ASKS_LIST_MAX = 100;
 export declare const ASK_DOORS: readonly ["one-way", "two-way"];
-export declare const ASK_STATES: readonly ["open", "answered", "expired", "withdrawn"];
+export declare const ASK_STATES: readonly ["open", "answered", "expired", "withdrawn", "held"];
 /** The fields of an `ask@1` record the gate verbs read; the rest of the record is not decoded. */
 export declare const AskRow: Schema.Struct<{
     readonly id: Schema.String;
     readonly question: Schema.String;
     readonly door: Schema.Literals<readonly ["one-way", "two-way"]>;
     readonly blocking: Schema.Boolean;
-    readonly state: Schema.Literals<readonly ["open", "answered", "expired", "withdrawn"]>;
+    readonly state: Schema.Literals<readonly ["open", "answered", "expired", "withdrawn", "held"]>;
     readonly binds: Schema.Struct<{
         readonly issue: Schema.String;
         readonly pr: Schema.optionalKey<Schema.Number>;
