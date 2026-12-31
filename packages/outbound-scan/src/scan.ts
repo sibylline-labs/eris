@@ -23,6 +23,9 @@
  *     is scanned without being named here.
  *   - The path that names a hit is built from the object's keys, so a key that
  *     matches a rule is withheld from every path that runs through it.
+ *   - Extra rules only add: the built-in ones run on every text whatever the
+ *     extra ones answer. One that throws, or answers no list, throws out of the
+ *     scan, so a caller never reads that text as clean.
  */
 
 import { GITLEAKS_GLOBAL_ALLOW, GITLEAKS_RULES, type GitleaksPattern, type GitleaksRule } from "./gitleaks-rules";
@@ -34,6 +37,9 @@ export interface SecretHit {
   /** The gitleaks rule id, or the redaction class of one of our own credentials. */
   readonly rule: string;
 }
+
+/** Rules a distribution adds to the built-in ones: the ids of those that match `text`, `[]` for none. */
+export type ExtraSecretRules = (text: string) => ReadonlyArray<string>;
 
 const compiled = new Map<GitleaksPattern, RegExp>();
 
@@ -119,16 +125,17 @@ export function scanSecrets(fields: Readonly<Record<string, string | undefined>>
 /** What stands in a path for an object key that matches a rule. */
 const WITHHELD = "(withheld)";
 
-/** Every secret in every object key and string leaf of `value`, each named by its dotted path. */
-export function scanStrings(value: unknown, path = ""): SecretHit[] {
-  if (typeof value === "string") return secretRules(value).map((rule) => ({ field: path || "(value)", rule }));
-  if (Array.isArray(value)) return value.flatMap((v, i) => scanStrings(v, path ? `${path}.${i}` : String(i)));
+/** Every secret in every object key and string leaf of `value`, each named by its dotted path; `extra` adds rules to the built-in ones. */
+export function scanStrings(value: unknown, path = "", extra?: ExtraSecretRules): SecretHit[] {
+  const rulesOn = (text: string): string[] => (extra === undefined ? secretRules(text) : [...secretRules(text), ...extra(text)]);
+  if (typeof value === "string") return rulesOn(value).map((rule) => ({ field: path || "(value)", rule }));
+  if (Array.isArray(value)) return value.flatMap((v, i) => scanStrings(v, path ? `${path}.${i}` : String(i), extra));
   if (value !== null && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => {
-      const rules = secretRules(k);
+      const rules = rulesOn(k);
       const segment = rules.length > 0 ? WITHHELD : k;
       const at = path ? `${path}.${segment}` : segment;
-      return [...rules.map((rule) => ({ field: at, rule })), ...scanStrings(v, at)];
+      return [...rules.map((rule) => ({ field: at, rule })), ...scanStrings(v, at, extra)];
     });
   }
   return [];

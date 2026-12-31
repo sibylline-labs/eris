@@ -113,6 +113,20 @@ describe("the secret scan (escape catalogue)", () => {
     }
   });
 
+  it("runs a distribution's extra rules beside the built-in ones on every leaf and key, and passes on what they throw", () => {
+    /** When an extra rule replaces the built-in ones, skips a key or is dropped partway down, a distribution that adds a rule sends what it meant to refuse; when a rule that fails reads as no match, the text goes unscanned. Observed at the whole hit list, and at the throw. */
+    const extra = (text: string) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []);
+    expect(scanStrings({ a: ["ok", { "xyzzy-1234": { b: `xyzzy-5678 ${GHP}` } }], c: "xyzzy" }, "", extra)).toEqual([
+      { field: "a.1.(withheld)", rule: "xyzzy" },
+      { field: "a.1.(withheld).b", rule: "github-pat" },
+      { field: "a.1.(withheld).b", rule: "xyzzy" },
+    ]);
+    expect(scanStrings([GHP], "", () => [])).toEqual(scanStrings([GHP]));
+    for (const broken of [() => { throw new Error("no"); }, () => undefined, async () => []]) {
+      expect(() => scanStrings({ a: "ok" }, "", broken as unknown as typeof extra)).toThrow();
+    }
+  });
+
   it("flags no key that only names a rule, a credential format or a secret's variable", () => {
     /** When a key that names a credential reads as one, every request with such a field is refused and nothing can override it; observed at the hits for every rule id, class, prefix and common variable name used as a key. */
     const names = [

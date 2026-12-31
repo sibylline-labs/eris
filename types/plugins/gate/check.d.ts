@@ -75,6 +75,8 @@ export interface CheckInput {
     readonly writeRetry: RetryOpts;
     /** The tree `doctrine` came from, so a doctrine skip records its scope. */
     readonly pulled?: PulledTree | null | undefined;
+    /** The build's own secret rules, for the scan of a doctrine skip's write. */
+    readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
     /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
     readonly burden?: {
         readonly rubric: BurdenRubric;

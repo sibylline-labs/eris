@@ -14,6 +14,7 @@ import type { ContractFailure } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, type GateDeps, linkNote, resolveActorWith, verbFor, writeRun } from "./gate";
 import { GateFailure, precondition, usage } from "./failure";
+import { refuseSecretFlags } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 import plugin, { type GateDefaults } from "./index";
 import { surfaceDigest } from "./surface-digest";
@@ -102,6 +103,8 @@ async function runSet(to: "locked" | "open", args: string[], ctx: VerbContext, d
   const fl = a.flags;
   const missing = [...(name === "" ? ["<name>"] : []), ...(to === "locked" && fl["--reason"] === undefined ? ["--reason"] : [])];
   if (missing.length > 0) refuse(ctx, `${path}: missing ${missing.join(", ")}`, path);
+  // Before `setLock`, whose refusal of a grant that is not human quotes the grant.
+  refuseSecretFlags({ "--authorized": fl["--authorized"], "--reason": fl["--reason"] }, defaults.extraSecretRules);
   const v = await verbFor(ctx, defaults, deps);
   const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
   const link = defaults.receiptLink?.(ctx) ?? null;
