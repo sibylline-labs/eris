@@ -454,15 +454,16 @@ So the receipt reads `stale-head` after a code commit, a conflict resolution tha
 commit in a file the change edits (even one git merges cleanly), an edit made inside the merge commit, or a
 merge that drops the base's side. Any other history, one of the branch's own commits having landed through
 a merge included, keeps the strict rule: only `thoughts/` may differ. A branch commit pushed onto the base by
-fast-forward cannot be told from the base's own history. Keeping the branch's side of a conflict voids the
+fast-forward cannot be told from the base's own history: if the base then reverts it, a receipt stays bound
+although that part of the reviewed change is gone. Keeping the branch's side of a conflict voids the
 receipt too: the change now reverts what the base did.
 
 A file the base takes exactly as reviewed does not void a receipt when the whole tree is otherwise unmoved.
 
 This holds only for a merge into a branch eris has verified: `--unlock merge --pr <N>`, which uses the tip of
-the pull request's target whatever `--base` names, and `gate ci`, which reads it from the event. `--unlock merge` without `--pr`, a plain `gate
-check`, and `--unlock deploy` or `effect` (which run the whole tree, not the change) keep the strict rule. Fetch
-before checking: a merged commit the base ref does not hold reads as a code change.
+the pull request's target whatever `--base` names, and `gate ci`, which reads it from the event. `--unlock merge`
+without `--pr`, a plain `gate check`, and `--unlock deploy` or `effect` (which run the whole tree, not the change)
+keep the strict rule. Fetch before checking: a merged commit the base ref does not hold reads as a code change.
 
 Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surface:
 
@@ -472,13 +473,18 @@ Under `--unlock`, a `posture-check` or `adversarial-review` is judged per surfac
 - a surface crossed only through a linked door keeps the strict rule, and any moved path voids the review of one
   that is also crossed by path.
 
-A `door-signoff` covers the whole change, so any moved path voids it, and so does a base merge that registers
-or changes a surface the change crosses. It names no target branch: a pull request retargeted after signing
-is judged against its new target, so sign again after a retarget.
+The profile leg of `gate ci` does not compare registry entries; its unlock leg does, on the same run.
 
-Every other receipt keeps the strict rule: `define-future`, `bleed-reducing`, `surface-widen`, a `user_impact` class, `linear-review`
-and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which is where a base commit that
-breaks the change from another file shows.
+A `door-signoff` covers the whole change, so any moved path voids it, and so does a base merge that registers
+or changes a surface the change crosses. It keeps the strict rule whenever a linked door makes the change cross
+a surface none of its paths do: the merge can be what made the door reach the change, and nobody signed that.
+
+No receipt but `adversarial-review` depends on the branch the pull request targeted when it was recorded. A
+`door-signoff` or `posture-check` is judged against the current target, so record both again after a retarget.
+
+Every other receipt keeps the strict rule: `define-future`, `bleed-reducing`, `surface-widen`, a `user_impact`
+class, `linear-review` and an `unlocked-<action>` announcement. `final-gates` and CI judge the merged tree, which
+is where a base commit that breaks the change from another file shows.
 
 ### Unlock (`--unlock`)
 

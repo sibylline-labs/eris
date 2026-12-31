@@ -1613,6 +1613,34 @@ describe("checkUnlock merge: receipts recorded before a merge of the base", () =
     expect({ rc: r.rc, posture: rows(r.stdout).auth?.includes("posture-check stale-head"), signoff: r.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, posture: true, signoff: true });
   });
 
+  // admits: integration: a base merge can add the import that lets a linked door reach the change; the signer saw a change that crossed no such surface, and the signature signed for it.
+  it("a linked door that reaches the change voids a sign-off made before the merge", async () => {
+    const door = "srn:entrypoint:shop-api/public";
+    const linked = TWO.replace(REVIEW_SKILLS, "") + `  payments:\n    paths:\n      - src/payments/**\n    entrypoints: [${door}]\n    ledger: ABC-7\n${REVIEW_SKILLS}`;
+    const s = synced((d) => write(d, "src/api.ts", 'import "./auth/login";\n'), { registry: linked });
+    const facts = (reaches?: string) => async (): Promise<ChangeImpact> => ({ ingress: [], refusals: [], doors: [{ id: door, ...(reaches !== undefined ? { reaches } : {}) }] });
+    const reached = await unlock(s.d, { pr: 1, issue: [signed(s.at)], changeImpact: facts("srn:service:shop-api (src/auth/login.ts)") });
+    expect({ rc: reached.rc, signoff: reached.stdout.includes("door-signoff\tstale-head\t") }).toEqual({ rc: 3, signoff: true });
+    expect((await unlock(s.d, { pr: 1, issue: [signed(s.head)], changeImpact: facts("srn:service:shop-api (src/auth/login.ts)") })).rc).toBe(0);
+    expect((await unlock(s.d, { pr: 1, issue: [signed(s.at)], changeImpact: facts() })).rc).toBe(0);
+  });
+
+  // admits: integration: a surface the change itself registers is on neither merge-base, which read as the base having changed it and voided the signature on every merge.
+  it("keeps a sign-off on a change that registers the surface it crosses", async () => {
+    const { d, head: at } = shop(REGISTRY(), (x) => {
+      write(x, ".claude/surfaces.yml", TWO);
+      write(x, "src/billing/pay.ts", "p\n");
+    });
+    git(d, "checkout", "-q", "main");
+    write(d, "src/other.ts", "y\n");
+    git(d, "commit", "-q", "-m", "on main", "--", "src/other.ts");
+    git(d, "update-ref", "refs/remotes/origin/main", "main");
+    git(d, "checkout", "-q", "feat");
+    git(d, "merge", "-q", "--no-edit", "main");
+    const r = await unlock(d, { pr: 1, issue: [signed(at)] });
+    expect({ rc: r.rc, last: r.stdout.split("\n").at(-2) }).toEqual({ rc: 0, last: "@unlock\thuman-signed\tmerge" });
+  });
+
   // admits: integration: `--base` may name any commit merged into the target; read as the base itself, a side branch that landed made its edits to the signed files look reviewed.
   it("reads the target's own tip, not a side branch the caller names as the base", async () => {
     const { d, head: first } = shop();

@@ -144,7 +144,8 @@ export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
 export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, at: NetBinding): Promise<CommitBound>;
 /**
  * The binding `head` gives a receipt: its `base` when a trusted event named that base (`landing`), else
- * strict. A base from a flag or a default says nothing about the branch the pull request targets.
+ * strict. A base from a flag or a default says nothing about the branch the pull request targets. It does not
+ * compare surfaces: the unlock leg does, on the same run.
  */
 export declare function landingBinding(g: Git, top: string, head: CheckInput["head"]): Promise<NetBinding>;
 export interface Judged {

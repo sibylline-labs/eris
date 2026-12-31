@@ -12,7 +12,7 @@
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
  *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or, for
  *     `posture-check`, `adversarial-review` and `door-signoff` on a merge whose target is verified, one whose net change a merge of the base left
- *     as it was (git.ts `netBoundToHead`; a review is void only for a surface whose paths moved);
+ *     as it was (git.ts `netBoundToHead`; what else voids each is in docs/GATE.md, "Merges of the base");
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no

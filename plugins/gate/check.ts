@@ -232,7 +232,8 @@ export function gateBoundToHead(g: Git, top: string, gate: string, commit: strin
 
 /**
  * The binding `head` gives a receipt: its `base` when a trusted event named that base (`landing`), else
- * strict. A base from a flag or a default says nothing about the branch the pull request targets.
+ * strict. A base from a flag or a default says nothing about the branch the pull request targets. It does not
+ * compare surfaces: the unlock leg does, on the same run.
  */
 export async function landingBinding(g: Git, top: string, head: CheckInput["head"]): Promise<NetBinding> {
   return { base: head?.landing === true && head.base !== undefined ? await revParse(g, head.base, top) : null };
@@ -778,8 +779,8 @@ function signoffForDoor(
 /**
  * Head-binding check for an R0 (`human-before`) `door-signoff` receipt in `checkGates`:
  * - when explicit `--head-sha` is supplied, requires a committed `git` artifact bound to `--head-sha`
- *   (matching `checkUnlock`: `file` artifacts, missing commits, repo mismatches, or code commits after
- *   sign-off fail closed as `stale-head`);
+ *   (`file` artifacts, missing commits, repo mismatches, or code commits after sign-off fail closed as
+ *   `stale-head`, and so does a merge of the base, which `checkUnlock` may read past);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
  *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree

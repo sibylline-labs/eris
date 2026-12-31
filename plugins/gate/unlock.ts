@@ -12,7 +12,7 @@
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
  *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or, for
  *     `posture-check`, `adversarial-review` and `door-signoff` on a merge whose target is verified, one whose net change a merge of the base left
- *     as it was (git.ts `netBoundToHead`; a review is void only for a surface whose paths moved);
+ *     as it was (git.ts `netBoundToHead`; what else voids each is in docs/GATE.md, "Merges of the base");
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
@@ -930,11 +930,15 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const [then, now, bar] = [await read(a), await read(b), await read(fork)];
     return then !== null && then === now && then === bar;
   };
-  /** The whole change: any path a base merge moved voids the receipt, as does a crossed surface it registered or changed. */
+  /**
+   * The whole change: any path a base merge moved voids the receipt, as does a crossed surface the base registered
+   * or changed. A surface crossed only through a linked door keeps it strict, as it does that surface's review: a base
+   * merge can be what made the door reach the change. A surface only the change registers is part of what was signed.
+   */
   const change: NetBinding = {
-    base: landing,
+    base: doorSurfaces.every((name) => fromBase.some((s) => s.name === name)) ? landing : null,
     sameBar: async (a, b) => {
-      for (const name of crossings) if (!(await sameSurface(name, a, b))) return false;
+      for (const { name } of fromBase) if (!(await sameSurface(name, a, b))) return false;
       return true;
     },
   };
