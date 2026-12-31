@@ -760,6 +760,12 @@ describe("understand-scope surface count", () => {
     expect(refused.err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
     expect(refused.err).toContain("slug: gate-mega-slice-uncarved");
 
+    // Committed, then undone in the working tree only: the commit still merges, so it still counts.
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "fourth surface");
+    rmSync(join(dir, "webhooks"), { recursive: true });
+    expect((await scope(dir)).err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+
     for (const empty of ["carve-override:", "carve-override: no", "carve-override: <why it cannot be split>"]) expect((await scope(dir, empty)).code).toBe(3);
     expect((await scope(dir, "carve-override: one rename that must land in every surface at once")).code).toBe(0);
     // Brackets inside a written reason are not a placeholder.

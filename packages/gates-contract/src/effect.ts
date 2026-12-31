@@ -180,13 +180,16 @@ function signoffView(policy: DoctrinePolicy | null | undefined, other: DoctrineP
   };
 }
 
-/** Each gate either side raises on a profile, at the mode it runs at there: `off` when nothing raises it. */
-function profileGatesView(policy: DoctrinePolicy | null | undefined, other: DoctrinePolicy | null | undefined): Json | undefined {
+/**
+ * Each gate either side raises on a profile, at the mode it runs at there: `off` when nothing raises it.
+ * A gate the profile does not require (it leaves it out, or forbids it) never runs there, so it is no effect.
+ */
+function profileGatesView(profiles: Readonly<Record<string, Profile>>, policy: DoctrinePolicy | null | undefined, other: DoctrinePolicy | null | undefined): Json | undefined {
   const sides = [policy?.profile_gates ?? {}, other?.profile_gates ?? {}];
-  const profiles = [...new Set(sides.flatMap((s) => Object.keys(s)))];
-  if (profiles.length === 0) return undefined;
-  const gatesOf = (profile: string) => [...new Set(sides.flatMap((s) => Object.keys(s[profile] ?? {})))];
-  return Object.fromEntries(profiles.map((profile) => [profile, Object.fromEntries(gatesOf(profile).map((gate) => [gate, gateMode(policy, gate, profile)]))]));
+  const raising = Object.keys(profiles).filter((name) => sides.some((s) => Object.hasOwn(s, name)));
+  if (raising.length === 0) return undefined;
+  const gatesOf = (profile: string) => (profiles[profile]?.require ?? []).filter((gate) => sides.some((s) => Object.hasOwn(s[profile] ?? {}, gate)));
+  return Object.fromEntries(raising.map((profile) => [profile, Object.fromEntries(gatesOf(profile).map((gate) => [gate, gateMode(policy, gate, profile)]))]));
 }
 
 /**
@@ -202,7 +205,7 @@ export function effectivePolicyView(profiles: Readonly<Record<string, Profile>>,
   for (const g of [...Object.keys(policy?.gates ?? {}), ...Object.keys(other?.gates ?? {})]) gates.add(g);
   const closes = [...new Set([...Object.keys(policy?.close ?? {}), ...Object.keys(other?.close ?? {})])];
   const signoff = signoffView(policy, other);
-  const raised = profileGatesView(policy, other);
+  const raised = profileGatesView(profiles, policy, other);
   return {
     ...(policy ?? {}),
     gates: Object.fromEntries([...gates].map((g) => [g, gateMode(policy, g)])),

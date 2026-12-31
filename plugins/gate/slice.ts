@@ -4,8 +4,8 @@
  * `carve-override: <why>` evidence line.
  *
  * Invariants:
- *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to the
- *    working tree, untracked files included) and the registered names on a `surfaces:` evidence line,
+ *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to HEAD
+ *    and to the working tree, untracked files included, so neither hides the other) and the registered names on a `surfaces:` evidence line,
  *    so a scope recorded before any code is still held to the surfaces it plans to touch.
  *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
  *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { matchSurfaces, type SurfacesFile } from "eris/gates-contract";
 import { precondition, usage } from "./failure";
 import { changedPaths, type Git, mergeBase, repoRoot, untrackedFiles } from "./git";
+import { changedBetween } from "./monotone";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
 import { evidenceLines } from "./shape";
 import { registryAt } from "./unlock";
@@ -78,9 +79,10 @@ export async function crossedSurfaces(input: SliceInput): Promise<string[]> {
   const registries = [worktreeRegistry(top), fork === null ? null : await registryAt(input.g, top, fork, REGISTRY)].filter((r) => r !== null);
   if (registries.length === 0) return [];
   if (fork === null) input.say?.(`WARN gate record: ${DEFAULT_BASE} shares no commit with this branch, so only the surfaces a 'surfaces:' line names are counted; pass --base <ref>`);
-  const [tracked, untracked] = fork === null ? [[], []] : await Promise.all([changedPaths(input.g, top, fork), untrackedFiles(input.g, top)]);
-  if (tracked === null || untracked === null) return precondition("gate-mega-slice-uncarved", "git could not list what this branch changes, so the surfaces it crosses are unknown", "Re-run; check 'git status' works in this checkout.");
-  const changed = [...tracked, ...untracked];
+  const [committed, tracked, untracked] =
+    fork === null ? [[], [], []] : await Promise.all([changedBetween(input.g, top, fork, "HEAD"), changedPaths(input.g, top, fork), untrackedFiles(input.g, top)]);
+  if (committed === null || tracked === null || untracked === null) return precondition("gate-mega-slice-uncarved", "git could not list what this branch changes, so the surfaces it crosses are unknown", "Re-run; check 'git status' works in this checkout.");
+  const changed = [...new Set([...committed, ...tracked, ...untracked])];
   const declared = declaredSurfaces(input.texts);
   const crossed = registries.flatMap((r) => [...matchSurfaces(r, changed).map((s) => s.name), ...declared.filter((name) => Object.hasOwn(r.surfaces, name))]);
   return [...new Set(crossed)].sort();

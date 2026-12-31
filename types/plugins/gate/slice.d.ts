@@ -4,8 +4,8 @@
  * `carve-override: <why>` evidence line.
  *
  * Invariants:
- *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to the
- *    working tree, untracked files included) and the registered names on a `surfaces:` evidence line,
+ *  - The crossing is the union of what the branch already changes (`--base`, else `origin/main`, to HEAD
+ *    and to the working tree, untracked files included, so neither hides the other) and the registered names on a `surfaces:` evidence line,
  *    so a scope recorded before any code is still held to the surfaces it plans to touch.
  *  - The registry is read at the fork and in the working tree, so a branch that drops a surface from
  *    `.claude/surfaces.yml` still crosses it. A registry that does not validate refuses.
