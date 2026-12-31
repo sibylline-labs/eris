@@ -637,7 +637,8 @@ surfaces stand for it when all of these hold:
 - every surface that owns one of them passes the gate as `S` asks for it, `:<effort>` and `:clean` included;
 - no review of a surface that owns none of those files, however old, left a blocking or major finding open on one. A
   later clean report on that surface does not settle it; a report on `S` does, and so does a refutation endorsed at the
-  higher of the efforts the two bars ask for. An owner's earlier finding is settled by its passing review. Only
+  higher of the efforts the two bars ask for. An owner's earlier finding is settled by its passing review.
+  A finding on a path that names no file at the head, whoever raised it, counts as one on these files. Only
   receipts for the same gate are read;
 - the change adds, removes or alters no door `S` links;
 - the change edits nothing any surface is judged by: the registry, a class list, a registered review skill, a

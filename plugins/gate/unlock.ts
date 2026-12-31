@@ -643,6 +643,15 @@ type Carried = { readonly from: Latest; readonly commit: string } | { readonly w
 const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string, paths: readonly string[]): string[] =>
   sides.flatMap((reg) => (reg === null ? [] : matchSurfaces(reg, paths).filter((s) => s.name === surface).flatMap((s) => s.matched_files)));
 
+/** Where a finding's `file` names no file at one of `revs`, or null: a path deleted or moved may name what is now a file of another surface. */
+async function namesNoFile(g: Git, top: string, file: string, revs: readonly string[]): Promise<string | null> {
+  for (const rev of revs) {
+    const kind = await run(g, top, ["cat-file", "-t", `${rev}:${posix.normalize(file)}`]);
+    if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return `${JSON.stringify(file)}, which names no file at ${rev.slice(0, 12)}`;
+  }
+  return null;
+}
+
 /**
  * The earlier review of `surface` that a scoped re-review leaves standing. `history` is the gate's earlier
  * receipts, newest first. The newest one with a report on the surface decides, and a receipt newer than it is
@@ -701,11 +710,8 @@ async function carriedReview(
     for (const f of elsewhere.flatMap((o) => o.now)) {
       const file = posix.normalize(f.file);
       if (surfacePaths(sides, name, [file]).length > 0) return { why: `${at} has an open finding on ${file}` };
-      // At the commit and still at the head: a path deleted or moved may name what is now a file of this surface.
-      for (const rev of [commit, head]) {
-        const kind = await run(g, top, ["cat-file", "-t", `${rev}:${file}`]);
-        if (!ok(kind) || kind.stdout.toString("utf8").trim() !== "blob") return { why: `${at} has an open finding on ${JSON.stringify(f.file)}, which names no file at ${rev.slice(0, 12)}, so it may be about ${name}` };
-      }
+      const lost = await namesNoFile(g, top, f.file, [commit, head]);
+      if (lost !== null) return { why: `${at} has an open finding on ${lost}, so it may be about ${name}` };
     }
     const read: string[] = [];
     if (own.length > 0) {
@@ -1365,11 +1371,21 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const asked = (raisedBy: string) => GATE_REVIEW_EFFORTS[Math.max(effortIndex(qualifier), effortIndex(effortOwed(raisedBy, gateName, undefined)))];
     for (const from of gateHistory(input.issue, gateName, listing.receipts)) {
       const a = from.receipt.artifact;
-      for (const { report } of from.receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => !owners.has(e.report.surface))) {
-        if (a._tag !== "git" || a.commit === undefined) return { why: `the review recorded ${from.at} names no commit` };
-        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: a.commit.toLowerCase() }, asked(report.surface)), from, report);
-        const open = now.find((f) => behind.has(posix.normalize(f.file)));
-        if (open !== undefined) return { why: `the review of ${report.surface} recorded ${from.at} has an open finding on ${posix.normalize(open.file)}` };
+      for (const { report } of from.receipt.evidence.filter(isGateReviewReportEvidence)) {
+        if (a._tag !== "git" || a.commit === undefined) {
+          // An owner's is refused by the head binding when it is the latest, and by `carriedReview` when it is not.
+          if (owners.has(report.surface)) continue;
+          return { why: `the review recorded ${from.at} names no commit` };
+        }
+        const commit = a.commit.toLowerCase();
+        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: commit }, asked(report.surface)), from, report);
+        for (const f of now) {
+          const at = `the review of ${report.surface} recorded ${from.at} has an open finding on`;
+          if (!owners.has(report.surface) && behind.has(posix.normalize(f.file))) return { why: `${at} ${posix.normalize(f.file)}` };
+          // `carriedReview` asked this at the raising surface's own effort.
+          const lost = await namesNoFile(g, top, f.file, [commit, head]);
+          if (lost !== null) return { why: `${at} ${lost}` };
+        }
       }
     }
     return { owners: [...owners.keys()].sort(), carried };

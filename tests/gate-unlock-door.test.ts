@@ -2225,11 +2225,11 @@ ${extra}${REVIEW_SKILLS}`;
     expect({ rc: middle.rc, covered: covered(middle), said: middle.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
 
     // A refutation is endorsed at the stricter of the two bars: the reached surface's, and that of the surface that raised it.
-    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high") => {
+    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high", file: string = LOGIN_TS) => {
       const shopped = reachedShop({ billing, extra: `${web}    one_way_unlock:\n      merge: [${webBar}]\n` });
       const { head, on, review } = shopped;
       const by = on(head, raisedBy);
-      const refuted = { ...by.report, findings: [{ ...report.findings[0]!, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
+      const refuted = { ...by.report, findings: [{ ...report.findings[0]!, file, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
       const evidence = (r: typeof refuted) => ({ ...by, report: r, sha256: reviewReportDigest(r, "") });
       const block = review(head, [evidence(refuted), on(head, "auth")], "BLOCKING");
       // The endorser carries the finding, as an endorsement must.
@@ -2243,6 +2243,9 @@ ${extra}${REVIEW_SKILLS}`;
       expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "high")]).toEqual([billing, webBar, raisedBy, [0, 1, false]]);
     }
     expect((await endorsedAt(LOW, HIGH, "web", "low"))[0]).toBe(3);
+    // A path the head no longer has may be the old name of a file behind the door, so it is held to the same bar.
+    expect(await endorsedAt(HIGH, LOW, "web", "low", "src/auth/old-login.ts")).toEqual([3, 0, true]);
+    expect(await endorsedAt(HIGH, LOW, "web", "high", "src/auth/old-login.ts")).toEqual([0, 1, false]);
   });
 
   // admits: integration: the lock and the gates that are not reviews of one surface are read per run, beside the review.
