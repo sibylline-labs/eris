@@ -20,12 +20,12 @@ export const MandateId = Ulid;
 export type MandateId = typeof MandateId.Type;
 
 export const MandateDigest = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z0-9_-]{43}$/, { identifier: "MandateDigest", expected: "43-character base64url SHA-256 digest" }),
+  Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u, { identifier: "MandateDigest", expected: "43-character base64url SHA-256 digest" }),
 );
 
 /** A harness session id (`session:<id>`, or a bare runtime id). */
 export const MandateSessionId = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z0-9_:.-]{1,128}$/, { identifier: "MandateSessionId", expected: "1-128 characters of [A-Za-z0-9_:.-]" }),
+  Schema.isPattern(/^[A-Za-z0-9_:.-]{1,128}$/u, { identifier: "MandateSessionId", expected: "1-128 characters of [A-Za-z0-9_:.-]" }),
 );
 export type MandateSessionId = typeof MandateSessionId.Type;
 
@@ -85,10 +85,10 @@ const MandateScopes = Schema.NonEmptyArray(MandateScope).check(Schema.isMaxLengt
 
 // --- bearers -------------------------------------------------------------------------------------
 
-const HANDLE_RE = /^mnd_([0-9A-HJKMNP-TV-Z]{26})_([A-Za-z0-9_-]{43})$/;
+const HANDLE_RE = /^mnd_([0-9A-HJKMNP-TV-Z]{26})_([A-Za-z0-9_-]{43})$/u;
 
 const MandateHandle = brandedId("MandateHandle", HANDLE_RE, { title: "Mandate handle", description: "Bearer capability; never written to a receipt, event or log" });
-const MandateClaimToken = brandedId("MandateClaimToken", /^mct_[A-Za-z0-9_-]{43}$/, { title: "Mandate claim token", description: "One-time bearer; never written to a view, event or log" });
+const MandateClaimToken = brandedId("MandateClaimToken", /^mct_[A-Za-z0-9_-]{43}$/u, { title: "Mandate claim token", description: "One-time bearer; never written to a view, event or log" });
 
 /** Split a raw handle into the org it claims and its secret, or null. Total over `unknown`. */
 export function parseMandateHandle(raw: unknown): { readonly orgId: string; readonly secret: string } | null {
@@ -188,7 +188,7 @@ export type MandateRequestTerms = typeof MandateRequestTerms.Type;
 
 export const MANDATE_REQUEST_CONTEXT_SUMMARY_MAX = 280;
 
-const NO_BEARER_RE = /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)/;
+const NO_BEARER_RE = /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)/u;
 
 /**
  * Short human-readable summary of what a pending root request asks for: 1-280 non-control
@@ -196,7 +196,7 @@ const NO_BEARER_RE = /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)/;
  */
 export const MandateRequestContextSummary = Schema.String.check(
   Schema.isPattern(
-    /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)[^\u0000-\u001F\u007F-\u009F]{1,280}$/,
+    /^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)[^\u0000-\u001F\u007F-\u009F]{1,280}$/u,
     { identifier: "MandateRequestContextSummary", expected: "1-280 non-control characters holding no bearer" },
   ),
 );
@@ -216,7 +216,7 @@ export type MandateRequestContextSession = typeof MandateRequestContextSession.T
  * ceremony can return focus to the requesting terminal without accepting untrusted links.
  */
 export const MandateRexTarget = Schema.String.check(
-  Schema.isPattern(/^(?:session|block):[A-Za-z0-9-]{1,64}$/, {
+  Schema.isPattern(/^(?:session|block):[A-Za-z0-9-]{1,64}$/u, {
     identifier: "MandateRexTarget",
     expected: "session:<id> or block:<id> (1-64 alphanumeric or hyphen characters)",
   }),
@@ -249,6 +249,7 @@ export const MandateSignUrl = Schema.String.check(
   Schema.isPattern(
     new RegExp(
       `^(?![\\s\\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)(?![\\s\\S]*/\\.\\.(?:/|$))https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?${HTTPS_PORT_SOURCE}(?:/[A-Za-z0-9._~/-]*)?$`,
+      "u",
     ),
     { identifier: "MandateSignUrl", expected: "an https origin and a plain path holding no bearer" },
   ),
@@ -271,7 +272,7 @@ export const MandateUseGranted = Schema.TaggedStruct("granted", {
   scope: MandateScope,
   chain_digest: MandateDigest,
   attestation: Schema.String.check(
-    Schema.isPattern(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, { expected: "compact JWS header.payload.signature" }),
+    Schema.isPattern(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u, { expected: "compact JWS header.payload.signature" }),
     Schema.isMaxLength(4096),
   ),
   used_at: MandateNumericDate,

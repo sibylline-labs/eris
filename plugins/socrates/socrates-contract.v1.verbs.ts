@@ -83,7 +83,7 @@ export const SocratesEscalation = Schema.Literals(["off", "evidence", "connected
 export const SocratesReporting = Schema.Literals(["pulse", "epic_comment", "none"]);
 export const SocratesResolveOutcome = Schema.Literals(["resolved", "queued"]);
 
-export const IsoDatetime = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/, { expected: "must be an ISO 8601 datetime with an offset" }));
+export const IsoDatetime = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u, { expected: "must be an ISO 8601 datetime with an offset" }));
 const Id = nonBlank(SOCRATES_ID_MAX_LENGTH);
 export const ProjectHint = nonBlank(SOCRATES_PROJECT_MAX_LENGTH);
 const LinearScope = nonBlank(SOCRATES_KEY_MAX_LENGTH);
@@ -624,7 +624,7 @@ export const SocratesSettingsResponse = Schema.Union([SocratesSettingsResult, So
 
 // --- dream ------------------------------------------------------------------
 
-const EntryHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}$/, { expected: "8 lowercase hex characters" }));
+const EntryHash = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}$/u, { expected: "8 lowercase hex characters" }));
 export const SocratesDreamAction = Schema.Literals(["retire", "demote", "fold"]);
 
 /** `dry_run` is required, so leaving it out never files. With `reset_tombstones` no audit runs. */
