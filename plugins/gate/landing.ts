@@ -93,7 +93,6 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
   const landed = await firstParentsTo(g, top, tip, forkThen);
   if (landed === null) return "the merge-base is not on the target's own history (one of the branch's commits landed on its own)";
   const own = new Set([forkThen, ...landed.map(([sha]) => sha!)]);
-  if (!own.has(forkNow)) return "the merge-base is not on the target's own history";
   for (const [sha, first, second, ...more] of since) {
     const name = sha!.slice(0, 12);
     if (second === undefined) {

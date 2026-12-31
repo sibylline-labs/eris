@@ -1687,6 +1687,15 @@ describe("receipts recorded before a merge of the base", () => {
     }
   });
 
+  // admits: integration: a repo may put any gate on its bar; one that judges the whole tree says nothing of the files the base brought.
+  it("a bar gate that does not judge the change alone is not carried", async () => {
+    const b = branch({ registry: TWO.replace("merge: [adversarial-review]", "merge: [adversarial-review, license-scan]") });
+    onMain(b.d, unrelated);
+    const head = mergeMain(b.d);
+    const r = await unlock(b.d, { pr: 1, doctrineText: ON, issue: [...all(b).slice(0, 2), bound("license-scan", b.at)], ledgers: ledgersAt(head) });
+    expect({ rc: r.rc, scan: r.stdout.includes("license-scan\tstale-head\tPASS"), posture: statuses(r.stdout)["posture-check"] }).toEqual({ rc: 3, scan: true, posture: ["pass"] });
+  });
+
   // admits: integration: a blocking review read as moved past by a merge would buy a second verdict on the same code.
   it("a blocking review is not dispatched again after a clean merge", async () => {
     const b = branch();
