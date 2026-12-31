@@ -26,6 +26,8 @@ rules:
         - plugins/gate/surface-lock.ts
         # Monotone bar git reader and CLI/CI judge
         - plugins/gate/monotone.ts
+        # Whether a posture may turn a review off for the change
+        - plugins/gate/tier-one.ts
         # Remediation loop judging, surface bar, and bounded round runner
         - plugins/gate/remediate.ts
         - plugins/gate/remediate-run.ts
