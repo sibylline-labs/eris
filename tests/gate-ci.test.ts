@@ -363,6 +363,22 @@ describe("eris gate ci: a ticketed PR", () => {
     }
   });
 
+  // admits: integration: a hosted posture that turns both reviews off must neither pass the profile leg nor lower the unlock leg's bar on a tier-1 diff; only the routed legs together show it, observed at their rows.
+  it("holds plan-review and the surface's review bar when the hosted posture sets both off on a registered surface", async () => {
+    const policy = { profile_default: "ci", gates: { "plan-review": "off", "adversarial-review": "off" }, signoff: { "one-way": "human", "two-way": "self" } } as const;
+    bundle = { ...BUNDLE, postures: { ci: { name: "CI", bullets: ["Test posture."], policy } }, profiles: { ci: ["plan-review"] } };
+    const { d, head, base } = shop();
+    const r = await gateCi(d, event(head, base));
+    expect(r.code).toBe(3);
+    expect(r.out).toContain("plan-review\tmissing\t-\n@ci\tprofile\tfail\n");
+    expect(r.out).toContain("adversarial-review\tmissing\t-\n");
+    expect(r.out).toEndWith("@ci\tunlock\tfail\n");
+
+    const plain = shop((x) => write(x, "src/other.ts", "y\n"));
+    const other = await gateCi(plain.d, event(plain.head, plain.base));
+    expect(other.out).toContain("plan-review\tskipped\tdoctrine ci sets gates.plan-review: off\n@ci\tprofile\tpass\n");
+  });
+
   // admits: integration: proves GET /v1/gates/policy -> fetchOrgPolicy -> postureFromBundle -> checkUnlock prints @unlock\tunlocked\tmerge with zero door-signoff receipt and strictly GET-only wire traffic when the hosted bundle sets signoff.unlock: on.
   it("prints the simulation-test obligations a build reads, whatever the legs decided, and fails when it cannot read them", async () => {
     /** When the rows are dropped on a failing leg, or an unreadable declaration reads as no obligation, a change merges with a property nobody was told to prove: observed at stdout and the exit for each. */

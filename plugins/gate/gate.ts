@@ -239,7 +239,7 @@ remediate PASS) exit 3; ok and pending exit 0.
                  --burden. --target <owner/repo> is required for deploy;
                  --effect-kind <kind> for effect; --announce records
                  unlocked-<action> receipts when the action unlocks
-  --registry     The surfaces registry path for --unlock (default .claude/surfaces.yml)
+  --registry     The surfaces registry path for --unlock and the tier-1 reviews (default .claude/surfaces.yml)
   --target       For --unlock deploy: owner/repo of the deployed system
   --effect-kind  For --unlock effect: the effect kind
   --announce     For --unlock: record unlocked-<action> receipts on crossed ledgers
