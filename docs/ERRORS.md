@@ -2172,10 +2172,10 @@ it from a workflow triggered by `pull_request`, with `--event "$GITHUB_EVENT_PAT
 
 ### gate-issue-missing
 
-`eris gate ci` found no issue key on the pull request: none in the head ref (`<you>/<key>-...`) and
-none in the title, the author is not on the org's `settings.ci.bot_allowlist`, and the org's
-`settings.ci.untracked_prs` is `block`. Put the key in the PR title (`ABC-123: ...`) or the branch
-name; a title edit re-runs the check when the workflow triggers on `edited`. An org that accepts
+`eris gate ci` found no issue key on the pull request: none in the head ref (`<you>/<key>-...` or `<key>/...`), none in the title and no
+`Part of <KEY>` line in the body, the author is not on the org's `settings.ci.bot_allowlist`, and the org's
+`settings.ci.untracked_prs` is `block`. Put the key in the branch name, the PR title (`ABC-123: ...`) or a
+`Part of ABC-123` body line; a title edit re-runs the check when the workflow triggers on `edited`. An org that accepts
 untracked PRs sets `untracked_prs` to `warn` or `allow` in its Gates settings
 ([GATE.md](GATE.md#ci)). Exit 3.
 
