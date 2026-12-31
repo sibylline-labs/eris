@@ -5,11 +5,11 @@
  *
  * Exit codes: 1 the runtime failed to start or stop, or a hand-back reached no target; 2 an operand was
  * refused before anything was claimed or spawned; 3 a precondition (not signed in, the issue claimed
- * by another loop, the org's policy tree edited, the ledger unwritable, a tpm loop with open PRs).
+ * by another loop, the org's policy tree edited, the ledger unwritable, a tpm loop with open PRs, an issue at its review round cap).
  */
 import type { ContractFailure, Outcome } from "../../packages/gates-contract/src/index";
 /** The `docs/ERRORS.md` slugs the loop verbs raise themselves (`tests/errors-doc.test.ts`). */
-export type LoopSlug = "loop-usage" | "loop-unknown" | "loop-launch-failed" | "loop-hand-back-failed" | "loop-session-not-found" | "loop-session-ambiguous" | "loop-claim-ledger-unwritable" | "loop-secret-detected" | "loop-stack-on-unresolved" | "loop-host-unknown" | "loop-host-unusable" | "loop-hosts-invalid" | "loop-no-capacity" | "loop-tpm-open-prs";
+export type LoopSlug = "loop-usage" | "loop-unknown" | "loop-launch-failed" | "loop-hand-back-failed" | "loop-session-not-found" | "loop-session-ambiguous" | "loop-claim-ledger-unwritable" | "loop-secret-detected" | "loop-stack-on-unresolved" | "loop-host-unknown" | "loop-host-unusable" | "loop-hosts-invalid" | "loop-no-capacity" | "loop-tpm-open-prs" | "gate-review-round-cap";
 /** A slugged failure with the loop's wider exit range (the client's are 2 or 3). */
 export interface LoopBlock extends Omit<ContractFailure, "exit"> {
     readonly exit: 1 | 2 | 3;

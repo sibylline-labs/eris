@@ -65,7 +65,8 @@ pushed after review merges unreviewed authorization changes.
 **Concrete fingerprint:** edits to `boundToHead` (`plugins/gate/unlock.ts`),
 `commitBoundToHead` or `NOTE_PREFIX` (`plugins/gate/git.ts`),
 `gateBoundToHead`, `unjudgedCrossing` or `MERGE_CARRIED_GATES`
-(`plugins/gate/landing.ts`), a `Landing` whose tip neither `--pr` nor the CI
+(`plugins/gate/landing.ts`), `carriedReview` (`plugins/gate/unlock.ts`) or the
+`surfaceReviewGap` it asks (`plugins/gate/landing.ts`), a `Landing` whose tip neither `--pr` nor the CI
 event verified, or
 `resolveTargetHead` (`plugins/gate/artifact.ts`), or a `headSha` / `diffSha256`
 left `undefined` on a path that still passes.

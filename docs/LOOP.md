@@ -91,6 +91,8 @@ successor's entry survives its predecessor's late hand-back.
    supplied runtime offers no `attach` command), then a yak id resolved to its issue.
 3. Unless `--force`: refuse while a local loop session (legacy, Rex, or supplied runtime) on the
    issue is still at work. With `--unclaimed`, only a session of the same loop counts.
+   For the `adversarial-review` loop, with or without `--force`: refuse at the [review round
+   cap](#review-rounds).
    Then one `WARN` names each part of the [repo bootstrap](#repo-bootstrap) `--cwd` lacks, if any; the
    launch goes on.
 4. With `--force`: release this machine's prior claim on the issue (`aborted`).
@@ -115,6 +117,20 @@ successor's entry survives its predecessor's late hand-back.
 `--host` says which machine runs these steps, and `--runtime` which agent the session is; the two are
 independent. `--host local` is the default, `--host demeter` is a [cloud run](#cloud-runs), `--host auto`
 [picks a machine](#auto-placement), and any other label is [another host](#hosts).
+
+### Review rounds
+
+`eris loop launch adversarial-review` reads the issue's receipts first and refuses with
+[`gate-review-round-cap`](ERRORS.md#gate-review-round-cap) (exit 3) once they hold `max_rounds` `BLOCKING`
+`adversarial-review` receipts. `max_rounds` is the active posture's `policy.remediate.max_rounds`, or 2 when
+it sets none. The count restarts at a human clear: a passing `remediate` receipt with a direct-root
+`door:signoff` stamp for `door=remediate`, or a passing `door-signoff` stamped for `merge`, `deploy` or
+`effect`. In an org without Mandate, before its prose cutover, a human `--authorized` grant on either does the
+same. A passing review does not restart it. Receipts that cannot be listed or decoded refuse the launch. Once the issue
+holds a blocking review, the launch also reads the hosted policy, and pulls it first when this machine's copy is
+older; a hosted policy that cannot be read refuses too. The count is of recorded reviews, so launches that overlap below the cap can each start.
+
+With `--host <rex-host>` that host's eris applies the cap, as it runs every other step.
 
 ### Hosts
 
@@ -668,5 +684,5 @@ on a refusal. A supplied runtime refuses the same way. The runtime contract is e
 target (`loop-hand-back-failed`); `2` an operand was refused before anything was claimed or spawned
 (`loop-usage`, `loop-unknown`, `loop-host-unknown`, `loop-session-not-found`, `loop-session-ambiguous`,
 `yak-unresolved`); `3` a precondition (not signed in, the issue claimed by another loop, the org's policy
-tree edited, the claim ledger unwritable, a host that cannot be used). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
+tree edited, the claim ledger unwritable, a host that cannot be used, an issue at its review round cap). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
 no payload on stdout.

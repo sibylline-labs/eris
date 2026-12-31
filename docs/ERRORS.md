@@ -2242,7 +2242,8 @@ and the side (`merge-base` or `working tree`). Fix the file, or list only existi
 `eris gate ci`'s unlock leg did not unlock the merge, and no human signed it. The failure names every
 reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or does not set
 `signoff.unlock: on` for a one-way merge; a bar gate is missing, failing or not bound to the PR head
-(`stale-head`, including a review naming no commit, which is not re-dispatched), or its qualifier is
+(`stale-head`, including a review naming no commit, which is not re-dispatched), names other surfaces only
+with no [earlier review standing](GATE.md#re-reviewing-only-what-changed) for this one (`wrong-surface`), or its qualifier is
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
@@ -3014,6 +3015,19 @@ Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 `eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
 
 Fix: Run the same command again. It reads the record as it is now and prints the change against that.
+
+### gate-review-round-cap
+
+`eris loop launch adversarial-review` found that the issue already holds `max_rounds` or more `BLOCKING`
+`adversarial-review` receipts since a human last cleared it. Nothing was claimed or spawned, and `--force`
+and `--unclaimed` do not change the answer. The cap is the active posture's `policy.remediate.max_rounds`,
+or 2 when the posture has no `remediate` block or the pulled doctrine file has problems; a hosted policy that
+cannot be read refuses the launch. Exit status 3. Fix: a human
+reads the findings on the receipts it names and redesigns or splits the change. To allow more rounds, the
+human clears the count with a `remediate` `PASS` (`eris gate record remediate --issue <KEY> --verdict PASS
+--artifact <note> --mandate <handle>`) or a `door-signoff` `PASS`; before an org's prose cutover, without
+Mandate, `--authorized "<name> asked: <request>"` stands in for the handle. See
+[LOOP.md](LOOP.md#review-rounds).
 
 ### gate-remediate-exhausted
 

@@ -117,23 +117,32 @@ async function recordAt(g: Git, top: string, rev: string, path: string): Promise
 const utf8 = (raw: string): string => Buffer.from(raw, "latin1").toString("utf8");
 const some = (paths: readonly string[]): string => `${paths.slice(0, 3).join(", ")}${paths.length > 3 ? `, and ${paths.length - 3} more` : ""}`;
 
+const mergesMore = (sha: string): string => `${sha.slice(0, 12)} merges more than the target's own commits (fetch the target if it has moved)`;
+
+/** Where `lc` and `lh` left the target, and the commits on its own history (`own`) from the first of those to its tip; or why that cannot be told. */
+async function targetSince(g: Git, top: string, tip: string, lc: string, lh: string): Promise<{ readonly forkThen: string; readonly forkNow: string; readonly own: ReadonlySet<string> } | string> {
+  const [forkThen, forkNow] = await Promise.all([soleMergeBase(g, top, tip, lc), soleMergeBase(g, top, tip, lh)]);
+  if (forkThen === null || forkNow === null) return "the branch and its target have no single merge-base";
+  const landed = await firstParentsTo(g, top, tip, forkThen);
+  if (landed === null) return "the merge-base is not on the target's own history (one of the branch's commits landed on its own)";
+  return { forkThen, forkNow, own: new Set([forkThen, ...landed.map(([sha]) => sha!)]) };
+}
+
 /** Why a receipt at `lc` does not speak for `lh` across the merges between them, or null when it does; undefined when none is there to judge. */
 async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing, by: readonly JudgedBy[]): Promise<string | null | undefined> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null || !since.some((row) => row.length > 2)) return undefined;
   const tip = at.tip.toLowerCase();
-  const [forkThen, forkNow] = await Promise.all([soleMergeBase(g, top, tip, lc), soleMergeBase(g, top, tip, lh)]);
-  if (forkThen === null || forkNow === null) return "the branch and its target have no single merge-base";
-  const landed = await firstParentsTo(g, top, tip, forkThen);
-  if (landed === null) return "the merge-base is not on the target's own history (one of the branch's commits landed on its own)";
-  const own = new Set([forkThen, ...landed.map(([sha]) => sha!)]);
+  const target = await targetSince(g, top, tip, lc, lh);
+  if (typeof target === "string") return target;
+  const { forkThen, forkNow, own } = target;
   for (const [sha, first, second, ...more] of since) {
     const name = sha!.slice(0, 12);
     if (second === undefined) {
       const code = await netEntries(g, top, first!, sha!);
       if (code === null) return `git could not read ${name}`;
       if (code.size > 0) return `${name} changed code (${some([...code.keys()].map(utf8))})`;
-    } else if (more.length > 0 || !own.has(second)) return `${name} merges more than the target's own commits (fetch the target if it has moved)`;
+    } else if (more.length > 0 || !own.has(second)) return mergesMore(sha!);
     else if (!(await isCleanMerge(g, top, sha!, first!, second))) return `${name} is not git's clean merge of its two sides`;
   }
 
@@ -200,6 +209,63 @@ export async function gateBoundToHead(g: Git, top: string, gate: string, commit:
     if (!(e instanceof GateFailure)) throw e;
     return { ...strict, bound: false, why: `${at}, and ${e.failure.what}` };
   }
+}
+
+/**
+ * Why a review of one surface, recorded at `commit`, no longer answers for it at `head`, or null when it does.
+ * The caller has shown that the surface's own files and doors are as they were; this holds the rest of what
+ * `gateBoundToHead` holds, for a history in which other code did change:
+ *
+ *   history   a merge since is read past only into a verified target (`landing`), and only of its own commits.
+ *             It need not be git's clean merge: like any other commit since, it may change code off the surface;
+ *   the bar   neither the target, once merged, nor any commit of the branch touched what the review was judged by,
+ *             even to put it back, nor did the target touch a file of the surface that the change edits.
+ */
+export async function surfaceReviewGap(
+  g: Git,
+  top: string,
+  commit: string,
+  head: string,
+  at: { readonly landing: Landing | undefined; readonly registry: string; readonly by: readonly JudgedBy[]; readonly ofSurface: (paths: readonly string[]) => readonly string[] },
+): Promise<string | null> {
+  const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
+  if (lc === lh) return null;
+  try {
+    return await reviewGap(g, top, lc, lh, at);
+  } catch (e) {
+    if (!(e instanceof GateFailure)) throw e;
+    return e.failure.what;
+  }
+}
+
+async function reviewGap(g: Git, top: string, lc: string, lh: string, at: Parameters<typeof surfaceReviewGap>[4]): Promise<string | null> {
+  const since = await firstParentsTo(g, top, lh, lc);
+  if (since === null) return "it is not on the head's first-parent history";
+  const unnamed = await unnamedList(g, top, lc, at.by);
+  if (unnamed !== null) return unnamed;
+  const tip = at.landing?.tip.toLowerCase();
+  const sides = await Promise.all([lc, lh, ...(tip === undefined ? [] : [tip])].map((rev) => registryAt(g, top, rev, at.registry)));
+  const merges = since.filter((row) => row.length > 2);
+  if (merges.length > 0) {
+    if (tip === undefined) return `a merge (${merges[0]![0]!.slice(0, 12)}) came after it, and there is no verified target to read past it (a merge into one is checked with --pr <N>)`;
+    const target = await targetSince(g, top, tip, lc, lh);
+    if (typeof target === "string") return target;
+    for (const [sha, , second, ...more] of merges) if (more.length > 0 || !target.own.has(second!)) return mergesMore(sha!);
+    const [then, touched] = await Promise.all([changedBetween(g, top, target.forkThen, lc), steppedPaths(g, top, target.forkThen, tip)]);
+    if (then === null || touched === null) return "git could not read what the target changed since";
+    const bar = barPaths(at.registry, sides, touched.map(utf8), at.by);
+    if (bar.length > 0) return `the target has since changed what it is judged by (${some(bar)})`;
+    const shared = at.ofSurface(touched.map(utf8).filter((p) => then.includes(p)));
+    if (shared.length > 0) return `the target has since changed ${some(shared)}, which this change edits`;
+  }
+  const edited = new Set<string>();
+  for (const [sha, first] of since) {
+    const paths = await changedBetween(g, top, first!, sha!);
+    if (paths === null) return `git could not read ${sha!.slice(0, 12)}`;
+    for (const p of paths) edited.add(p);
+  }
+  const bar = barPaths(at.registry, sides, [...edited], at.by);
+  return bar.length === 0 ? null : `the branch has since changed what it is judged by (${some(bar)})`;
 }
 
 /**
