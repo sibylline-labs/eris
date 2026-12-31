@@ -191,6 +191,17 @@ const BundleV3 = BundleV3Fields.check(
   }),
 );
 
+/** Every policy a bundle carries: each posture's, and each override's. */
+const policiesOf = (b: GatesOrgBundle): ReadonlyArray<GateDoctrinePolicy | undefined> => [
+  ...Object.values(b.postures).map((p) => p.policy),
+  ...Object.values(b.overrides ?? {}).flatMap((o) => [o.policy, ...Object.values(o.postures ?? {}).map((p) => p.policy)]),
+];
+
+/** v4 is v5 without `profile_gates`. A key a later version adds is excluded here too. */
+const BundleV4 = GatesOrgBundle.check(
+  Schema.makeFilter((b) => policiesOf(b).every((p) => p?.profile_gates === undefined), { expected: "no profile_gates (bundle version 5)" }),
+);
+
 export interface GatesBundleShape {
   readonly version: number;
   readonly schema: Schema.Decoder<Partial<GatesOrgBundle>>;
@@ -203,7 +214,8 @@ export const GATES_BUNDLE_VERSIONS: readonly [GatesBundleShape, ...GatesBundleSh
   { version: 1, schema: BundleV1, min_eris: "0.3.21" },
   { version: 2, schema: BundleV2, min_eris: "0.4.0" },
   { version: 3, schema: BundleV3, min_eris: "0.5.0" },
-  { version: 4, schema: GatesOrgBundle, min_eris: null },
+  { version: 4, schema: BundleV4, min_eris: null },
+  { version: 5, schema: GatesOrgBundle, min_eris: null },
 ];
 
 /** The newest bundle version this build reads. */

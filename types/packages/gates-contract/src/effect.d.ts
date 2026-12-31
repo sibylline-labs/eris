@@ -32,6 +32,7 @@ export declare function effects(schema: Schema.Top, before: unknown, after: unkn
 /**
  * The policy as it takes effect, over one key universe for both sides: every
  * gate the profiles require or either side names, at its effective mode; every
+ * gate either side raises on a profile, at its effective mode there; every
  * close stage either side names, default `on`; each class's requirements as
  * floor ∪ raise; `signoff` with `unlock` default `off` and `raise` surfaces aligned; a `remediate` block with its defaults filled; an `ask` block, when either side has one, with its defaults filled. A null policy is the all-defaults posture.
  */

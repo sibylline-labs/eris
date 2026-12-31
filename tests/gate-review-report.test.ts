@@ -1287,7 +1287,8 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
   // admits: boundary-io: real git checkout target head/diff resolution must keep thoughts/-only post-review commits bound, honour recorded merged-PR base, and fail closed as drift when explicit --head-sha cannot be diffed.
   it("resolves target head/diff in real git (thoughts/-only commit, merged-PR context base, and explicit --head-sha fail-closed)", async () => {
     const slug = "example-org/git-target";
-    const { dir, baseSha } = makeRepo(slug, { "src/app.ts": "export const v = 1;\n", [VOCAB_PATH]: VOCAB_MD });
+    const list = "thoughts/lists/secrets.md";
+    const { dir, baseSha } = makeRepo(slug, { "src/app.ts": "export const v = 1;\n", [list]: VOCAB_MD });
     git(dir, "checkout", "-q", "-b", "feat/work");
     write(dir, "src/app.ts", "export const v = 2;\n");
     git(dir, "add", "src/app.ts");
@@ -1297,6 +1298,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
 
     const report = makeReport({
       target: { repo: slug, pr: 55, head_sha: reviewedSha, diff_sha256: prDiffSha },
+      reviewer: { ...makeReport().reviewer, vocabulary: { path: list, sha256: VOCAB_SHA } },
     });
     const reportPath = join(home, "git-report.md");
     writeFileSync(reportPath, formatReviewReport(report, "Verified code change."));
@@ -1313,6 +1315,15 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       defaults: { reviews: freshReviews() },
     });
     expect({ code: bound.code, out: bound.out, err: bound.err }).toEqual({ code: 0, out: "adversarial-review\tpass\tPASS\n", err: "" });
+
+    // A plain check knows no target branch, but the report names its class list: an edit of it is no mere note.
+    git(dir, "checkout", "-q", "-b", "feat/edited");
+    write(dir, list, `${VOCAB_MD}\n## Z9: added after the review\n`);
+    git(dir, "add", list);
+    git(dir, "commit", "-q", "-m", "edit the class list");
+    const edited = await runGate(["check", "--issue", ISSUE, "--gates", "adversarial-review", "--head-sha", git(dir, "rev-parse", "HEAD")], { cwd: dir, defaults: { reviews: freshReviews() } });
+    expect({ code: edited.code, out: edited.out }).toEqual({ code: 3, out: "adversarial-review\tdrift\tPASS\n" });
+    git(dir, "checkout", "-q", "feat/work");
 
     // Once origin/main advances past reviewedSha (merged PR), recorded context.json base reproduces the PR diff.
     git(dir, "update-ref", "refs/remotes/origin/main", afterNoteSha);

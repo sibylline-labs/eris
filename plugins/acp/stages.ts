@@ -40,8 +40,8 @@ const PULL_REQUEST: Stage = { id: "pull-request", title: "Open the pull request 
 export const DONE = "done";
 
 /** The stages of a loop: the profile's gates that the posture leaves on, with the work between planning and verification. */
-export function stagesOf(gates: ReadonlyArray<string>, policy: GateDoctrinePolicy | null): ReadonlyArray<Stage> {
-  const on = ["understand-scope", ...gates.filter((g) => g !== "understand-scope")].filter((g) => gateMode(policy, g) !== "off").map((id): Stage => ({ id, title: TITLES[id] ?? id.replaceAll("-", " ") }));
+export function stagesOf(gates: ReadonlyArray<string>, policy: GateDoctrinePolicy | null, profile?: string): ReadonlyArray<Stage> {
+  const on = ["understand-scope", ...gates.filter((g) => g !== "understand-scope")].filter((g) => gateMode(policy, g, profile) !== "off").map((id): Stage => ({ id, title: TITLES[id] ?? id.replaceAll("-", " ") }));
   const verify = on.findIndex((s) => s.id === "final-gates");
   const at = verify === -1 ? on.length : verify;
   return [...on.slice(0, at), IMPLEMENT, ...on.slice(at), PULL_REQUEST];

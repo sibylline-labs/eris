@@ -30,6 +30,7 @@ const VERBS: ReadonlyArray<readonly [path: string, flags: readonly string[]]> = 
   ["ask", ["--issue", "--option", "--recommend", "--blocking", "--door"]],
   ["ask wait", ["--timeout"]],
   ["ask list", ["--open", "--issue"]],
+  ["ask show", []],
   ["ask withdraw", ["--note"]],
   ["ask stats", ["--since"]],
   ["mandate use", ["--scope", "--mandate", "--session"]],

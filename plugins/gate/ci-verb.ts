@@ -294,11 +294,12 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         writeRetry: readRetry,
         doctrine,
         applyModes: true,
+        profile: name,
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         registry,
-        head: { headSha: pr.head.sha, base: pr.base.sha, branch: pr.head.ref, ...(repo !== undefined ? { repo } : {}) },
+        head: { headSha: pr.head.sha, base: pr.base.sha, branch: pr.head.ref, ...(pr.number !== undefined ? { landing: { tip: pr.base.sha, registry } } : {}), ...(repo !== undefined ? { repo } : {}) },
         now,
         ...(pr.number !== undefined || repo !== undefined
           ? { asks: { ...(pr.number !== undefined ? { pr: pr.number } : {}), ...(repo !== undefined ? { repo, repoTrusted: true } : {}) } }

@@ -29,7 +29,7 @@ the slot/path being resolved — never secret contents.
 Exit codes: `1` = hard failure (a failure block or a `die`). `2` = idempotent
 no-op where a command documents one (or a locally rejected argument in plugins that distinguish
 usage errors). `3` = precondition, refusal, or failed check (for example `eris-login-required` or
-`gate-check-failed`). `124` = wait timeout (`eris ask wait --timeout`,
+`gate-check-failed`). `4` = the ask is held (`eris ask wait`). `124` = wait timeout (`eris ask wait --timeout`,
 `eris mandate request --wait --timeout`).
 The full stream + exit-code contract is
 [OUTPUT-CONTRACT.md §1](OUTPUT-CONTRACT.md#1-the-stream-split).
@@ -1925,7 +1925,8 @@ by the agent to its host as an error reply, not as a verb's failure block.
 `eris loop hand-back` found a secret in the body: a vendored gitleaks rule (`packages/outbound-scan`)
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
-and run it again. Exit 2.
+and run it again. A distribution can add rules of its own ([LOOP.md](LOOP.md#distribution-seams)); when
+one of them fails, the line says the scan could not run: fix that rule, or update that build. Exit 2.
 
 ### loop-hosts-invalid
 
@@ -2035,7 +2036,9 @@ body), `--authorized` or `--reason` holds a secret: a vendored gitleaks rule (`p
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. Raised by
 `eris gate record`, `eris gate skip` and `eris surface lock | unlock`. The `ERROR` line names the flag,
 which one of that flag's items it was when the flag repeats, and the rule ids, never the text. No
-receipt was posted and no media was uploaded.
+receipt was posted and no media was uploaded. A distribution can add rules of its own
+([GATE.md](GATE.md#a-distributions-gate)); when one of them fails, the line says the scan could not run,
+and nothing was posted either: fix that rule, or update that build.
 
 `eris doctrine set` raises it for `--reason`, `--actor`, `--issues` or a posture's name in `--file`,
 `eris doctrine push` for the edited policy tree, and `eris doctrine settings set` for the key or value.
@@ -2087,6 +2090,16 @@ grant that is not a human one (`doctrine:` and `repo:` grants never sign a door)
 `eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
 closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
 passkey mandate for the door with `--mandate <handle>`. Exit 3.
+
+### gate-mega-slice-uncarved
+
+`eris gate record understand-scope` with `--verdict PASS` or `AMENDED` was given a change that crosses more
+than 3 surfaces registered in `.claude/surfaces.yml`, and no line saying why it is not split. The crossing is
+what the branch changes since `--base` (default `origin/main`), untracked files included, plus the registered
+names on any `--evidence 'surfaces: <name>, ...'` line. Split the work into smaller pull requests and record
+each one's scope, or pass `--evidence 'carve-override: <why>'` with a reason of 12 characters or more. On a
+branch stacked on another, pass `--base <that branch>`. It is also raised when git cannot list the branch's
+changes. Nothing was sent. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2246,7 +2259,8 @@ with each `@monotone` row named, and a wider row no human `surface-widen` receip
 again; strictly-tighter governance diffs print `@governance` and `@monotone` without forcing human
 sign-off on their own while still honouring surface locks, `signoff.two-way: human`, readable
 doctrine, and hard rules). A `door-signoff` on the issue that
-does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
+does not hold is named too: `stale-head` (recorded before a later code push, before a merge or registry
+edit of the base that [it does not survive](GATE.md#merges-of-the-base), on a commit that is not
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
 `prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
 `mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and
@@ -2550,6 +2564,13 @@ before anyone answered, so there is no answer to return. From `eris ask
 withdraw`: it was already answered or withdrawn (409); an answer
 stands. Exit status 3. Fix: read the record with `eris ask list --issue <KEY>`;
 raise a new ask if the question still stands.
+
+### ask-held
+
+The operator rejected the options and held the ask. `eris ask wait` prints the hold
+reason, if any, on stdout. Exit status 4. Fix: save your work and stop; read the record with
+`eris ask show <id>`. A person releases the hold with `eris ask withdraw <id> --note <direction>`.
+A held ask also fails `eris gate check`'s terminal gate (`@asks held`) until it is withdrawn.
 
 ### ask-human-required
 

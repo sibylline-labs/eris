@@ -30,7 +30,8 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
@@ -47,11 +48,12 @@ import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, ty
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
+import { type Landing } from "./landing";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
 export type GateStatus = "missing" | "bad-digest" | "blocking" | "unresolved" | "drift" | "other-branch" | "pass" | "incomplete" | "skipped" | "unauthorized-skip" | "doctrine-stale" | "review-stale" | "deferred" | "forbidden" | "absent";
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export declare const TERMINAL_GATES: ReadonlyArray<string>;
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
 export declare const EXPECT_RETRY_DELAYS_MS: ReadonlyArray<number>;
@@ -75,6 +77,8 @@ export interface CheckInput {
     readonly writeRetry: RetryOpts;
     /** The tree `doctrine` came from, so a doctrine skip records its scope. */
     readonly pulled?: PulledTree | null | undefined;
+    /** The build's own secret rules, for the scan of a doctrine skip's write. */
+    readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
     /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
     readonly burden?: {
         readonly rubric: BurdenRubric;
@@ -90,6 +94,8 @@ export interface CheckInput {
         readonly read: () => DoorLadder | null;
     } | undefined;
     readonly applyModes?: boolean | undefined;
+    /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+    readonly profile?: string | undefined;
     /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
     readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;
@@ -106,6 +112,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
     } | undefined;

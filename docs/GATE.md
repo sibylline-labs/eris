@@ -60,6 +60,12 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
   Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
   ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
+- A passing `understand-scope` may cross at most 3 surfaces registered in `.claude/surfaces.yml`. `record`
+  counts those the branch changes since `--base` (default `origin/main`; the registry is read at the fork, the base's
+  tip, `HEAD` and in the working tree) and the registered names on a `surfaces: <name>, ...` evidence line, which is how a
+  scope recorded before any code declares what it will touch. More is refused before anything is sent
+  ([`gate-mega-slice-uncarved`](ERRORS.md#gate-mega-slice-uncarved), exit 3) unless a
+  `carve-override: <why>` evidence line says why the work is not split.
 - `--artifact <path>` is required for a plain `record`. With `--review-report`, `--artifact` defaults to the first report file, `--actor` is refused ([`gate-actor-override`](ERRORS.md#gate-actor-override), exit 3, before any network call: the recording actor is bound to the runtime session or local user), and `--verdict` may be
   omitted: `record` derives `PASS` or `BLOCKING` from the report's findings, reviewer independence,
   actor binding, and refutation endorsements across the issue's prior receipts. Inside an active
@@ -224,7 +230,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
 | `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
-| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a [review no posture can turn off](#reviews-a-posture-cannot-turn-off) | no |
+| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a [review no posture can turn off](#reviews-a-posture-cannot-turn-off), or of a gate the posture's `profile_gates` raises on the `--profile` checked | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
 
 ### One issue, several pull requests
@@ -388,9 +394,9 @@ After the gate rows, in this order:
   **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
   a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
   (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after
-  sign-off fail closed as `stale-head`, matching `--unlock`). When `--head-sha` is omitted, a
+  sign-off fail closed as `stale-head`, a [merge of the base](#merges-of-the-base) included). When `--head-sha` is omitted, a
   committed `git` `door-signoff` checked from inside a checkout of that same repository is bound to
-  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed after sign-off),
+  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed, or a merge came, after sign-off),
   while `file`-artifact sign-offs (such as Workbench `<git-dir>/eris/` notes or out-of-tree gate
   notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
   (`--unlock` always requires a head-bound committed `git` artifact).
@@ -469,6 +475,64 @@ prose-grant spoofing on Mandate-active orgs. Because `CLAUDE_CODE_SESSION_ID` an
 forges its own process environment or posts directly to the receipt API requires server-authenticated
 per-session identity or cryptographic reviewer attestations.
 
+### Merges of the base
+
+A receipt is bound to the head when it was recorded there, or at an ancestor with only `thoughts/` paths
+changed and no merge since. An unchanged tree is not enough once there is a merge: a merge with `-s ours`, or
+a clean one then reverted, leaves the tree as it was and drops the base's work.
+
+On a merge into a verified target, a `door-signoff`, `posture-check` or `adversarial-review` receipt also
+stays bound across merges of the target, when all of these hold:
+
+- **History.** Since the receipt, the head's first-parent chain holds only commits that change nothing outside
+  `thoughts/`, and two-parent merges whose tree is git's own clean merge (`git merge-tree`) of the branch and a
+  commit on the target's first-parent chain. The merge-base before and after is on that chain too.
+- **The change.** The branch's net change (files, modes, blobs; `thoughts/` left out) is the same against both
+  merge-bases, and no commit on the target since the first one touched a file the change edits, even to put it back.
+- **The bar.** No commit on the target since then touched the surface registry, a class list (or any file in
+  `docs/dev/surfaces/`, `docs/vocabulary/` or `thoughts/vocabulary/`), a review or audit skill, a `gates.yaml`,
+  `.gates/jwks.json` or the root eris manifest.
+  Nor did the branch's own notes since the receipt: a class list may sit under `thoughts/`.
+- **Doors.** The registry links no external door (`entrypoints:`). Which doors reached the change at the earlier
+  commit cannot be read back, so a repo that links any keeps the strict rule.
+
+Anything else reads `stale-head` and names the first condition that failed. "On the target" means up to the
+target's tip, whether or not the branch has merged that far: run `git fetch` first.
+
+The target is verified under `--unlock merge --pr <N>`, which reads the tip of the branch the pull request
+targets whatever `--base` names, and in `gate ci`, which reads it from the event. `--unlock merge` without
+`--pr`, `--unlock deploy` and `effect` (which run the whole tree), and a plain `gate check` keep the strict rule.
+So does every other receipt: `define-future`, `surface-widen`, a `user_impact` class, `linear-review` and an
+`unlocked-<action>` announcement.
+
+**The bar it was judged against.** Under `--unlock` and in the unlock leg of `gate ci`, a bound sign-off or
+bar receipt must also have been judged against everything the change is held to now. CI checks out a merge
+commit, so its registry can be newer than the branch's. The receipt reads `stale-head` when, since it was
+recorded, a file of the change has come under a surface it was not under, a class list it is judged by has
+changed, a file it edits has become a governance file, or a linked door that crosses a surface was linked. A new signature at
+the same head does not help: merge the base into the branch, then record it again. Registry edits that do none of
+these leave the receipt alone.
+
+The profile leg of `gate ci` holds review reports to less. Once the branch edits a class list or other governance file
+after a review, even to put it back and even under `thoughts/`, the report is no longer bound and reads `drift`. The
+class list and review skill the report itself names count too, whether or not a registry lists them, and those two
+hold in a plain `gate check` as well. A report that names its list by a path git does not use (absolute, `..`) or
+through a symlink is not bound past its own commit. What
+the base changed since is seen there through the report's freshness check and, after a merge, the conditions above.
+That leg binds no receipt without a report to the head: a `posture-check` or `door-signoff` is held to it by the unlock
+leg alone, and only where the merge needs one.
+
+Not covered:
+
+- With no merge since the receipt, the target may have edited a file the change also edits, taken part of the
+  change and reverted it, or added code through which an already linked door reaches the change. CI judges the
+  merged tree and prints the `@reach` rows, but the receipt still holds.
+- A gate note committed after the receipt holds even where a registered surface covers `thoughts/`, though it may be
+  the first file of the change that surface covers. A class list or other governance file there does not.
+- Across a merge, the target may have changed code that the change calls but does not edit. Tests judge that.
+- A receipt does not name the branch the pull request targeted, so record it again after a retarget.
+- A branch commit pushed onto the target by fast-forward cannot be told from the target's own history.
+
 ### Unlock (`--unlock`)
 
 `eris gate check --issue <KEY> --unlock merge|deploy|effect [--base <ref>] [--repo <owner/repo>] [--head-sha <sha>] [--registry <path>] [--target <owner/repo>] [--effect-kind <kind>] [--announce]`
@@ -486,7 +550,7 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   both `door: <action>` and `hard-rule: <id>` evidence lines (printing `@hard-rule\toverridden\t<id>`).
 - Non-skipped `define-future`, `surface-widen`, and `user_impact` receipts must be bound to the PR head
   (a git artifact with a full 40-hex commit SHA at the head, or at an ancestor with only `thoughts/` gate
-  notes changed since): stale or unbound receipts fail closed to `one-way` / uncovered, while earlier
+  notes changed and no merge since): stale or unbound receipts fail closed to `one-way` / uncovered, while earlier
   `define-future` history and guarded `U2`/`U3` classes remain monotonic. An unreadable or invalid doctrine
   (or one with no active posture) fails closed on two-way surface crossings and governance diffs as well.
 - `--announce` records idempotent `unlocked-<action>` receipts on each crossed ledger (and on the
@@ -608,7 +672,7 @@ A bar gate may be an external review: `linear-review` (or `linear-review:clean`)
 ran, so it carries no `review-report@1` and is never judged as one. It passes when its latest
 receipt passes (`:clean` needs `PASS`; any other qualifier, such as `:max`, never passes) and is
 bound to the head and pull request through its one `pr: <N> @ <sha>` evidence line: the sha is the head,
-or an ancestor with only gate notes changed since, and `--pr <N>` must be supplied and match the receipt's
+or an ancestor with only gate notes changed and no merge since, and `--pr <N>` must be supplied and match the receipt's
 PR number. A receipt with no such line, two that differ, an omitted `--pr <N>`, or a different PR number
 reads `stale-head` (and a receipt for a different PR re-dispatches `linear-review` for `--pr <N>`).
 
@@ -849,7 +913,7 @@ With `--issue`, a wider diff passes only when all governance changes are committ
 uncommitted working-tree edits on governed files) and the issue's latest `surface-widen` receipt
 passes (its artifact has not drifted), carries an `--authorized` grant that is not `doctrine:` (the
 rule `door-signoff` uses for a human-only door), is bound to `HEAD` (a committed git artifact at
-`HEAD` or an ancestor with only `thoughts/` changed since, consistent with `eris gate ci` and
+`HEAD` or an ancestor with only `thoughts/` changed and no merge since, consistent with `eris gate ci` and
 `eris gate check --unlock`), and its artifact holds every current wider row verbatim. A later
 widening adds a row the artifact lacks, so one grant never covers it: a wider row over file content
 (a vocabulary, a checklist, a review skill file) names the head content (`head sha256:<12 hex>`,
@@ -963,7 +1027,7 @@ one `@digest` line for the pulse.
 ## A distribution's gate
 
 A distribution composes these verbs from `eris/sdk` alone:
-`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, subcommands, gateSummary })`
+`gatePlugin({ ladderFile, pulled, reviews, resolveActor, burdenSurfaces, changeImpact, receiptLink, extraSecretRules, subcommands, gateSummary })`
 in place of this build's gate plugin:
 
 - `pulled` (typically `pulledTree`) reads the org's verified policy tree. It is given the `--issue` a verb
@@ -990,6 +1054,13 @@ in place of this build's gate plugin:
   unreadable change is never a pass. Without it, the class is the agent's own and ingress or
   replacement declarations are written by hand;
 - `receiptLink` builds an optional permalink for a receipt and notes it on stderr;
+- `extraSecretRules` (`(text) => ruleIds`) adds rules of the distribution's own to the built-in secret scan,
+  wherever `record`, `skip`, `linear-review`, `surface lock|unlock`, the skips `check` records itself and
+  `recordGateReceipt` run it. It can only refuse more: the built-in rules always run, and a match is
+  [`gate-secret-detected`](ERRORS.md#gate-secret-detected) (or a copy not carried) as for a built-in one. A
+  function that throws, or answers no list, refuses the receipt. A rule id is printed, so it must not quote
+  the text. The announcements `check --unlock --announce` writes, whose words eris composes, pass the
+  built-in scan only;
 - `subcommands` adds or overrides `eris gate <sub>` verbs (`monotone`, `schema`, `linear-review`,
   and `parity` are included by default and receive the distribution's `GateDefaults`, while colliding
   with the built-in `record`, `skip`, `check` or `ci` is refused by `gateRows`), with

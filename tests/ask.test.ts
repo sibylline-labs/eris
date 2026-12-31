@@ -13,11 +13,11 @@ import * as Effect from "effect/Effect";
 import { succeed } from "eris/gates-contract";
 import { resolveActor } from "../plugins/gate/actor";
 import { liveGit } from "../plugins/gate/git";
-import { CliExit, type VerbContext } from "../src/cli/gateway";
+import { CliExit, type RunResult, type VerbContext } from "../src/cli/gateway";
 import { runAsk, type AskDeps } from "../plugins/ask/ask";
 import { ASK_ROWS } from "../plugins/ask/index";
 import { makeFakeAsks, type FakeAsks } from "./helpers/fake-asks";
-import { ASKS_DASH_ORIGIN, answerAsk, asksGatewayAnswer, asksGatewayState, timeoutSweep, type AsksGatewayState } from "./helpers/asks-gateway";
+import { ASKS_DASH_ORIGIN, answerAsk, asksGatewayAnswer, holdAsk, asksGatewayState, timeoutSweep, type AsksGatewayState } from "./helpers/asks-gateway";
 import { startRegistry, type Registry } from "./helpers/loopback";
 
 /** The tracker host an envelope URL must name; `acme` is no real workspace. */
@@ -363,6 +363,63 @@ describe("eris ask through the asks API (loopback)", () => {
   });
 });
 
+describe("eris ask on a held ask", () => {
+  const HOLD = { by: "@ana", at: "2026-11-02T18:00:00.000Z", via: "slack", reason: "wrong axis\nrethink the cache" };
+
+  // admits: integration: wait on a held ask exits other than 4 or loses the reason
+  it("wait exits 4 ask-held with the reason on stdout", async () => {
+    const { state, env } = await loopback();
+    const id = (await cli(["q", "--issue", "ABC-7", ...ACTOR], {}, env)).stdout.trim();
+    holdAsk(state, id, HOLD);
+    const r = await cli(["wait", id], {}, env);
+    expect({ rc: r.rc, stdout: r.stdout }).toEqual({ rc: 4, stdout: `${HOLD.reason}\n` });
+    expect(r.stderr).toContain("slug: ask-held");
+    expect(r.stderr).toContain("@ana via slack");
+  });
+
+  // admits: integration: show omits the hold reason, in text or JSON
+  it("show prints the hold reason, and the record with --output json", async () => {
+    const { state, env } = await loopback();
+    const id = (await cli(["q", "--issue", "ABC-7", ...ACTOR], {}, env)).stdout.trim();
+    holdAsk(state, id, HOLD);
+    const text = await cli(["show", id], {}, env);
+    expect(text.rc).toBe(0);
+    expect(text.stdout).toContain("state\theld\n");
+    expect(text.stdout).toContain("hold_reason\twrong axis rethink the cache\n");
+    const json = await cli(["show", id], {}, env, "json");
+    expect(JSON.parse(json.stdout)).toMatchObject({ id, state: "held", answer: null, hold: HOLD });
+  });
+});
+
+describe("eris ask create auto-subscribe", () => {
+  const IN_SESSION = { CLAUDE_CODE_SESSION_ID: "sess-1" };
+  const exit = (code: number, stderr = ""): RunResult => ({ kind: code === 0 ? "ok" : "exit", code, stdout: Buffer.from(""), stderr: Buffer.from(stderr) }) as RunResult;
+
+  // admits: boundary-io: auto-subscribe adds a session-wide filter or replays backlog
+  it("subscribes the session to the issue from now, with no filter", async () => {
+    const calls: string[][] = [];
+    const f = makeFakeAsks();
+    const r = await cli(["q", "--issue", "ABC-7", ...ACTOR], { layer: f.layer, eris: async (argv) => (calls.push([...argv]), exit(0)) }, IN_SESSION);
+    expect(r.rc).toBe(0);
+    expect(calls).toEqual([
+      ["bus", "status"],
+      ["bus", "subscribe", "--from-now", "linear:issue:ABC-7"],
+    ]);
+  });
+
+  // admits: boundary-io: a stopped daemon fails the create, stays silent, or gets started
+  it("warns with the fix command and still succeeds when no daemon runs", async () => {
+    const calls: string[][] = [];
+    const f = makeFakeAsks();
+    const stopped = async (argv: readonly string[]) => (calls.push([...argv]), exit(3, "ERROR x\nslug: bus-not-running\n"));
+    const r = await cli(["q", "--issue", "ABC-7", ...ACTOR], { layer: f.layer, eris: stopped }, IN_SESSION);
+    expect({ rc: r.rc, calls }).toEqual({ rc: 0, calls: [["bus", "status"]] });
+    expect(r.stdout.trim()).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(r.stderr).toContain("bus-not-running");
+    expect(r.stderr).toContain("eris bus subscribe --from-now linear:issue:ABC-7");
+  });
+});
+
 describe("eris ask wait through transient failures", () => {
   // admits: one blip during a long wait read as a closed ask (exit 3); retry policy, runtime only
   it("re-polls through 503s and still returns the answer", async () => {
@@ -533,7 +590,7 @@ describe("eris ask doctrine timeout, session budget, de-dup join, and stats", ()
     const now = () => new Date("2026-01-08T00:00:00.000Z");
     const txt = await cli(["stats", "--since", "7d"], { now }, env);
     expect(txt.rc).toBe(0);
-    expect(txt.stdout).toBe("ABC-7\t1\t+1\t0\t1\t0\t24h\t24h\t1\nABC-8\t1\t+0\t0\t0\t1\t-\t-\t0\ntotal\t2\t+1\t0\t1\t1\t24h\t24h\t1\n");
+    expect(txt.stdout).toBe("ABC-7\t1\t+1\t0\t1\t0\t24h\t24h\t1\t0\nABC-8\t1\t+0\t0\t0\t1\t-\t-\t0\t0\ntotal\t2\t+1\t0\t1\t1\t24h\t24h\t1\t0\n");
 
     const j = await cli(["stats", "--since", "24h"], { now }, env, "json");
     expect(j.rc).toBe(0);

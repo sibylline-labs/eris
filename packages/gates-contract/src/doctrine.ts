@@ -34,6 +34,11 @@ export const GATE_MODES = ["on", "lite", "once-at-end", "off"] as const;
 export const GateMode = Schema.Literals(GATE_MODES).annotate(Explains.gateModeMeanings);
 export type GateMode = typeof GateMode.Type;
 
+/** The modes a profile may raise a gate to: `off` raises nothing, so it is not one. */
+export const GATE_RAISED_MODES = ["on", "lite", "once-at-end"] as const satisfies readonly GateMode[];
+export const GateRaisedMode = Schema.Literals(GATE_RAISED_MODES).annotate(Explains.raisedModeMeanings);
+export type GateRaisedMode = typeof GateRaisedMode.Type;
+
 export const GATE_CLOSE_MODES = ["on", "file-only", "off"] as const;
 export const GateCloseMode = Schema.Literals(GATE_CLOSE_MODES).annotate(Explains.closeModeMeanings);
 export type GateCloseMode = typeof GateCloseMode.Type;
@@ -96,6 +101,13 @@ const Gates = keyedRecord(KEBAB, GateMode, "kebab-case gate names", Explains.gat
   }),
 );
 
+const ProfileGates = keyedRecord(
+  KEBAB,
+  keyedRecord(KEBAB, GateRaisedMode, "kebab-case gate names", Explains.profileGateModesExplained),
+  "kebab-case profile names",
+  Explains.profileGatesExplained,
+);
+
 export const GATE_REMEDIATE_TRIGGERS = ["final-gates-fail", "unlock-gate-fail"] as const;
 export const GateRemediateTrigger = Schema.Literals(GATE_REMEDIATE_TRIGGERS).annotate(Explains.remediateTriggerMeanings);
 export type GateRemediateTrigger = typeof GateRemediateTrigger.Type;
@@ -156,6 +168,7 @@ export const GateDoctrinePolicy = Schema.Struct({
   profile_default: Schema.optionalKey(ProfileDefault),
   escalate_on: Schema.optionalKey(EscalateOn),
   gates: Schema.optionalKey(Gates),
+  profile_gates: Schema.optionalKey(ProfileGates),
   signoff: Schema.optionalKey(GateSignoffPolicy),
   close: Schema.optionalKey(Close),
   ceilings: Schema.optionalKey(GateCeilings),
@@ -168,28 +181,47 @@ export const GateDoctrinePolicy = Schema.Struct({
 }).annotate(Explains.policyDescribed);
 export type GateDoctrinePolicy = typeof GateDoctrinePolicy.Type;
 
+const own = <V>(r: Readonly<Record<string, V>> | undefined, key: string): V | undefined => (r !== undefined && Object.hasOwn(r, key) ? r[key] : undefined);
+
 /** The gates a work profile must record, and the gates it must never record. */
 export interface GateProfile {
   readonly require: readonly string[];
   readonly forbid: readonly string[];
 }
-/** Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined. */
-export function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string): { readonly key: string; readonly mode: GateMode } | undefined {
-  const set = policy?.gates?.[gate];
-  if (set !== undefined) return { key: `gates.${gate}`, mode: set };
-  const close = policy?.close?.[gate];
-  return close !== undefined ? { key: `close.${gate}`, mode: close === "off" ? "off" : "on" } : undefined;
+/** The key that sets a gate's mode, and the mode. */
+export interface GateModeSource {
+  readonly key: string;
+  readonly mode: GateMode;
+  /** True when a profile's entry raised the mode the posture sets for every profile. */
+  readonly raised?: true;
+}
+
+const STRICTNESS: Readonly<Record<GateMode, number>> = { off: 0, "once-at-end": 1, lite: 2, on: 3 };
+
+/**
+ * Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined.
+ * Under `profile`, a stricter `profile_gates.<profile>.<gate>` wins; one that is not stricter changes
+ * nothing, so no profile entry lowers a gate the posture or the org's floor holds up.
+ */
+export function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateModeSource | undefined {
+  const set = own(policy?.gates, gate);
+  const close = own(policy?.close, gate);
+  const base: GateModeSource | undefined =
+    set !== undefined ? { key: `gates.${gate}`, mode: set } : close !== undefined ? { key: `close.${gate}`, mode: close === "off" ? "off" : "on" } : undefined;
+  const raised = profile === undefined ? undefined : own(own(policy?.profile_gates, profile), gate);
+  if (raised === undefined || base === undefined || STRICTNESS[raised] <= STRICTNESS[base.mode]) return base;
+  return { key: `profile_gates.${profile}.${gate}`, mode: raised, raised: true };
 }
 export const modeSource = gateModeSource;
 
-/** A gate's mode under `policy`: what it says, else `on`. */
-export function gateMode(policy: GateDoctrinePolicy | null | undefined, gate: string): GateMode {
-  return gateModeSource(policy, gate)?.mode ?? "on";
+/** A gate's mode under `policy`, on `profile` when one is named: what it says, else `on`. */
+export function gateMode(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateMode {
+  return gateModeSource(policy, gate, profile)?.mode ?? "on";
 }
 
 /** Each profile's required gates with their mode under `policy`, in profile order (`eris doctrine gates`). */
 export function effectiveGateMap(profiles: Readonly<Record<string, GateProfile>>, policy: GateDoctrinePolicy | null | undefined) {
-  return Object.entries(profiles).flatMap(([profile, p]) => p.require.map((gate) => ({ profile, gate, mode: gateMode(policy, gate) })));
+  return Object.entries(profiles).flatMap(([profile, p]) => p.require.map((gate) => ({ profile, gate, mode: gateMode(policy, gate, profile) })));
 }
 
 /** What `cls` must prove: its floor ∪ the posture's `raise` (`policy.user_impact[cls]`), in `GATE_REQUIREMENTS` order. */

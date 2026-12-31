@@ -19,7 +19,7 @@ export const freshReviews: GateReviews = {
 };
 
 /** `receipt` carrying a clean report on `surface` over `base..head` in `dir`, reviewed by the recording actor. */
-export function reviewed<R extends { readonly actor: string }>(receipt: R, at: { dir: string; base: string; head: string; surface: string; effort?: GateReviewReport["effort"] }) {
+export function reviewed<R extends { readonly actor: string }>(receipt: R, at: { dir: string; base: string; head: string; surface: string; vocabulary?: string; effort?: GateReviewReport["effort"] }) {
   const diff = Bun.spawnSync(["git", "diff", "--no-ext-diff", "--no-color", at.base, at.head], { cwd: at.dir });
   if (diff.exitCode !== 0) throw new Error(diff.stderr.toString());
   const report: GateReviewReport = {
@@ -32,7 +32,7 @@ export function reviewed<R extends { readonly actor: string }>(receipt: R, at: {
       model: "model-alpha",
       fresh_context: true,
       skill: { name: SKILL, harness_sha: HARNESS_SHA, sha256: SKILL_SHA },
-      vocabulary: { path: `thoughts/vocabulary/${at.surface}.md`, sha256: VOCAB_SHA },
+      vocabulary: { path: at.vocabulary ?? `thoughts/vocabulary/${at.surface}.md`, sha256: VOCAB_SHA },
     },
     author: { actor: "author@example.com" },
     classes_checked: ["S1"],

@@ -30,7 +30,8 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
@@ -78,7 +79,6 @@ import {
   type GateReviewReport,
   type GateReviewReportEvidence,
   type GatesEndpoint,
-  gateMode,
   countsOpen,
   GATE_BLOCKING_SEVERITIES,
   hasValidDoorSignoffStamp,
@@ -125,6 +125,7 @@ import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
+import { gateBoundToHead, type Landing } from "./landing";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
@@ -152,7 +153,7 @@ const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "bloc
 
 const PLAN_REVIEW = "plan-review";
 
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export const TERMINAL_GATES: ReadonlyArray<string> = [FINAL_GATES];
 
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
@@ -178,6 +179,8 @@ export interface CheckInput {
   readonly writeRetry: RetryOpts;
   /** The tree `doctrine` came from, so a doctrine skip records its scope. */
   readonly pulled?: PulledTree | null | undefined;
+  /** The build's own secret rules, for the scan of a doctrine skip's write. */
+  readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
   /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
   readonly burden?: { readonly rubric: BurdenRubric; readonly crossing: () => Promise<Crossed> } | undefined;
   /** The doctrine file and its read (null: no file). Absent: no doctrine, so every `doctrine:` skip is stale. */
@@ -185,6 +188,8 @@ export interface CheckInput {
   /** The ladder's read (null: no file, every class R1); with a floor gate, adds the `@door` row. Absent: no `@door` row (`gate ci`). */
   readonly ladder?: { readonly read: () => DoorLadder | null } | undefined;
   readonly applyModes?: boolean | undefined;
+  /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+  readonly profile?: string | undefined;
   /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
   readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
   readonly readOnly?: true | undefined;
@@ -202,6 +207,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
       }
@@ -559,7 +566,9 @@ export async function judgeReports(c: Checking, latest: Latest, reports: Readonl
         return { failed: { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` } };
       }
     }
-    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
+    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.head?.landing, [{ vocabulary: e.report.reviewer.vocabulary.path, skill }]),
+    );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
     const fresh = await reviews.freshness({
@@ -837,7 +846,7 @@ function signoffForDoor(
  *   sign-off fail closed as `stale-head`);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
- *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   or if non-`thoughts/` paths changed, or a merge came, after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
  *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
  */
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
@@ -989,13 +998,13 @@ export function askMatchesPrContext(
 }
 
 /**
- * The open blocking asks bound to the issue, or to `targetPr`, by id in first-seen order. Every row
- * is kept only when its `binds` match the read and it is open and blocking, so a server that ignored
+ * The asks holding the gate (open and blocking, or held) bound to the issue, or to `targetPr`, by id
+ * in first-seen order. Every row is kept only when its `binds` match the read and it holds, so a server that ignored
  * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
  */
 async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
-  const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
-    const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
+  const read = async (q: { issue?: string; state: "open" | "held"; blocking?: true }): Promise<ReadonlyArray<AskRow>> => {
+    const rows = unwrap(await listAsks(ep, { ...q, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
       precondition(
         "asks-listing-truncated",
@@ -1005,9 +1014,10 @@ async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?
     }
     return rows;
   };
-  const live = (a: AskRow) => a.state === "open" && a.blocking;
-  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
-  if (targetPr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === targetPr));
+  const live = (a: AskRow) => a.state === "held" || (a.state === "open" && a.blocking);
+  const holding = async (q: { issue?: string }) => [...(await read({ ...q, state: "open", blocking: true })), ...(await read({ ...q, state: "held" }))].filter(live);
+  const rows = (await holding({ issue })).filter((a) => a.binds.issue === issue);
+  if (targetPr !== undefined) rows.push(...(await holding({})).filter((a) => a.binds.pr === targetPr));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
@@ -1054,6 +1064,7 @@ const CHECK_FIX =
   "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
+  "  A held ask (blocking or not) holds it until withdrawn: 'eris ask withdraw <id> --note <direction>'.\n" +
   "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
   "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
   "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
@@ -1063,13 +1074,21 @@ const CHECK_FIX =
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
   const pr = input.asks?.pr;
-  input.out(`@asks\t${open.length === 0 ? "clear" : "open"}\t${open.length}`);
+  const held = open.filter((a) => a.state === "held").length;
+  const state = held > 0 ? "held" : open.length === 0 ? "clear" : "open";
+  input.out(`@asks\t${state}\t${held > 0 ? held : open.length}`);
   // The id and question are the asker's text: quoted, so a newline cannot forge a failure-block line.
-  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.door}): ${JSON.stringify(a.question)}`);
+  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.state === "held" ? "held, " : ""}${a.door}): ${JSON.stringify(a.question)}`);
   if (input.asks?.json === true) {
-    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, binds: a.binds }));
-    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state: open.length === 0 ? "clear" : "open", open: view } }));
+    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, ...(a.state === "held" ? { state: a.state } : {}), binds: a.binds }));
+    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state, open: view } }));
   }
+}
+
+/** Whether a SKIPPED receipt stands on the posture alone: no mandate stamp, and no human or repo grant. */
+function skippedByDoctrine({ receipt: r, version }: Latest): boolean {
+  if (r.verdict !== "SKIPPED" || (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined)) return false;
+  return r.authorized === undefined ? version === "v1" : doctrineShaped(r.authorized);
 }
 
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
@@ -1179,7 +1198,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
     input.head?.repo === undefined
       ? Promise.resolve(input.cwd)
       : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
-  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
+  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled, extraSecretRules: input.extraSecretRules });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
   let holdRead: Promise<TierOneHold | null> | undefined;
   const holdOf = async (gate: string): Promise<TierOneHold | null> => {
@@ -1194,7 +1213,8 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const gates = owedHold?.kind === "crossed" ? [...input.gates, PLAN_REVIEW] : input.gates;
   if (owedHold?.kind === "unread") input.warn(`WARN ${PLAN_REVIEW}: whether this profile owes it is not checked: ${owedHold.why}`);
   for (const gate of gates) {
-    const mode = gateMode(posture?.policy, gate);
+    const source = modeSource(posture?.policy, gate, input.profile);
+    const mode = source?.mode ?? "on";
     if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
       input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
@@ -1208,8 +1228,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
       if (postureSkip) s = { status: "doctrine-stale", why: off };
       else if (s.status === "missing") s = { ...s, why: off };
     }
+    if (hold === null && posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
+      s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
+    }
     if (mode === "off" && hold === null && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
-      const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
+      const key = source?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
         input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off${idCol(undefined)}`);
@@ -1548,7 +1571,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (!res.ok) throw res.e;
     const open = filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: asksRepoVerified ? input.asks?.repo : undefined });
     emitAsks(input, open);
-    if (open.length > 0) failing.push(`open blocking ask(s): ${open.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ")}`);
+    const named = (rows: ReadonlyArray<AskRow>) => rows.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ");
+    const blocking = open.filter((a) => a.state !== "held");
+    const held = open.filter((a) => a.state === "held");
+    if (blocking.length > 0) failing.push(`open blocking ask(s): ${named(blocking)}`);
+    if (held.length > 0) failing.push(`held ask(s): ${named(held)}`);
   }
 
   if (failing.length > 0) {

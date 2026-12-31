@@ -18,7 +18,7 @@ import { ErisError, RateLimitedError } from "@sibylline-labs/hera/cli";
 export declare const ASK_SCHEMA = "ask@1";
 export declare const AskDoor: Schema.Literals<readonly ["one-way", "two-way"]>;
 export type AskDoor = typeof AskDoor.Type;
-export declare const AskState: Schema.Literals<readonly ["open", "answered", "withdrawn"]>;
+export declare const AskState: Schema.Literals<readonly ["open", "answered", "withdrawn", "held"]>;
 export type AskState = typeof AskState.Type;
 /** How an answer arrived. `timeout` is the doctrine's two-way fallback to `recommend`. */
 export declare const AnswerVia: Schema.Literals<readonly ["slack", "cli", "dash", "timeout"]>;
@@ -62,6 +62,14 @@ export declare const AskerHop: Schema.Struct<{
     readonly name: Schema.String;
 }>;
 export type AskerHop = typeof AskerHop.Type;
+/** An operator's rejection of every option: beside `answer`, which stays null. */
+export declare const AskHold: Schema.Struct<{
+    readonly by: Schema.String;
+    readonly at: Schema.String;
+    readonly via: Schema.Literals<readonly ["slack", "cli", "dash"]>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>;
+export type AskHold = typeof AskHold.Type;
 export declare const OneWayAsk: Schema.Struct<{
     readonly door: Schema.Literal<"one-way">;
     readonly answer: Schema.NullOr<Schema.Struct<{
@@ -93,7 +101,13 @@ export declare const OneWayAsk: Schema.Struct<{
         readonly name: Schema.String;
     }>>;
     readonly context_links: Schema.$Array<Schema.String>;
-    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn"]>;
+    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn", "held"]>;
+    readonly hold: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly by: Schema.String;
+        readonly at: Schema.String;
+        readonly via: Schema.Literals<readonly ["slack", "cli", "dash"]>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>>>;
     readonly created_at: Schema.String;
     readonly timeout_at: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly sign_url: Schema.optionalKey<Schema.String>;
@@ -130,7 +144,13 @@ export declare const TwoWayAsk: Schema.Struct<{
         readonly name: Schema.String;
     }>>;
     readonly context_links: Schema.$Array<Schema.String>;
-    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn"]>;
+    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn", "held"]>;
+    readonly hold: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly by: Schema.String;
+        readonly at: Schema.String;
+        readonly via: Schema.Literals<readonly ["slack", "cli", "dash"]>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>>>;
     readonly created_at: Schema.String;
     readonly timeout_at: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly sign_url: Schema.optionalKey<Schema.String>;
@@ -168,7 +188,13 @@ export declare const Ask: Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.String;
     }>>;
     readonly context_links: Schema.$Array<Schema.String>;
-    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn"]>;
+    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn", "held"]>;
+    readonly hold: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly by: Schema.String;
+        readonly at: Schema.String;
+        readonly via: Schema.Literals<readonly ["slack", "cli", "dash"]>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>>>;
     readonly created_at: Schema.String;
     readonly timeout_at: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly sign_url: Schema.optionalKey<Schema.String>;
@@ -204,7 +230,13 @@ export declare const Ask: Schema.Union<readonly [Schema.Struct<{
         readonly name: Schema.String;
     }>>;
     readonly context_links: Schema.$Array<Schema.String>;
-    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn"]>;
+    readonly state: Schema.Literals<readonly ["open", "answered", "withdrawn", "held"]>;
+    readonly hold: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly by: Schema.String;
+        readonly at: Schema.String;
+        readonly via: Schema.Literals<readonly ["slack", "cli", "dash"]>;
+        readonly reason: Schema.optionalKey<Schema.String>;
+    }>>>;
     readonly created_at: Schema.String;
     readonly timeout_at: Schema.optionalKey<Schema.NullOr<Schema.String>>;
     readonly sign_url: Schema.optionalKey<Schema.String>;
@@ -270,6 +302,7 @@ export declare const AskIssueMetrics: Schema.Struct<{
     readonly open: Schema.Number;
     readonly answered: Schema.Number;
     readonly withdrawn: Schema.Number;
+    readonly held: Schema.optionalKey<Schema.Number>;
     readonly via: Schema.Struct<{
         readonly slack: Schema.Number;
         readonly cli: Schema.Number;
@@ -290,6 +323,8 @@ export declare const AskCounters: Schema.Struct<{
     open: Schema.Number;
     answered: Schema.Number;
     withdrawn: Schema.Number;
+    /** Absent on a server that does not serve holds. */
+    held: Schema.optionalKey<Schema.Number>;
     via: Schema.Struct<{
         readonly slack: Schema.Number;
         readonly cli: Schema.Number;
@@ -313,6 +348,7 @@ export declare const AskMetrics: Schema.Struct<{
         readonly open: Schema.Number;
         readonly answered: Schema.Number;
         readonly withdrawn: Schema.Number;
+        readonly held: Schema.optionalKey<Schema.Number>;
         readonly via: Schema.Struct<{
             readonly slack: Schema.Number;
             readonly cli: Schema.Number;
@@ -332,6 +368,8 @@ export declare const AskMetrics: Schema.Struct<{
         open: Schema.Number;
         answered: Schema.Number;
         withdrawn: Schema.Number;
+        /** Absent on a server that does not serve holds. */
+        held: Schema.optionalKey<Schema.Number>;
         via: Schema.Struct<{
             readonly slack: Schema.Number;
             readonly cli: Schema.Number;
@@ -375,6 +413,13 @@ export declare function asksContractMismatch(what: string): ErisError;
 export declare function askNotFound(id: string): ErisError;
 /** The ask is no longer open: withdrawn, or (for withdraw) already answered. `state` is null when the store said only "not open" (409). */
 export declare function askClosed(id: string, state: string | null): ErisError;
+/** The operator held the ask, so the asker parks its work. Exit 4, a code `ErisError` cannot carry, so this is the block's fields. */
+export declare function askHeld(id: string, hold: AskHold | null): {
+    readonly slug: "ask-held";
+    readonly what: string;
+    readonly fix: string;
+    readonly docs: string;
+};
 /** A one-way ask is withdrawn (and answered) by a person, not a service (403 human_required). */
 export declare function askHumanRequired(id: string): ErisError;
 /** The asking session already holds its budget of open asks (409 ask_budget_exceeded). */

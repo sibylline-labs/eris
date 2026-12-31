@@ -59,13 +59,31 @@ export declare function repoName(raw: string): string;
 export declare function cloneRoot(env: Env, slug: string): string | null;
 /** The directory gate notes are committed under: a commit that changes only these stays bound to its head. */
 export declare const NOTE_PREFIX = "thoughts/";
+/** `sameCode`: unbound by something other than the change's code, which is the same outside `NOTE_PREFIX`. */
 export type CommitBound = {
     readonly bound: true;
 } | {
     readonly bound: false;
     readonly why: string;
+    readonly sameCode?: true;
 };
-/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
+export declare const FULL_SHA: RegExp;
+/**
+ * Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since and
+ * no merge between them. Both must be full 40-hex SHAs. An equal tree across a merge can mean the other
+ * side's work was thrown away (`-s ours`, a merge then reverted, a side commit that dropped it first), and
+ * nothing here knows which side is the base; `gateBoundToHead` (landing.ts) does.
+ */
 export declare function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound>;
+/** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. A path is its raw bytes as latin1, so two names that are not UTF-8 stay two. */
+export declare function netEntries(g: Git, top: string, from: string, to: string): Promise<Map<string, string> | null>;
+/** Every path some first-parent step from `from` to `to` changed, an edit later undone included, as `netEntries` spells paths; null when git failed. */
+export declare function steppedPaths(g: Git, top: string, from: string, to: string): Promise<string[] | null>;
+/** The one merge-base of `a` and `b`, or null when git fails or they have none or several. */
+export declare function soleMergeBase(g: Git, top: string, a: string, b: string): Promise<string | null>;
+/** `from`'s first-parent commits back to `stop`, each with its parents, newest first; null when git fails or `stop` is not on that chain. */
+export declare function firstParentsTo(g: Git, top: string, from: string, stop: string): Promise<string[][] | null>;
+/** Whether `merge`'s tree is git's clean merge of `first` and `second` (`merge-tree --write-tree`); any conflict or error is no. */
+export declare function isCleanMerge(g: Git, top: string, merge: string, first: string, second: string): Promise<boolean>;
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */
 export declare function shellQuote(s: string): string;

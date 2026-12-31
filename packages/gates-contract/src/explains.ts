@@ -192,6 +192,31 @@ export const gatesExplained = explained({
   lower: "Gates run lighter, later or not at all: issues move faster with less checked.",
   keys: GATE_EXPLAINS,
 });
+export const raisedModeMeanings = meant({
+  summary: "How strictly a gate runs, at least, on one work profile.",
+  values: {
+    on: "Runs in full on this profile.",
+    lite: "Runs at least with the lighter rubric on this profile.",
+    "once-at-end": "Is judged at least once on this profile, at the final gates.",
+  },
+  // `off` is what a gate no entry raises runs at, so an effect sentence can say which way it moved.
+  rank: ["off", "once-at-end", "lite", "on"],
+});
+/** One profile's raised gates, and the block of them: the same dials as `gates`, held to a profile. */
+export const profileGateModesExplained = explained({
+  summary: "The least strict mode each named gate may run at on this work profile.",
+  protects: "an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work.",
+  raise: "Gates run more fully on this profile, each adding its own review time to the issues on it.",
+  lower: "Gates on this profile fall back toward the posture's own mode.",
+  keys: GATE_EXPLAINS,
+});
+export const profileGatesExplained = explained({
+  summary: "Gates a posture runs more strictly on one work profile, by profile name then gate name; an entry only raises the mode the posture sets, never lowers it.",
+  protects: "an issue that escalated to a stricter profile still skipping a review the posture turns off for ordinary work.",
+  raise: "Issues on the named profile get more review; other profiles are unchanged.",
+  lower: "Issues on the named profile get only the review the posture's own gate modes ask for.",
+  unset: "loosest",
+});
 export const remediateTriggerMeanings = meant({
   summary: "A failing gate that launches a remediation round.",
   values: { "final-gates-fail": "The closing checks failed on the pull request.", "unlock-gate-fail": "A gate a surface's one-way unlock requires failed." },

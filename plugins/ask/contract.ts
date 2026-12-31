@@ -24,7 +24,7 @@ export const ASK_SCHEMA = "ask@1";
 export const AskDoor = Schema.Literals(["one-way", "two-way"]);
 export type AskDoor = typeof AskDoor.Type;
 
-export const AskState = Schema.Literals(["open", "answered", "withdrawn"]);
+export const AskState = Schema.Literals(["open", "answered", "withdrawn", "held"]);
 export type AskState = typeof AskState.Type;
 
 /** How an answer arrived. `timeout` is the doctrine's two-way fallback to `recommend`. */
@@ -75,6 +75,15 @@ export type AskBinds = typeof AskBinds.Type;
 export const AskerHop = Schema.Struct({ kind: Schema.String, name: Schema.String });
 export type AskerHop = typeof AskerHop.Type;
 
+/** An operator's rejection of every option: beside `answer`, which stays null. */
+export const AskHold = Schema.Struct({
+  by: Schema.String,
+  at: Schema.String,
+  via: OneWayAnswerVia,
+  reason: Schema.optionalKey(Schema.String),
+});
+export type AskHold = typeof AskHold.Type;
+
 const recordFields = {
   schema: Schema.Literal(ASK_SCHEMA),
   id: Schema.String,
@@ -88,6 +97,8 @@ const recordFields = {
   asker: Schema.Array(AskerHop),
   context_links: Schema.Array(Schema.String),
   state: AskState,
+  /** Set when the ask was held, and kept after its release. */
+  hold: Schema.optionalKey(Schema.NullOr(AskHold)),
   created_at: Schema.String,
   /** When the timeout job answers with `recommend`; absent on an older server's record. */
   timeout_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -190,6 +201,8 @@ const countersFields = {
   open: Schema.Number,
   answered: Schema.Number,
   withdrawn: Schema.Number,
+  /** Absent on a server that does not serve holds. */
+  held: Schema.optionalKey(Schema.Number),
   via: AskViaCounts,
   answer_ms: Schema.NullOr(AskAnswerMs),
 };
@@ -288,6 +301,16 @@ export function askClosed(id: string, state: string | null): ErisError {
     fix: state === "answered" ? `Read the answer: eris ask list --issue <KEY>` : "Raise a new ask if the question still stands: eris ask \"<question>\" --issue <KEY>",
     docs: docs("ask-closed"),
   });
+}
+
+/** The operator held the ask, so the asker parks its work. Exit 4, a code `ErisError` cannot carry, so this is the block's fields. */
+export function askHeld(id: string, hold: AskHold | null): { readonly slug: "ask-held"; readonly what: string; readonly fix: string; readonly docs: string } {
+  return {
+    slug: "ask-held",
+    what: `ask ${id} is held${hold === null ? "" : ` (rejected by ${hold.by} via ${hold.via})`}`,
+    fix: `Save your work and stop; read it with 'eris ask show ${id}'. A person releases it with 'eris ask withdraw ${id} --note <direction>'.`,
+    docs: docs("ask-held"),
+  };
 }
 
 /** A one-way ask is withdrawn (and answered) by a person, not a service (403 human_required). */
