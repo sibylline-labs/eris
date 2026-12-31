@@ -2285,7 +2285,7 @@ head nor a clean two-parent merge onto `--base`. Run from the PR's worktree or c
 (`gh pr checkout <N>`). Exit 3.
 
 `check --unlock merge` raises it too when the merge-base registry links external doors
-(`entrypoints:`) and the build supplies no door reader (`GateDefaults.changeImpact`), or a link names
+(`entrypoints:`) and the build supplies no door reader (`GateDefaults.changeImpact`) or reports a linked door twice, or a link names
 a door neither side of the change declares. A link nobody can check is never read as no link: fix
 the link, or run the build that reads the estate's doors
 ([GATE.md](GATE.md#doors-a-surface-links-entrypoints)). Exit 3.

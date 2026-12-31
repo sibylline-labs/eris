@@ -620,7 +620,7 @@ changed runtime file. Then:
   its own paths, so an announcement spends no budget on it;
 - a two-way merge gains no review bar: reach never widens the review trigger, and prints `not-needed` once
   the reached surface's lock reads open;
-- a build with no `changeImpact`, or a link no side of the change declares, refuses
+- a build with no `changeImpact`, a link no side of the change declares, or a linked door reported twice refuses
   ([`gate-unlock-unresolved`](ERRORS.md#gate-unlock-unresolved)).
 
 #### A reached surface whose files are all reviewed
@@ -635,13 +635,14 @@ surfaces stand for it when all of these hold:
 - each of those files is one a crossed surface of the merge-base registry matches. A file no surface registers, or
   only a surface the change itself adds, has no reviewer;
 - every surface that owns one of them passes the gate as `S` asks for it, `:<effort>` and `:clean` included;
-- no other surface's newest review left a blocking or major finding open on one of those files;
+- no review of another surface, however old, left a blocking or major finding open on one of those files. A later
+  clean report on that surface does not settle it; a report on `S` does. Only receipts for the same gate are read;
 - the change adds, removes or alters no door `S` links;
 - the change edits nothing any surface is judged by: the registry, a class list, a registered review skill, a
   `gates.yaml`, `.gates/jwks.json` or the root eris manifest.
 
 The gate then reads `pass` for `S`, followed by `@covered\t<gate>\t<S>\t<owner>[,<owner>...]`. Otherwise it stays
-`wrong-surface`, naming the first of these that failed. Only a review gate that eris judges by report can be
+`wrong-surface`, naming one of these that failed. Only a review gate that eris judges by report can be
 covered: `S`'s lock, `posture-check`, external reviews and an unlisted action are asked of `S` as before. Once a
 review has reported on `S`, later rounds owe one too, or an
 [earlier review standing](#re-reviewing-only-what-changed). An earlier round that may speak against `S` counts as

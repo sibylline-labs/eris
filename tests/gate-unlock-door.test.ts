@@ -2131,6 +2131,12 @@ ${extra}${REVIEW_SKILLS}`;
     await refused(await loose.judge(looseReview, reachedThrough(LOGIN_TS)), `whether src/other.ts is behind ${BILL}`);
     const clear = await loose.judge(looseReview, doors({ id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
     expect({ rc: clear.rc, covered: covered(clear).length }).toEqual({ rc: 0, covered: 1 });
+    // Each door places every file, and what is behind any of them is behind the surface.
+    const whole = { id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] };
+    await refused(await loose.judge(looseReview, doors(whole, { id: REFUND, reaches: via, through: [LOGIN_TS] })), `whether review.md, src/other.ts is behind ${REFUND}`);
+    await refused(await loose.judge(looseReview, doors(whole, { id: REFUND, reaches: via, through: [LOGIN_TS, "src/other.ts"], clear: ["review.md"] })), "src/other.ts, behind a door billing links, belongs to no surface");
+    const torn = await loose.judge(looseReview, doors({ id: BILL, reaches: "srn:svc:shop (src/other.ts)", through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
+    await refused(torn, "src/other.ts is both behind");
     const twice = await loose.judge(looseReview, doors({ id: BILL, reaches: via, through: [LOGIN_TS, "src/other.ts"] }, { id: BILL, reaches: via, through: [LOGIN_TS], clear: ["src/other.ts", "review.md"] }, { id: REFUND }));
     expect({ rc: twice.rc, said: twice.stderr.includes(`more than once: ${BILL}`) }).toEqual({ rc: 3, said: true });
 
@@ -2158,10 +2164,10 @@ ${extra}${REVIEW_SKILLS}`;
     const high = await strict.judge([strict.review(strict.head, [strict.on(strict.head, "auth")])], reachedThrough(LOGIN_TS));
     expect({ rc: high.rc, covered: covered(high) }).toEqual({ rc: 0, covered: ["@covered\tadversarial-review:high\tbilling\tauth"] });
 
-    // Round 1 blocks on billing; round 2 reviews auth alone.
+    // Round 1 blocks on billing, over a file clear of the door; round 2 reviews auth alone.
     const r = reachedShop();
     const own = r.on(r.head, "billing");
-    const report = { ...own.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: LOGIN_TS, line: 1, status: "open" as const, evidence: "seen" }] };
+    const report = { ...own.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: "src/other.ts", line: 1, status: "open" as const, evidence: "seen" }] };
     const blocked = r.review(r.head, [r.on(r.head, "auth"), { ...own, report, sha256: reviewReportDigest(report, "") }], "BLOCKING");
     write(r.d, LOGIN_TS, "export const a = 3;\n");
     git(r.d, "commit", "-qam", "fix");
@@ -2198,7 +2204,7 @@ ${extra}${REVIEW_SKILLS}`;
     const web = `  web:\n    paths:\n      - src/web/**\n    class_taxonomy: thoughts/vocabulary/web.md\n`;
     const r = reachedShop({ extra: web }, (d) => write(d, "src/web/page.ts", "export const w = 1;\n"));
     const raised = r.on(r.head, "web");
-    const report = { ...raised.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: LOGIN_TS, line: 1, status: "open" as const, evidence: "seen" }] };
+    const report = { ...raised.report, findings: [{ id: "open-1", severity: "blocking" as const, class: "S1", file: `./${LOGIN_TS}`, line: 1, status: "open" as const, evidence: "seen" }] };
     const first = r.review(r.head, [r.on(r.head, "auth"), { ...raised, report, sha256: reviewReportDigest(report, "") }], "BLOCKING");
     git(r.d, "rm", "-q", "src/web/page.ts");
     git(r.d, "commit", "-qm", "drop web");
@@ -2206,9 +2212,24 @@ ${extra}${REVIEW_SKILLS}`;
     const dropped = await r.judge([first, r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
     expect({ rc: dropped.rc, covered: covered(dropped) }).toEqual({ rc: 3, covered: [] });
     expect(dropped.stderr).toContain(`has an open finding on ${LOGIN_TS}`);
-    // The surface that raised it has since passed.
-    const settled = await r.judge([first, r.review(at, [r.on(at, "auth"), r.on(at, "web")])], reachedThrough(LOGIN_TS));
-    expect({ rc: settled.rc, covered: covered(settled).length }).toEqual({ rc: 0, covered: 1 });
+    // Nor does a later clean report on that surface settle it, which nothing here judges as a review.
+    const quiet = { ...raised, report: { ...raised.report, effort: "low" as const, reviewer: { ...raised.report.reviewer, fresh_context: false } } };
+    const later = await r.judge([first, r.review(at, [{ ...quiet, sha256: reviewReportDigest(quiet.report, "") }]), r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: later.rc, covered: covered(later), said: later.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
+    const own = await r.judge([first, r.review(at, [r.on(at, "auth"), r.on(at, "billing")])], reachedThrough(LOGIN_TS));
+    expect({ rc: own.rc, covered: covered(own) }).toEqual({ rc: 0, covered: [] });
+
+    // A refutation is endorsed at the effort the reached surface asks for, whatever surface it was raised under.
+    const strict = reachedShop({ billing: "adversarial-review:high" });
+    const ghost = strict.on(strict.head, "ghost");
+    const refuted = { ...ghost.report, findings: [{ ...report.findings[0]!, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
+    const block = strict.review(strict.head, [{ ...ghost, report: refuted, sha256: reviewReportDigest(refuted, "") }, strict.on(strict.head, "auth")], "BLOCKING");
+    // The endorser carries the finding, as an endorsement must, in a review below the bar.
+    const second = { ...ghost, report: { ...refuted, effort: "low" as const } };
+    const lowReport = { ...second.report, reviewer: { ...second.report.reviewer, actor: "second@example.com" } };
+    const endorser = { ...strict.review(strict.head, [{ ...second, report: lowReport, sha256: reviewReportDigest(lowReport, "") }]), actor: "second@example.com" };
+    const settled = await strict.judge([block, endorser, strict.review(strict.head, [strict.on(strict.head, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: settled.rc, covered: covered(settled), said: settled.stderr.includes("the review of ghost recorded") }).toEqual({ rc: 3, covered: [], said: true });
   });
 
   // admits: integration: the lock and the gates that are not reviews of one surface are read per run, beside the review.

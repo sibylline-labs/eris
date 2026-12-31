@@ -1329,7 +1329,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
    * `gate` sets for it; or why they do not. A review is owed by the surface whose files changed, so it stands only
    * when the build places every changed file behind each reached door or clear of it, each one behind is a file of a
    * crossed merge-base surface, each surface that owns one passes `gate` as `name` asks it, and no other surface's
-   * newest review left a finding open on one.
+   * review left a finding open on one.
    */
   const coveredReview = async (name: string, gate: string): Promise<{ readonly owners: readonly string[]; readonly carried: readonly Extract<Carried, { readonly from: Latest }>[] } | { readonly why: string }> => {
     const altered = [...doorFacts.changed, ...doorFacts.added].filter((id) => linked.get(id) === name);
@@ -1341,6 +1341,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (reached.length === 0 || unlisted.length > 0) return { why: `this build does not list the changed files behind ${unlisted.join(", ") || name}` };
     for (const r of reached) {
       const placed = new Set([...(r.through ?? []), ...(r.clear ?? [])]);
+      const denied = (r.clear ?? []).find((p) => r.via.endsWith(`(${p})`));
+      if (denied !== undefined) return { why: `this build says ${denied} is both behind ${r.door} and clear of it` };
       const lost = changed.filter((p) => !placed.has(p));
       if (lost.length > 0) return { why: `this build does not say whether ${lost.slice(0, 3).join(", ")}${lost.length > 3 ? `, and ${lost.length - 3} more` : ""} is behind ${r.door}` };
     }
@@ -1357,19 +1359,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       if (judged.status !== "pass") return { why: `the review of ${owner} does not pass here: ${judged.status}${judged.why !== undefined ? `, ${judged.why}` : ""}` };
       if (judged.carried !== undefined) carried.push(judged.carried);
     }
-    // A surface's newest report speaks for it; an owner's was judged above. `carriedReview` has read the rest of each receipt.
-    const [gateName] = splitGate(gate);
-    const heard = new Set(owners.keys());
+    // An owner's review was judged above. Any other surface's finding stands however many reports follow it: none of those is judged here.
+    const [gateName, qualifier] = splitGate(gate);
+    const asked = GATE_REVIEW_EFFORTS[effortIndex(qualifier)];
     for (const from of gateHistory(input.issue, gateName, listing.receipts)) {
-      const reports = from.receipt.evidence.filter(isGateReviewReportEvidence);
       const a = from.receipt.artifact;
-      for (const { report } of reports.filter((e) => !heard.has(e.report.surface))) {
+      for (const { report } of from.receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => !owners.has(e.report.surface))) {
         if (a._tag !== "git" || a.commit === undefined) return { why: `the review recorded ${from.at} names no commit` };
-        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: a.commit.toLowerCase() }, effortOwed(report.surface, gateName, undefined)), from, report);
+        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: a.commit.toLowerCase() }, effortOwed(report.surface, gateName, asked)), from, report);
         const open = now.find((f) => behind.has(posix.normalize(f.file)));
         if (open !== undefined) return { why: `the review of ${report.surface} recorded ${from.at} has an open finding on ${posix.normalize(open.file)}` };
       }
-      for (const e of reports) heard.add(e.report.surface);
     }
     return { owners: [...owners.keys()].sort(), carried };
   };
