@@ -128,11 +128,12 @@ const REGISTRY = (extra = "") => `surfaces:
     change_budget: 2
 ${extra}${REVIEW_SKILLS}`;
 
-function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(d, "src/auth/login.ts", "export const a = 2;\n")) {
+function shop(registry = REGISTRY(), change: (d: string) => void = (d) => write(d, "src/auth/login.ts", "export const a = 2;\n"), standing: readonly string[] = []) {
   const d = realpathSync(mkdtempSync(join(sandbox, "repo-")));
   write(d, ".claude/surfaces.yml", registry);
   write(d, "src/auth/login.ts", "export const a = 1;\n");
   write(d, "src/other.ts", "x\n");
+  for (const file of standing) write(d, file, "x\n");
   git(d, "init", "-q", "-b", "main");
   git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
   git(d, "add", "-A");
@@ -2069,7 +2070,7 @@ ${extra}${REVIEW_SKILLS}`;
     const { d, head, base } = shop(registryOf(bars), (dir) => {
       write(dir, LOGIN_TS, "export const a = 2;\n");
       change(dir);
-    });
+    }, ["src/billing/kept.ts"]);
     const on = (commit: string, surface: string, effort: "low" | "high" = "high"): GateReviewReportEvidence =>
       reviewed({ actor: "op@example.com" }, { dir: d, base, head: commit, surface, effort }).evidence[0]!;
     const review = (commit: string, evidence: GateReviewReportEvidence[], verdict = "PASS") => bound("adversarial-review", commit, ISSUE, { verdict, evidence });
@@ -2225,16 +2226,23 @@ ${extra}${REVIEW_SKILLS}`;
     expect({ rc: middle.rc, covered: covered(middle), said: middle.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
 
     // A refutation is endorsed at the stricter of the two bars: the reached surface's, and that of the surface that raised it.
-    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high", file: string = LOGIN_TS) => {
+    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high", files: string | readonly string[] = LOGIN_TS, since?: (d: string) => void) => {
       const shopped = reachedShop({ billing, extra: `${web}    one_way_unlock:\n      merge: [${webBar}]\n` });
       const { head, on, review } = shopped;
       const by = on(head, raisedBy);
-      const refuted = { ...by.report, findings: [{ ...report.findings[0]!, file, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
+      const refuted = { ...by.report, findings: [files].flat().map((file, n) => ({ ...report.findings[0]!, id: `open-${n}`, file, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] })) };
       const evidence = (r: typeof refuted) => ({ ...by, report: r, sha256: reviewReportDigest(r, "") });
       const block = review(head, [evidence(refuted), on(head, "auth")], "BLOCKING");
       // The endorser carries the finding, as an endorsement must.
       const endorser = { ...review(head, [evidence({ ...refuted, effort, reviewer: { ...refuted.reviewer, actor: "second@example.com" } })]), actor: "second@example.com" };
-      const out = await shopped.judge([block, endorser, review(head, [on(head, "auth")])], reachedThrough(LOGIN_TS));
+      if (since !== undefined) {
+        since(shopped.d);
+        git(shopped.d, "add", "-A");
+        git(shopped.d, "commit", "-qm", "since");
+      }
+      const now = git(shopped.d, "rev-parse", "HEAD");
+      const list = doors({ id: BILL, reaches: `srn:svc:shop (${LOGIN_TS})`, through: [LOGIN_TS], clear: ["review.md", "src/new.ts", "src/other.ts"] }, { id: REFUND });
+      const out = await shopped.judge([block, endorser, review(now, [on(now, "auth")])], list);
       return [out.rc, covered(out).length, out.stderr.includes(`the review of ${raisedBy} recorded`)];
     };
     const [HIGH, LOW] = ["adversarial-review:high", "adversarial-review:low"];
@@ -2243,9 +2251,24 @@ ${extra}${REVIEW_SKILLS}`;
       expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "high")]).toEqual([billing, webBar, raisedBy, [0, 1, false]]);
     }
     expect((await endorsedAt(LOW, HIGH, "web", "low"))[0]).toBe(3);
+    // So is a finding on a file of the reached surface itself, which the change leaves as it was.
+    for (const raisedBy of ["web", "auth"]) {
+      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "low", "src/billing/kept.ts")]).toEqual([raisedBy, [3, 0, true]]);
+      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "high", "src/billing/kept.ts")]).toEqual([raisedBy, [0, 1, false]]);
+    }
     // A path the head no longer has may be the old name of a file behind the door, so it is held to the same bar.
-    expect(await endorsedAt(HIGH, LOW, "web", "low", "src/auth/old-login.ts")).toEqual([3, 0, true]);
-    expect(await endorsedAt(HIGH, LOW, "web", "high", "src/auth/old-login.ts")).toEqual([0, 1, false]);
+    const moved = (d: string) => (git(d, "rm", "-q", "src/other.ts"), write(d, LOGIN_TS, "export const a = 3;\n"));
+    const added = (d: string) => write(d, "src/new.ts", "y\n");
+    const kept = "review.md";
+    for (const [raisedBy, files, since] of [
+      ["web", "src/other.ts", moved],
+      ["auth", "src/other.ts", moved],
+      ["web", "src/new.ts", added],
+      ["web", [kept, "src/other.ts"], moved],
+    ] as const) {
+      expect([raisedBy, files, await endorsedAt(HIGH, LOW, raisedBy, "low", files, since)]).toEqual([raisedBy, files, [3, 0, true]]);
+      expect([raisedBy, files, await endorsedAt(HIGH, LOW, raisedBy, "high", files, since)]).toEqual([raisedBy, files, [0, 1, false]]);
+    }
   });
 
   // admits: integration: the lock and the gates that are not reviews of one surface are read per run, beside the review.

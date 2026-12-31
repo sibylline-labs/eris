@@ -1382,7 +1382,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         for (const f of now) {
           const at = `the review of ${report.surface} recorded ${from.at} has an open finding on`;
           if (!owners.has(report.surface) && behind.has(posix.normalize(f.file))) return { why: `${at} ${posix.normalize(f.file)}` };
-          // `carriedReview` asked this at the raising surface's own effort.
+          // `carriedReview` asked these two at the raising surface's own effort.
+          if (surfacePaths([baseRegistry, headRegistry], name, [posix.normalize(f.file)]).length > 0) return { why: `${at} ${posix.normalize(f.file)}` };
           const lost = await namesNoFile(g, top, f.file, [commit, head]);
           if (lost !== null) return { why: `${at} ${lost}` };
         }
