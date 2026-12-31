@@ -2253,7 +2253,7 @@ ${extra}${REVIEW_SKILLS}`;
     expect((await endorsedAt(LOW, HIGH, "web", "low"))[0]).toBe(3);
     // So is a finding on a file of the reached surface itself, which the change leaves as it was.
     for (const raisedBy of ["web", "auth"]) {
-      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "low", "src/billing/kept.ts")]).toEqual([raisedBy, [3, 0, true]]);
+      expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "low", "./src/billing/kept.ts")]).toEqual([raisedBy, [3, 0, true]]);
       expect([raisedBy, await endorsedAt(HIGH, LOW, raisedBy, "high", "src/billing/kept.ts")]).toEqual([raisedBy, [0, 1, false]]);
     }
     // A path the head no longer has may be the old name of a file behind the door, so it is held to the same bar.
