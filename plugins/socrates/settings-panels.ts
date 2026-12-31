@@ -167,7 +167,8 @@ Projects and teams are shown by Linear id; 'eris --output json socrates settings
 each project's id with its name.
 
 --output json prints {open_epics, labels: {state, missing}, projects: [{id, override: {id} | null}],
-unreadable_projects, policy_reset: {stored_rubric_version, current_rubric_version} | null}.
+unreadable_projects, policy_reset: {stored_rubric_version, current_rubric_version} | null,
+open_epic_items?, recent_auto_harmonized?}.
 
 Sign in first with 'eris login'.
 `;
@@ -459,15 +460,23 @@ export async function runDetail(args: string[], ctx: VerbContext, deps: Socrates
   });
   if (ctx.format === "json") return json(ctx, r);
   const overrides = r.projects.flatMap((p) => (p.override === null ? [] : [`  ${printable(p.id)} files on team ${printable(p.override.id)}`]));
+  const openItems = (r.open_epic_items ?? []).map(
+    (e) => `  ${printable(e.identifier)}  ${printable(e.project_name ?? e.project_id)}  ${e.open_children} open  ${e.url === null ? "-" : printable(e.url)}`,
+  );
+  const recentItems = (r.recent_auto_harmonized ?? []).map(
+    (item) => `  ${printable(item.entry_id)} (${printable(item.candidate_id)}) ${printable(item.title)} [${printable(item.project_name ?? item.project_id)}] (${printable(item.auto_harmonized_at)})`,
+  );
   const reset = r.policy_reset;
   ctx.stdout.write(
     [
       `open review Epics: ${r.open_epics}`,
+      ...openItems,
       `labels: ${r.labels.state ?? "not checked yet"}${r.labels.missing.length === 0 ? "" : `; missing: ${r.labels.missing.map(printable).join(", ")}`}`,
       `filing-team overrides: ${overrides.length} of ${r.projects.length} enrolled project(s)`,
       ...overrides,
       `unreadable projects: ${r.unreadable_projects.length === 0 ? "none" : `${r.unreadable_projects.map(printable).join(", ")} (the Linear app cannot see their team, so their docs are not written)`}`,
       reset === null ? "policy: fits the current rubric" : `policy: gates and threshold were reset to defaults: the stored policy (${printable(reset.stored_rubric_version)}) does not fit ${printable(reset.current_rubric_version)}; an org admin saves one with 'eris socrates settings policy' to clear this`,
+      ...(recentItems.length === 0 ? [] : [`recently auto-harmonized: ${recentItems.length}`, ...recentItems]),
     ].join("\n") + "\n",
   );
   return 0;

@@ -342,6 +342,30 @@ export const SOCRATES_READ_ROUTES = {
   project_teams: { method: "GET", path: "/v1/socrates/projects/{project_id}/teams" },
 } as const;
 
+/** One open review Epic returned on `GET /v1/socrates/settings/detail` when the server supports auto-harmonize overview. */
+export const SocratesOpenEpicItem = Schema.Struct({
+  id: Id,
+  identifier: nonBlank(64),
+  url: Schema.NullOr(Url),
+  project_id: Id,
+  project_name: Schema.NullOr(nonBlank(200)),
+  day: Schema.NullOr(nonBlank(32)),
+  open_children: NonNegativeInt,
+});
+export type SocratesOpenEpicItem = typeof SocratesOpenEpicItem.Type;
+
+/** One recently auto-harmonized entry returned on `GET /v1/socrates/settings/detail` for revert workflows. */
+export const SocratesRecentAutoHarmonized = Schema.Struct({
+  candidate_id: Id,
+  entry_id: nonBlank(64),
+  title: nonBlank(160),
+  doc_url: Schema.NullOr(Url),
+  project_id: Id,
+  project_name: Schema.NullOr(nonBlank(200)),
+  auto_harmonized_at: IsoDatetime,
+});
+export type SocratesRecentAutoHarmonized = typeof SocratesRecentAutoHarmonized.Type;
+
 /** `labels.missing` is each `<team id>/<slot>` the last label run could not create; `policy_reset` is
  *  set while the stored policy does not fit the current rubric and defaults apply in its place. */
 export const SocratesSettingsDetailResult = Schema.Struct({
@@ -350,6 +374,8 @@ export const SocratesSettingsDetailResult = Schema.Struct({
   projects: Schema.Array(Schema.Struct({ id: Id, override: Schema.NullOr(Schema.Struct({ id: Id })) })),
   unreadable_projects: Schema.Array(Id),
   policy_reset: Schema.NullOr(Schema.Struct({ stored_rubric_version: RubricVersion, current_rubric_version: RubricVersion })),
+  open_epic_items: Schema.optionalKey(Schema.Array(SocratesOpenEpicItem)),
+  recent_auto_harmonized: Schema.optionalKey(Schema.Array(SocratesRecentAutoHarmonized)),
 });
 export type SocratesSettingsDetailResult = typeof SocratesSettingsDetailResult.Type;
 export const SocratesSettingsDetailResponse = Schema.Union([SocratesSettingsDetailResult, SocratesProblem]);
@@ -423,6 +449,143 @@ export const SocratesScopeResult = Schema.Struct({
 export type SocratesScopeResult = typeof SocratesScopeResult.Type;
 export const SocratesScopeResponse = Schema.Union([SocratesScopeResult, SocratesProblem]);
 
+// --- auto-harmonize and revert ----------------------------------------------
+
+/**
+ * Three routes the gateway serves beside the v1 contract for opt-in exception-only auto-harmonize
+ * and entry revert, so none is in `SOCRATES_ROUTES` nor the golden file. Owned by the hosted
+ * Socrates service contract; this vendored copy mirrors its wire shapes and bounds.
+ */
+export const SOCRATES_HARMONIZE_ROUTES = {
+  settings_harmonize: { method: "PUT", path: "/v1/socrates/settings/harmonize" },
+  harmonize: { method: "POST", path: "/v1/socrates/harmonize" },
+  revert: { method: "POST", path: "/v1/socrates/revert" },
+} as const;
+
+export const HARMONIZE_VETO_HOURS_MIN = 1;
+export const HARMONIZE_VETO_HOURS_MAX = 168;
+export const HARMONIZE_VETO_HOURS_DEFAULT = 24;
+export const HARMONIZE_LIMIT_MAX = 50;
+export const HARMONIZE_EPIC_MAX_LENGTH = 128;
+export const HARMONIZE_ENTRY_ID_MAX_LENGTH = 64;
+export const HARMONIZE_REVERT_REASON_MAX_LENGTH = 500;
+
+const VetoWindowHours = Schema.Int.check(
+  Schema.isBetween(
+    { minimum: HARMONIZE_VETO_HOURS_MIN, maximum: HARMONIZE_VETO_HOURS_MAX },
+    { expected: `must be an integer between ${HARMONIZE_VETO_HOURS_MIN} and ${HARMONIZE_VETO_HOURS_MAX}` },
+  ),
+);
+
+const HarmonizeLimit = Schema.Int.check(
+  Schema.isBetween(
+    { minimum: 1, maximum: HARMONIZE_LIMIT_MAX },
+    { expected: `must be an integer between 1 and ${HARMONIZE_LIMIT_MAX}` },
+  ),
+);
+
+/** Per-org switches for end-condition durability rejection escalation channels. */
+export const SocratesEndConditionEscalation = Schema.Struct({
+  source_comment: Schema.Boolean,
+  exception_card: Schema.Boolean,
+  operator_ask: Schema.Boolean,
+});
+export type SocratesEndConditionEscalation = typeof SocratesEndConditionEscalation.Type;
+
+/** Per-org auto-harmonize and end-condition escalation settings. */
+export const SocratesHarmonizeSettings = Schema.Struct({
+  auto_harmonize: Schema.Boolean,
+  veto_window_hours: VetoWindowHours,
+  end_condition_escalation: SocratesEndConditionEscalation,
+});
+export type SocratesHarmonizeSettings = typeof SocratesHarmonizeSettings.Type;
+
+/** `PUT /v1/socrates/settings/harmonize` partial patch request; omitted keys keep stored values. */
+export const SocratesSettingsHarmonizeRequest = Schema.Struct({
+  schema_version: Version,
+  auto_harmonize: Schema.optionalKey(Schema.Boolean),
+  veto_window_hours: Schema.optionalKey(VetoWindowHours),
+  end_condition_escalation: Schema.optionalKey(
+    Schema.Struct({
+      source_comment: Schema.optionalKey(Schema.Boolean),
+      exception_card: Schema.optionalKey(Schema.Boolean),
+      operator_ask: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+});
+export type SocratesSettingsHarmonizeRequest = typeof SocratesSettingsHarmonizeRequest.Type;
+
+/** `PUT /v1/socrates/settings/harmonize` response receipt. */
+export const SocratesSettingsHarmonizeReceipt = Schema.Struct({
+  harmonize: SocratesHarmonizeSettings,
+  contract_version: Version,
+});
+export type SocratesSettingsHarmonizeReceipt = typeof SocratesSettingsHarmonizeReceipt.Type;
+export const SocratesSettingsHarmonizeResponse = Schema.Union([SocratesSettingsHarmonizeReceipt, SocratesProblem]);
+
+/** `POST /v1/socrates/harmonize` request body. */
+export const SocratesHarmonizeRequest = Schema.Struct({
+  schema_version: Version,
+  epic: Schema.optionalKey(nonBlank(HARMONIZE_EPIC_MAX_LENGTH)),
+  force: Schema.optionalKey(Schema.Boolean),
+  filter_nfr_conflicts: Schema.optionalKey(Schema.Boolean),
+  limit: Schema.optionalKey(HarmonizeLimit),
+});
+export type SocratesHarmonizeRequest = typeof SocratesHarmonizeRequest.Type;
+
+/** One entry auto-applied during a harmonize run. */
+export const SocratesHarmonizedEntry = Schema.Struct({
+  candidate_id: Id,
+  entry_id: nonBlank(HARMONIZE_ENTRY_ID_MAX_LENGTH),
+  issue_identifier: Schema.NullOr(nonBlank(64)),
+  doc_url: Schema.NullOr(Url),
+});
+export type SocratesHarmonizedEntry = typeof SocratesHarmonizedEntry.Type;
+
+/** `POST /v1/socrates/harmonize` response body. */
+export const SocratesHarmonizeResult = Schema.Struct({
+  epics_scanned: NonNegativeInt,
+  epics_closed: NonNegativeInt,
+  zombie_epics_reconciled: NonNegativeInt,
+  auto_applied: NonNegativeInt,
+  human_applied: NonNegativeInt,
+  human_rejected: NonNegativeInt,
+  exceptions_carried: NonNegativeInt,
+  judgements_queued: NonNegativeInt,
+  nfr_checks_queued: NonNegativeInt,
+  entries: Schema.Array(SocratesHarmonizedEntry),
+  contract_version: Version,
+});
+export type SocratesHarmonizeResult = typeof SocratesHarmonizeResult.Type;
+export const SocratesHarmonizeResponse = Schema.Union([SocratesHarmonizeResult, SocratesProblem]);
+
+/** `POST /v1/socrates/revert` request body: requires either `candidate_id` or `entry_id`. */
+export const SocratesRevertRequest = Schema.Struct({
+  schema_version: Version,
+  candidate_id: Schema.optionalKey(Id),
+  entry_id: Schema.optionalKey(nonBlank(HARMONIZE_ENTRY_ID_MAX_LENGTH)),
+  reason: Schema.optionalKey(nonBlank(HARMONIZE_REVERT_REASON_MAX_LENGTH)),
+}).check(
+  Schema.makeFilter((r) => r.candidate_id !== undefined || r.entry_id !== undefined, {
+    expected: "either candidate_id or entry_id",
+  }),
+);
+export type SocratesRevertRequest = typeof SocratesRevertRequest.Type;
+
+export const SocratesRevertStatus = Schema.Literals(["reverted", "already_reverted"]);
+
+/** `POST /v1/socrates/revert` response body. */
+export const SocratesRevertResult = Schema.Struct({
+  candidate_id: Id,
+  entry_id: nonBlank(HARMONIZE_ENTRY_ID_MAX_LENGTH),
+  doc_id: Id,
+  doc_url: Schema.NullOr(Url),
+  status: SocratesRevertStatus,
+  contract_version: Version,
+});
+export type SocratesRevertResult = typeof SocratesRevertResult.Type;
+export const SocratesRevertResponse = Schema.Union([SocratesRevertResult, SocratesProblem]);
+
 const Rate = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).check(Schema.isLessThanOrEqualTo(1));
 
 export const SocratesSettingsResult = Schema.Struct({
@@ -453,6 +616,7 @@ export const SocratesSettingsResult = Schema.Struct({
     reject_rate: Schema.NullOr(Rate),
     classifications: Schema.Struct({ total: NonNegativeInt, passed: NonNegativeInt, failed: NonNegativeInt, overridden: NonNegativeInt, overrides: NonNegativeInt }),
   }),
+  harmonize: Schema.optionalKey(SocratesHarmonizeSettings),
   contract_version: Version,
 });
 export type SocratesSettingsResult = typeof SocratesSettingsResult.Type;

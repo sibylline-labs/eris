@@ -60,7 +60,40 @@ export default definePlugin({
       usage: "<epic> [--amend <child>=<path>]...",
       flags: [{ name: "--amend", takesValue: true, repeatable: true, valueName: "child>=<path", summary: "Edit a Done child from a JSON file before it is written" }],
     },
-    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, enrolment, assets, health, usage, Canon, team)" },
+    "socrates harmonize": {
+      summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)",
+      json: true,
+      usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]",
+      flags: [
+        { name: "--epic", takesValue: true, valueName: "id", summary: "Sweep only this review Epic (identifier or id)" },
+        { name: "--force", takesValue: false, summary: "Apply clean entries immediately without waiting for the veto window" },
+        { name: "--filter-nfr-conflicts", takesValue: false, summary: "Dismiss compliance-only NFR conflict cards during the sweep" },
+        { name: "--limit", takesValue: true, valueName: "n", summary: "Maximum open Epics to scan in an org-wide sweep (1-50)" },
+      ],
+    },
+    "socrates revert": {
+      summary: "Supersede a previously applied living-doc entry and post a revert receipt (an org admin's)",
+      json: true,
+      usage: "(--candidate <id> | --entry <id>) [--reason <text>]",
+      flags: [
+        { name: "--candidate", takesValue: true, valueName: "id", summary: "The candidate id to revert" },
+        { name: "--entry", takesValue: true, valueName: "id", summary: "The living-doc entry id to revert (pass --candidate if ambiguous)" },
+        { name: "--reason", takesValue: true, valueName: "text", summary: "Optional reason recorded on the superseded entry (<= 500 chars)" },
+      ],
+    },
+    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, harmonize, enrolment, assets, health, usage, Canon, team)" },
+    "socrates settings harmonize": {
+      summary: "Show or change opt-in auto-harmonize and end-condition escalation settings (an org admin's)",
+      json: true,
+      usage: "[--auto on|off] [--veto-hours <n>] [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]",
+      flags: [
+        { name: "--auto", takesValue: true, valueName: "on|off", summary: "Turn nightly exception-only auto-harmonize on or off" },
+        { name: "--veto-hours", takesValue: true, valueName: "n", summary: "Hours a review Epic waits before clean entries auto-apply (1-168)" },
+        { name: "--source-comment", takesValue: true, valueName: "on|off", summary: "Comment on the source issue on an end-condition rejection" },
+        { name: "--exception-card", takesValue: true, valueName: "on|off", summary: "File a needs-input Exception sub-issue on an end-condition rejection" },
+        { name: "--operator-ask", takesValue: true, valueName: "on|off", summary: "Raise an Operator Ask on an end-condition rejection" },
+      ],
+    },
     "socrates settings team": {
       summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)",
       json: true,
@@ -215,10 +248,19 @@ export default definePlugin({
                                             policy_hash?, repo_policy?, meta: {_links: {override?}}}
   eris socrates resolve                    {epic, outcome, applied, carried_over, carry_over_epic?,
                                             amended?, reporting, contract_version}
+  eris socrates harmonize                  {epics_scanned, epics_closed, zombie_epics_reconciled,
+                                            auto_applied, human_applied, human_rejected,
+                                            exceptions_carried, judgements_queued, nfr_checks_queued,
+                                            entries: [{candidate_id, entry_id, issue_identifier,
+                                            doc_url}], contract_version}
+  eris socrates revert                     {candidate_id, entry_id, doc_id, doc_url, status,
+                                            contract_version}
   eris socrates consult                    {docs: [{doc, title, url, markdown, fetched_at,
                                             contract_version}], unavailable: [{doc, status, code,
                                             detail, settings?}], contract_version}
   eris socrates export-review              {criteria: [{name, instructions}], omitted}
+  eris socrates settings harmonize         {harmonize: {auto_harmonize, veto_window_hours,
+                                            end_condition_escalation} | null, contract_version}
   eris socrates settings team              {project, override: {id, key}?, filing_team: {id, key,
                                             source}, contract_version}
   eris socrates settings policy            {policy: {rubric_version, version, source, policy_hash, policy,
