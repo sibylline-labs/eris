@@ -2219,17 +2219,30 @@ ${extra}${REVIEW_SKILLS}`;
     const own = await r.judge([first, r.review(at, [r.on(at, "auth"), r.on(at, "billing")])], reachedThrough(LOGIN_TS));
     expect({ rc: own.rc, covered: covered(own) }).toEqual({ rc: 0, covered: [] });
 
-    // A refutation is endorsed at the effort the reached surface asks for, whatever surface it was raised under.
-    const strict = reachedShop({ billing: "adversarial-review:high" });
-    const ghost = strict.on(strict.head, "ghost");
-    const refuted = { ...ghost.report, findings: [{ ...report.findings[0]!, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
-    const block = strict.review(strict.head, [{ ...ghost, report: refuted, sha256: reviewReportDigest(refuted, "") }, strict.on(strict.head, "auth")], "BLOCKING");
-    // The endorser carries the finding, as an endorsement must, in a review below the bar.
-    const second = { ...ghost, report: { ...refuted, effort: "low" as const } };
-    const lowReport = { ...second.report, reviewer: { ...second.report.reviewer, actor: "second@example.com" } };
-    const endorser = { ...strict.review(strict.head, [{ ...second, report: lowReport, sha256: reviewReportDigest(lowReport, "") }]), actor: "second@example.com" };
-    const settled = await strict.judge([block, endorser, strict.review(strict.head, [strict.on(strict.head, "auth")])], reachedThrough(LOGIN_TS));
-    expect({ rc: settled.rc, covered: covered(settled), said: settled.stderr.includes("the review of ghost recorded") }).toEqual({ rc: 3, covered: [], said: true });
+    // A finding counts on a passing receipt too, in any round, and behind another report on it.
+    const buried = r.review(at, [r.on(at, "ghost"), { ...raised, report, sha256: reviewReportDigest(report, "") }]);
+    const middle = await r.judge([r.review(at, [r.on(at, "auth")]), buried, r.review(at, [r.on(at, "auth")])], reachedThrough(LOGIN_TS));
+    expect({ rc: middle.rc, covered: covered(middle), said: middle.stderr.includes("the review of web recorded") }).toEqual({ rc: 3, covered: [], said: true });
+
+    // A refutation is endorsed at the stricter of the two bars: the reached surface's, and that of the surface that raised it.
+    const endorsedAt = async (billing: string, webBar: string, raisedBy: string, effort: "low" | "high") => {
+      const shopped = reachedShop({ billing, extra: `${web}    one_way_unlock:\n      merge: [${webBar}]\n` });
+      const { head, on, review } = shopped;
+      const by = on(head, raisedBy);
+      const refuted = { ...by.report, findings: [{ ...report.findings[0]!, status: "refuted" as const, raised_by: "op@example.com", refuted_by: "op@example.com", agreed_by: ["second@example.com"] }] };
+      const evidence = (r: typeof refuted) => ({ ...by, report: r, sha256: reviewReportDigest(r, "") });
+      const block = review(head, [evidence(refuted), on(head, "auth")], "BLOCKING");
+      // The endorser carries the finding, as an endorsement must.
+      const endorser = { ...review(head, [evidence({ ...refuted, effort, reviewer: { ...refuted.reviewer, actor: "second@example.com" } })]), actor: "second@example.com" };
+      const out = await shopped.judge([block, endorser, review(head, [on(head, "auth")])], reachedThrough(LOGIN_TS));
+      return [out.rc, covered(out).length, out.stderr.includes(`the review of ${raisedBy} recorded`)];
+    };
+    const [HIGH, LOW] = ["adversarial-review:high", "adversarial-review:low"];
+    for (const [billing, webBar, raisedBy] of [[HIGH, LOW, "ghost"], [HIGH, LOW, "web"], [HIGH, "posture-check", "web"]] as const) {
+      expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "low")]).toEqual([billing, webBar, raisedBy, [3, 0, true]]);
+      expect([billing, webBar, raisedBy, await endorsedAt(billing, webBar, raisedBy, "high")]).toEqual([billing, webBar, raisedBy, [0, 1, false]]);
+    }
+    expect((await endorsedAt(LOW, HIGH, "web", "low"))[0]).toBe(3);
   });
 
   // admits: integration: the lock and the gates that are not reviews of one surface are read per run, beside the review.

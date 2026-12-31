@@ -1361,12 +1361,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     // An owner's review was judged above. Any other surface's finding stands however many reports follow it: none of those is judged here.
     const [gateName, qualifier] = splitGate(gate);
-    const asked = GATE_REVIEW_EFFORTS[effortIndex(qualifier)];
+    /** The stricter of what `name` asks and what the bar of the surface that raised the finding asks. */
+    const asked = (raisedBy: string) => GATE_REVIEW_EFFORTS[Math.max(effortIndex(qualifier), effortIndex(effortOwed(raisedBy, gateName, undefined)))];
     for (const from of gateHistory(input.issue, gateName, listing.receipts)) {
       const a = from.receipt.artifact;
       for (const { report } of from.receipt.evidence.filter(isGateReviewReportEvidence).filter((e) => !owners.has(e.report.surface))) {
         if (a._tag !== "git" || a.commit === undefined) return { why: `the review recorded ${from.at} names no commit` };
-        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: a.commit.toLowerCase() }, effortOwed(report.surface, gateName, asked)), from, report);
+        const { now } = await openFindings(judgeOn(input.issue, { ...atHead, headSha: a.commit.toLowerCase() }, asked(report.surface)), from, report);
         const open = now.find((f) => behind.has(posix.normalize(f.file)));
         if (open !== undefined) return { why: `the review of ${report.surface} recorded ${from.at} has an open finding on ${posix.normalize(open.file)}` };
       }

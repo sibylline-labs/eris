@@ -631,12 +631,14 @@ surfaces stand for it when all of these hold:
 
 - for each door of `S` the change reaches, the build places every changed file: behind the door
   (`ChangeDoor.through`: owned, bundled or configured by a service it reaches) or clear of it (`clear`). A changed
-  file in neither list refuses. `@reach` names only the first file, so it never proves this;
+  file in neither list refuses, and so does the one `@reach` names when it is listed as clear. `@reach` names only the first file, so it never proves this;
 - each of those files is one a crossed surface of the merge-base registry matches. A file no surface registers, or
   only a surface the change itself adds, has no reviewer;
 - every surface that owns one of them passes the gate as `S` asks for it, `:<effort>` and `:clean` included;
-- no review of another surface, however old, left a blocking or major finding open on one of those files. A later
-  clean report on that surface does not settle it; a report on `S` does. Only receipts for the same gate are read;
+- no review of a surface that owns none of those files, however old, left a blocking or major finding open on one. A
+  later clean report on that surface does not settle it; a report on `S` does, and so does a refutation endorsed at the
+  higher of the efforts the two bars ask for. An owner's earlier finding is settled by its passing review. Only
+  receipts for the same gate are read;
 - the change adds, removes or alters no door `S` links;
 - the change edits nothing any surface is judged by: the registry, a class list, a registered review skill, a
   `gates.yaml`, `.gates/jwks.json` or the root eris manifest.
