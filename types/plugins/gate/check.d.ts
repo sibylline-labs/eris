@@ -143,7 +143,7 @@ export interface Latest {
     readonly version: "v1" | "v2";
     readonly at: string;
     readonly id?: string | undefined;
-    /** The receipt's row in the issue's listing, which is its index in `issueReceipts`: it orders receipts the store gave one time. */
+    /** The receipt's row in the issue's listing: it orders receipts the store gave one time. Set only where `issueReceipts` is that listing in full. */
     readonly row?: number | undefined;
 }
 export interface Judged {

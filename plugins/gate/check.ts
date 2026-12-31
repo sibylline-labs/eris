@@ -235,7 +235,7 @@ export interface Latest {
   readonly version: "v1" | "v2";
   readonly at: string;
   readonly id?: string | undefined;
-  /** The receipt's row in the issue's listing, which is its index in `issueReceipts`: it orders receipts the store gave one time. */
+  /** The receipt's row in the issue's listing: it orders receipts the store gave one time. Set only where `issueReceipts` is that listing in full. */
   readonly row?: number | undefined;
 }
 
@@ -515,7 +515,7 @@ export async function openFindings(c: Checking, latest: Latest, report: GateRevi
     (repo === undefined || report.target.repo.toLowerCase() === repo.toLowerCase());
   const openBy = ({ known, ...rules }: Endorsement) => report.findings.filter((f) => countsOpen(f, report, known, rules));
   const recorded = parseTimestampNs(latest.at);
-  // By time, then row, as the latest receipt is picked. One that cannot be ordered is kept: an endorsement more can only leave a block unexplained.
+  // By time, then row, as the latest receipt is picked. One that cannot be ordered is kept, so a finding it settles does not explain the block.
   const earlier = (c.input.issueReceipts ?? []).filter((r, row) => {
     const at = parseTimestampNs(c.input.receiptAt?.get(r) ?? "");
     if (at === null || recorded === null) return true;

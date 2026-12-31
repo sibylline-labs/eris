@@ -113,7 +113,7 @@ import { baseGap, onDefaultBranch, originHost, readContained } from "./contained
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, type Git, isAncestor, isCleanMerge, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
-import { gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, unjudgedCrossing } from "./landing";
+import { gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
@@ -647,6 +647,7 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
  * no path its globs match on either registry side, not its vocabulary, not the registry, no door it links.
  * Paths are held on both ends of the change: `commit..head`, and the two merge-bases, since a merge that
  * takes in the base and drops its edits to the surface changes the pull request's diff and not the files.
+ * The review is then held to the history and the bar a receipt at the head is held to (`surfaceReviewGap`).
  */
 async function carriedReview(
   surface: Pick<MatchedSurface, "name" | "class_taxonomy">,
@@ -658,6 +659,8 @@ async function carriedReview(
     readonly tip: string;
     readonly head: string;
     readonly registry: string;
+    /** The verified branch the change lands on, without which no merge is read past. */
+    readonly landing: Landing | undefined;
     readonly sides: ReadonlyArray<SurfacesFile | null>;
     /** Judges a receipt's reports on `source` as of `commit`, by the rules a report at the head is held to: the effort is the one that surface's own bar asks for. */
     readonly judging: (commit: string, source: string) => Checking;
@@ -720,6 +723,13 @@ async function carriedReview(
     }
     const door = await on.doorGap(commit, forkThen !== forkNow);
     if (door !== null) return { why: door };
+    const gap = await surfaceReviewGap(g, top, commit, head, {
+      landing: on.landing,
+      registry: on.registry,
+      by: judgedBy({ evidence: own }),
+      ofSurface: (paths) => [...new Set(surfacePaths(sides, name, paths))],
+    });
+    if (gap !== null) return { why: `${at} is at ${commit.slice(0, 12)}, and ${gap}` };
     return { from, commit };
   }
   return { why: `no earlier review names ${name}` };
@@ -1282,6 +1292,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           tip,
           head,
           registry: input.registry,
+          landing,
           sides: [baseRegistry, headRegistry],
           judging: (commit, source) =>
             judgeOn(

@@ -55,6 +55,22 @@ export declare const judgedBy: (receipt: Pick<GateReceipt, "evidence">) => Judge
  */
 export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined, by?: readonly JudgedBy[]): Promise<CommitBound>;
 /**
+ * Why a review of one surface, recorded at `commit`, no longer answers for it at `head`, or null when it does.
+ * The caller has shown that the surface's own files and doors are as they were; this holds the rest of what
+ * `gateBoundToHead` holds, for a history in which other code did change:
+ *
+ *   history   a merge since is read past only into a verified target (`landing`), and only of its own commits.
+ *             It need not be git's clean merge: like any other commit since, it may change code off the surface;
+ *   the bar   neither the target, once merged, nor any commit of the branch touched what the review was judged by,
+ *             even to put it back, nor did the target touch a file of the surface that the change edits.
+ */
+export declare function surfaceReviewGap(g: Git, top: string, commit: string, head: string, at: {
+    readonly landing: Landing | undefined;
+    readonly registry: string;
+    readonly by: readonly JudgedBy[];
+    readonly ofSurface: (paths: readonly string[]) => readonly string[];
+}): Promise<string | null>;
+/**
  * Why a receipt recorded at `commit` was not judged against all the head is held to, or null when it was.
  * The bar is read at `fork`, the merge-base of the target's tip and the checkout, which in CI's merge checkout
  * is newer than the one the branch was cut from: a surface, class list or door link registered since then is

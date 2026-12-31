@@ -640,7 +640,8 @@ bound to the head and carries a report for some surface but none for `S`, `S` ma
 The newest earlier receipt with a report for `S` decides. A newer one without is passed over only when it is
 known to say nothing against `S`: its evidence verifies, each open `blocking`/`major` finding it holds names a
 file, at the commit it reviewed and at the head, that `S` does not match, and a `BLOCKING` one holds a finding in
-another surface's report that was open when it was recorded. A `refuted` finding with a valid endorsement
+another surface's report that was open when it was recorded (at one store time, the listing's order decides which
+came first). A `refuted` finding with a valid endorsement
 ([Review reports](#review-reports)) is not open, unless an ordinary review would refuse its report for the reviewer,
 recorder, skill or repository. The effort an endorser's own review needs is
 the one the bar of the report's surface asks for, not `S`'s. A `BLOCKING` receipt with no report, or a finding whose `file` names no such file (an
@@ -652,14 +653,19 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
 - its artifact and evidence verify, and every report it carries for `S` passes at `C`, under the same checks a
   report at the head meets, the bar's `:<effort>` included. A `BLOCKING` receipt can stand for `S` when a
   finding on another surface is what blocked it; under `:clean` only a `PASS` can;
-- `C` is in the head's history;
+- `C` is on the head's first-parent history;
 - `git diff C..<head>` touches no path `S` matches (in the merge-base registry or the head's), nor `S`'s
   vocabulary, nor the registry;
 - neither does the diff between the two commits where `C` and the head left the base. A base change to `S` that
   a merge brings in, or drops, needs a new review of `S`;
 - no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered
   between `C` and the head, and a surface that links one needs a new review once a merge moves where the change
-  left the base. A door that cannot be compared does not stand.
+  left the base. A door that cannot be compared does not stand;
+- no commit since `C` edits what the review was judged by, even to put it back: the registry, any class list, the
+  review skill its report names, a `gates.yaml`, `.gates/jwks.json` or the root eris manifest;
+- each merge since `C` is a two-parent merge of a commit on the verified target's first-parent chain
+  ([Merges of the base](#merges-of-the-base)), and no commit on the target since, up to its tip, touched that bar or a
+  file of `S` the change edits. So under `--unlock merge` without `--pr`, `deploy` and `effect`, no merge is read past.
 
 Each surface that rests on an earlier review prints
 `@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that
