@@ -530,7 +530,14 @@ A plain-word name (letters only, not all upper-case) whose only governed words
 are `SEED`, `SESSION`, `COOKIE` or `AUTH`, as in prose such as
 `authorized: /pls`, needs a secret-shaped unquoted value as well: 16+
 characters, or 8+ with a digit, not counting any `«redacted:…»` marker inside
-it (so redacting already-redacted text changes nothing).
+it (so redacting already-redacted text changes nothing). `author`, `authored-by`
+and `authority`, alone or after `co-`, are not `AUTH` names; `authorization`,
+`AUTHOR_KEY` and `MINT_AUTHORITY` are.
+
+An unquoted value ends at whitespace, except a recovery phrase: after a name with
+`MNEMONIC` or `SEED`, 12 or more words in a row of 3 to 8 letters are one value.
+Punctuation, a blank line, a shorter or longer word, or `the`, `and` or `for`
+ends the run, which keeps prose after `seed:` readable.
 
 Two things around an assignment are kept as written. The backtick that closes a
 Markdown code span opened before the name stays, so `` `API_KEY=…` `` still

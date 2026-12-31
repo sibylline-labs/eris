@@ -227,8 +227,22 @@
  * assignment inside it (`auth:token=…`, `?auth=ok&token=…`) is still found.
  * What ships under such a word-name: a digit-free value of up to 15
  * characters, or one of up to 7 with a digit (`session: hunter`,
- * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
- * unquoted value stops at whitespace, so the words after it shipped already).
+ * `seed: 1234567`).
+ *
+ * AUTHOR NAMES: `author`, `authored-by` and `authority`, alone or after `co-`, name
+ * a person or an issuer, so `AUTH` does not govern them (`isAuthor`). The
+ * exemption is the whole identifier: `MINT_AUTHORITY` holds a signing key, and
+ * `AUTHOR_KEY`, `authorized` and `Authorization` stay governed too. An assignment
+ * inside such a value is still redacted, and so is a value with text glued after
+ * a marker, which may be the tail of a secret.
+ *
+ * RECOVERY PHRASES: an unquoted value ends at whitespace, so it is one word of a
+ * wallet's 12 to 24. After a name holding MNEMONIC or SEED, `phraseRanges` takes
+ * a run of 12 or more words of 3 to 8 letters as one value, the shape of every
+ * word in the English BIP39 list. It has no upper bound (LONG RUNS). It is a
+ * scan of its own, joined to the others' ranges, so it can only hide more. What
+ * keeps prose out: a shorter or longer word, any punctuation and a blank line
+ * end the run, and so do `the`, `and` and `for`, which the list does not hold.
  *
  * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value, an
  * `auth-header` credential and a `conn-string` host all run to whitespace, so
@@ -573,6 +587,11 @@ const AUTHORIZATION = "authorization";
 const GOVERNED_WORD =
   "(?:SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]KEY|API[_-]KEY|CREDENTIAL|ACCESS[_-]KEY|CLIENT[_-]SECRET|MNEMONIC|SEED|SESSION|COOKIE|AUTH)";
 const GOVERNED_NAME = `[A-Za-z0-9_-]{0,60}${GOVERNED_WORD}[A-Za-z0-9_-]{0,60}`;
+// Names that hold AUTH and no credential (file header, "AUTHOR NAMES").
+const AUTHOR_NAME = "(?:author|authored-by|authority)(?![A-Za-z0-9_-])";
+const AUTHOR_NAME_RE = new RegExp(`^(?:co-)?${AUTHOR_NAME}`, "i");
+// A marker right before a name took the start of it, so what is left is not the whole identifier.
+const CUT_NAME_RE = new RegExp(`»[${MARKS}]*-*$`);
 
 // The NAME side is TWO alternatives, not one pattern with an optional
 // quote — see file header, "JSON/QUOTED NAME MATCHING" for why a single
@@ -583,8 +602,8 @@ const GOVERNED_NAME = `[A-Za-z0-9_-]{0,60}${GOVERNED_WORD}[A-Za-z0-9_-]{0,60}`;
 // no ordinary prose produces around a bare identifier.
 const VALUE_BOUND = 20_000;
 const quotedValue = (max: number | ""): string => `"(?:[^"\\\\\\r\\n]|\\\\.){0,${max}}"|'(?:[^'\\\\\\r\\n]|\\\\.){0,${max}}'`;
-const assignmentRe = (valueGuard: string, ledValue = "", max: number | "" = VALUE_BOUND): RegExp => new RegExp(
-  `(?:(?<q>["'])(?<qname>${GOVERNED_NAME})\\k<q>|\\b(?<uname>${GOVERNED_NAME})\\b)` +
+const assignmentRe = (name: string, valueGuard: string, ledValue = "", max: number | "" = VALUE_BOUND): RegExp => new RegExp(
+  `(?:(?<q>["'])(?<qname>${name})\\k<q>|\\b(?<uname>${name})\\b)` +
     // The quoted exact-marker alternatives (not just a bare marker) are
     // what make this guard work with the quoted-value alternative
     // below: an EARLIER pass (sk-key, jwt, gcp-private-key, …) that fires
@@ -605,13 +624,26 @@ const assignmentRe = (valueGuard: string, ledValue = "", max: number | "" = VALU
 
 // Declines only a value that is exactly a marker; redacts one that runs on past it.
 const EXACT_MARKER_GUARD = `(?!(?:${MARKER}|"${MARKER}"|'${MARKER}')(?![^\\s,}\\]]))`;
-const ASSIGNMENT_RE = assignmentRe(EXACT_MARKER_GUARD);
-// The same, except a value that starts with a marker matches only its opening
-// quote and `«redacted:` (group `led`), so `assignmentRanges` can work out its
-// extent in code and keep scanning inside it.
-const ASSIGNMENT_LED_RE = assignmentRe(EXACT_MARKER_GUARD, `(?<led>['"]?«redacted:)|`);
-// The same as `ASSIGNMENT_RE` with no bound on the value, for a text longer than the bound.
-const ASSIGNMENT_LONG_RE = assignmentRe(EXACT_MARKER_GUARD, "", "");
+
+/** The patterns one scan for assignments runs, over the names it reads. */
+interface AssignmentScan {
+  bounded: RegExp;
+  /** The same, except a value that starts with a marker matches only its opening
+   *  quote and `«redacted:` (group `led`), so `assignmentRanges` can work out its
+   *  extent in code and keep scanning inside it. */
+  led: RegExp;
+  /** The same with no bound on the value, for a text longer than the bound. */
+  long: RegExp;
+}
+const assignmentScan = (name: string): AssignmentScan => ({
+  bounded: assignmentRe(name, EXACT_MARKER_GUARD),
+  led: assignmentRe(name, EXACT_MARKER_GUARD, `(?<led>['"]?«redacted:)|`),
+  long: assignmentRe(name, EXACT_MARKER_GUARD, "", ""),
+});
+const GOVERNED_SCAN = assignmentScan(GOVERNED_NAME);
+// Passes over an author name, so it reads the value after one as text. A `\b` also falls before the
+// hyphen of `co-author`, so the name is refused from there too.
+const PAST_AUTHORS_SCAN = assignmentScan(`(?!(?:(?:co)?-)?${AUTHOR_NAME})${GOVERNED_NAME}`);
 // An identifier too long for `GOVERNED_NAME`'s bounds, and what follows one that names a value. The
 // bare value needs only enough of its start to judge it: `valueEnd` finds where it ends.
 const LONG_NAME_RE = /[A-Za-z0-9_-]{61,}/g;
@@ -667,6 +699,21 @@ const KEPT_VALUE_RE = new RegExp(`^(?<q>["']?)(?:${MARKER}|${PLACEHOLDERS})\\k<q
 // What may follow a code span's closing backtick up to the value's end.
 const CLOSING_PUNCTUATION_RE = /^[.;:!?)>"'*_|]*$/;
 const VALUE_END_RE = /[\s,}\]]/;
+
+// A recovery phrase after its name (file header, "RECOVERY PHRASES"). Up to three characters of
+// punctuation may open it: a backtick, a YAML block's `|` or `>-`, a quote that its line does not close.
+// From the 13th word on, a word before an operator is the next assignment's name.
+const PHRASE_NAME_RE = /MNEMONIC|SEED/i;
+const IDENTIFIER_RE = /[A-Za-z0-9_-]+/g;
+const PHRASE_WORD = "(?!(?:the|and|for)(?![A-Za-z]))[A-Za-z]{3,8}(?![A-Za-z])";
+const PHRASE_GAP = "(?:[^\\S\\r\\n]+|[^\\S\\r\\n]*\\r?\\n[^\\S\\r\\n]*)";
+const PHRASE_RE = new RegExp(
+  `["']?\\s*[:=]\\s*(?:[^\\sA-Za-z0-9]{1,3}\\s+)?` +
+    `(?<phrase>[^\\sA-Za-z0-9]{0,3}${PHRASE_WORD}(?:${PHRASE_GAP}${PHRASE_WORD}){11}(?:${PHRASE_GAP}${PHRASE_WORD}(?!\\s*[:=]))*)`,
+  "iy",
+);
+// Text glued to a phrase that holds an operator.
+const PHRASE_TAIL_RE = /[^\s,}\]:=]*[:=]/y;
 
 /** Where, in a run a pass redacts, the backticks sit that close a code span
  *  opened before it by `fence` backticks, or -1. Only the first backticks of
@@ -819,6 +866,8 @@ interface Range {
   start: number;
   end: number;
   cls: RedactionClass | "rest";
+  /** An `assignment` value that ends at `end` whatever is glued after it. */
+  exact?: boolean;
 }
 
 /** Every JWT, whatever the length of its segments: three runs of token
@@ -879,6 +928,14 @@ function isDeclinedAuthHeader(text: string, m: { index: number }, groups: Assign
   return AUTH_DECLINED_RE.test(text);
 }
 
+/** True when the match is an author name and its value (file header, "AUTHOR
+ *  NAMES"). Text glued after a marker may be the tail of a secret, so a value
+ *  that holds any is not one. */
+function isAuthor(text: string, m: { index: number }, groups: AssignmentGroups): boolean {
+  if (groups.led !== undefined || !AUTHOR_NAME_RE.test(groups.uname ?? groups.qname ?? "")) return false;
+  return !MARKER_TAIL_RE.test(groups.value) && !CUT_NAME_RE.test(text.slice(Math.max(0, m.index - 12), m.index));
+}
+
 /** For each index, the first index at or after it that ends an unquoted value
  *  (whitespace, `,`, `}`, `]`), or `text.length`. */
 function unquotedValueEnds(text: string): Int32Array {
@@ -898,8 +955,8 @@ function unquotedValueEnds(text: string): Int32Array {
  * next assignment (`"authorization": "Basic …"`, `auth: '…'`). Redacting the
  * run as one value covers the first reading but swallows the second one's
  * name, so its value would ship. Declining it covers the second and ships the
- * tail. So when the plain scan (`ASSIGNMENT_RE`) meets such a value, a second
- * scan (`ASSIGNMENT_LED_RE`) records each marker-led value's full extent AND
+ * tail. So when the plain scan (`bounded`) meets such a value, a second
+ * scan (`led`) records each marker-led value's full extent AND
  * keeps scanning inside it, and `writeRanges` redacts the union of both scans'
  * values.
  *
@@ -907,9 +964,20 @@ function unquotedValueEnds(text: string): Int32Array {
  * a marker-led value's regex match stops after `«redacted:`; its unquoted
  * extent is a table lookup, and its quoted extent ends at the next matching
  * quote, so the extents cost O(n) in total.
+ *
+ * The value of an author name is left out, and the text is scanned again without
+ * those names, which finds an assignment inside such a value. The first scan still
+ * steps over the value: a name in it can take the text up to the next name as its
+ * own value, and what follows that next name would ship.
  */
 function assignmentRanges(text: string): Range[] {
+  const { ranges, authors } = scanAssignments(text, GOVERNED_SCAN);
+  return authors ? [...ranges, ...scanAssignments(text, PAST_AUTHORS_SCAN).ranges] : ranges;
+}
+
+function scanAssignments(text: string, scan: AssignmentScan): { ranges: Range[]; authors: boolean } {
   const ranges: Range[] = [];
+  let authors = false;
   const add = (start: number, end: number): void => void ranges.push({ start, end, cls: "assignment" });
   let markerLed = false;
   let ends: Int32Array | undefined;
@@ -919,7 +987,7 @@ function assignmentRanges(text: string): Range[] {
     ends ??= unquotedValueEnds(text);
     return ends[end];
   };
-  for (const re of text.length > VALUE_BOUND ? [ASSIGNMENT_RE, ASSIGNMENT_LONG_RE] : [ASSIGNMENT_RE]) {
+  for (const re of text.length > VALUE_BOUND ? [scan.bounded, scan.long] : [scan.bounded]) {
     re.lastIndex = 0;
     for (let m = re.exec(text); m !== null; m = re.exec(text)) {
       const groups = m.groups as unknown as AssignmentGroups;
@@ -932,7 +1000,8 @@ function assignmentRanges(text: string): Range[] {
       }
       MARKER_LED_RE.lastIndex = valueStart;
       if (MARKER_LED_RE.test(text)) markerLed = true;
-      add(valueStart, valueEnd(end));
+      if (isAuthor(text, m, groups)) authors = true;
+      else add(valueStart, valueEnd(end));
     }
   }
   for (const name of text.matchAll(LONG_NAME_RE)) {
@@ -947,21 +1016,22 @@ function assignmentRanges(text: string): Range[] {
   }
   if (markerLed) {
     const unquotedEnds = (ends ??= unquotedValueEnds(text));
-    ASSIGNMENT_LED_RE.lastIndex = 0;
-    for (let m = ASSIGNMENT_LED_RE.exec(text); m !== null; m = ASSIGNMENT_LED_RE.exec(text)) {
+    scan.led.lastIndex = 0;
+    for (let m = scan.led.exec(text); m !== null; m = scan.led.exec(text)) {
       const groups = m.groups as unknown as AssignmentGroups;
       if (isDeclinedAuthHeader(text, m, groups)) continue;
       const end = m.index + m[0].length;
       const valueStart = end - groups.value.length;
       if (isProseAssignment(groups)) {
-        ASSIGNMENT_LED_RE.lastIndex = valueStart;
+        scan.led.lastIndex = valueStart;
         continue;
       }
+      if (isAuthor(text, m, groups)) continue;
       if (groups.led === undefined) {
         add(valueStart, valueEnd(end));
         continue;
       }
-      // The extent ASSIGNMENT_RE's value alternatives would give it.
+      // The extent the plain scan's value alternatives would give it.
       QUOTED_VALUE_RE.lastIndex = valueStart;
       const extent = QUOTED_VALUE_RE.test(text)
         ? valueEnd(QUOTED_VALUE_RE.lastIndex)
@@ -969,7 +1039,24 @@ function assignmentRanges(text: string): Range[] {
       add(valueStart, extent);
     }
   }
-  return ranges;
+  return { ranges, authors };
+}
+
+/** The unquoted recovery phrases after a MNEMONIC or SEED name of any length. Text
+ *  glued to the last word goes with it, unless it could hold the next name. */
+function phraseRanges(text: string): Range[] {
+  const found: Range[] = [];
+  if (!PHRASE_NAME_RE.test(text)) return found;
+  for (const name of text.matchAll(IDENTIFIER_RE)) {
+    if (!PHRASE_NAME_RE.test(name[0])) continue;
+    PHRASE_RE.lastIndex = name.index + name[0].length;
+    const phrase = PHRASE_RE.exec(text)?.groups?.phrase;
+    if (phrase === undefined) continue;
+    const end = PHRASE_RE.lastIndex;
+    PHRASE_TAIL_RE.lastIndex = end;
+    found.push({ start: end - phrase.length, end, cls: "assignment", exact: PHRASE_TAIL_RE.test(text) });
+  }
+  return found;
 }
 
 /** Writes the pipeline's output: redacts the union of `ranges`, and writes back
@@ -1002,6 +1089,7 @@ function writeRanges(text: string, ranges: Range[], owed: readonly OwedBacktick[
     for (; i < ranges.length && ranges[i].start <= end; i++) {
       end = Math.max(end, ranges[i].end);
       classes.add(ranges[i].cls);
+      if (ranges[i].exact && ranges[i].end === end) continue;
       // A value runs to its end past any marker in it (file header, "MARKER GUARD").
       if (classes.has("assignment")) while (end < text.length && !VALUE_END_RE.test(text[end])) end++;
     }
@@ -1079,7 +1167,7 @@ function runPipeline(input: string, skip: ReadonlySet<RedactionClass>): { text: 
   // name verbatim); an unquoted match reconstructs `uname` alone.
   //
   // The rest of every long run is redacted here too (file header, "LONG RUNS").
-  text = writeRanges(text, [...longRuns(text, on), ...(on("assignment") ? assignmentRanges(text) : [])], owed, counts);
+  text = writeRanges(text, [...longRuns(text, on), ...(on("assignment") ? [...assignmentRanges(text), ...phraseRanges(text)] : [])], owed, counts);
 
   return { text, counts };
 }

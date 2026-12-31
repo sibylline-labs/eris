@@ -342,7 +342,9 @@ missing:
 | ratchet | a non-empty `ratchets:` list in `eris.yaml` ([GATE.md](GATE.md#ratchets)) |
 
 Only presence is read: whether a lint config turns on type-aware rules is not checked. The launch is
-never refused, since the loop that adds the missing parts is launched the same way.
+never refused, since the loop that adds the missing parts is launched the same way. A missing surface registry is
+held later instead: in a repo with a root manifest, `eris gate check` refuses a posture that turns `plan-review` off
+([GATE.md](GATE.md#reviews-a-posture-cannot-turn-off)).
 `eris tpm audit` reports the same list as `repo-bootstrap-incomplete` ([TPM.md](TPM.md#findings)).
 
 ## Rex
