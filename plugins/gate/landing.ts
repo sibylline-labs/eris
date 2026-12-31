@@ -12,6 +12,7 @@
  *               step of the target since the earlier merge-base touched one of those paths;
  *   the bar     no such step touched the registry, a vocabulary, a review skill, the gate policy or the
  *               root manifest, so nothing the change edits was reclassified;
+ *               The branch's own gate notes are held to the same: a class list may sit among them;
  *   doors       no registry links an external door. Which doors reached the change earlier cannot be
  *               read back, and any base file can be what makes one reach it.
  *
@@ -73,6 +74,12 @@ export function governancePaths(registry: string, sides: ReadonlyArray<SurfacesF
   return changed.filter((p) => files.has(p) || skills.some((s) => inSkillDir(p, s)));
 }
 
+/** Those of `paths` that say what a change is judged by: `governancePaths`, the gate policy and vocabularies `WIDER_PATH` names, and the root manifest. */
+function barPaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, paths: readonly string[]): string[] {
+  const governed = new Set(governancePaths(registry, sides, paths));
+  return paths.filter((p) => governed.has(p) || WIDER_PATH.test(p) || (MANIFEST_FILES as readonly string[]).includes(p));
+}
+
 /** `path`'s tree record (mode, blob) at `rev`, empty when absent; null when git failed. */
 async function recordAt(g: Git, top: string, rev: string, path: string): Promise<string | null> {
   const r = await run(g, top, ["ls-tree", "-z", rev, "--", posix.normalize(path)]);
@@ -110,31 +117,58 @@ async function carryGap(g: Git, top: string, lc: string, lh: string, at: Landing
   if (shared.length > 0) return `the target has since changed ${some(shared.map(utf8))}, which this change edits`;
 
   const sides = [await registryAt(g, top, forkThen, at.registry), await registryAt(g, top, lh, at.registry)];
-  const names = touched.map(utf8);
-  const governed = new Set(governancePaths(at.registry, sides, names));
-  const bar = names.filter((p) => governed.has(p) || WIDER_PATH.test(p) || (MANIFEST_FILES as readonly string[]).includes(p));
+  const bar = barPaths(at.registry, sides, touched.map(utf8));
   if (bar.length > 0) return `the target has since changed what it is judged by (${some(bar)})`;
   if (sides.some((r) => linkedDoors(r).size > 0)) return `${at.registry} links external doors, and which of them reached the change then is not known`;
   return null;
 }
 
 /**
+ * Why the branch's own commits since `lc` changed what a receipt there was judged by, or null when they did not.
+ * They change no code by then, but `NOTE_PREFIX` can hold a class list. A review report is checked against the
+ * class list at its own commit, so nothing downstream would see the edit.
+ */
+async function ownBarGap(g: Git, top: string, lc: string, lh: string, at: Landing): Promise<string | null> {
+  const since = await firstParentsTo(g, top, lh, lc);
+  if (since === null) return "git could not list the commits since";
+  const edited = new Set<string>();
+  for (const [sha, first, second] of since) {
+    if (second !== undefined) continue;
+    const paths = await changedBetween(g, top, first!, sha!);
+    if (paths === null) return `git could not read ${sha!.slice(0, 12)}`;
+    for (const p of paths) edited.add(p);
+  }
+  if (edited.size === 0) return null;
+  const sides = [];
+  for (const rev of [at.tip, lc, lh]) sides.push(await registryAt(g, top, rev, at.registry));
+  const bar = barPaths(at.registry, sides, [...edited]);
+  return bar.length === 0 ? null : `the branch has since changed what it is judged by (${some(bar)})`;
+}
+
+/**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since.
+ * across the merges of the base since. With a `landing`, such a gate's receipt is unbound either way once the
+ * branch has edited what it was judged by.
  */
 export async function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound> {
   const strict = await commitBoundToHead(g, top, commit, head);
-  if (strict.bound || landing === undefined || !MERGE_CARRIED_GATES.has(gate) || ![commit, head, landing.tip].every((s) => FULL_SHA.test(s))) return strict;
-  let gap: string | null | undefined;
+  if (landing === undefined || commit.toLowerCase() === head.toLowerCase() || !MERGE_CARRIED_GATES.has(gate) || ![commit, head].every((s) => FULL_SHA.test(s))) return strict;
+  if (!FULL_SHA.test(landing.tip)) return { bound: false, why: `the target's tip '${landing.tip.slice(0, 40)}' is not a full 40-hex commit sha` };
+  const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
+  const at = `recorded at ${commit.slice(0, 12)}`;
   try {
-    gap = await carryGap(g, top, commit.toLowerCase(), head.toLowerCase(), landing);
+    if (!strict.bound) {
+      const gap = await carryGap(g, top, lc, lh, landing);
+      if (gap === undefined) return strict;
+      if (gap !== null) return { ...strict, why: `${at}, before a merge of the base, and ${gap}` };
+    }
+    const gap = await ownBarGap(g, top, lc, lh, landing);
+    return gap === null ? { bound: true } : { bound: false, why: `${at}, and ${gap}`, sameCode: true };
   } catch (e) {
     if (!(e instanceof GateFailure)) throw e;
-    gap = e.failure.what;
+    return { ...strict, bound: false, why: `${at}, and ${e.failure.what}` };
   }
-  if (gap === undefined) return strict;
-  return gap === null ? { bound: true } : { ...strict, why: `recorded at ${commit.slice(0, 12)}, before a merge of the base, and ${gap}` };
 }
 
 /**

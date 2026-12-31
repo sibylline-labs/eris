@@ -59,7 +59,7 @@ export declare function repoName(raw: string): string;
 export declare function cloneRoot(env: Env, slug: string): string | null;
 /** The directory gate notes are committed under: a commit that changes only these stays bound to its head. */
 export declare const NOTE_PREFIX = "thoughts/";
-/** `sameCode`: unbound by a merge alone, over a tree that is the same outside `NOTE_PREFIX`. */
+/** `sameCode`: unbound by something other than the change's code, which is the same outside `NOTE_PREFIX`. */
 export type CommitBound = {
     readonly bound: true;
 } | {

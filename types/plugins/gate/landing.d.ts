@@ -12,6 +12,7 @@
  *               step of the target since the earlier merge-base touched one of those paths;
  *   the bar     no such step touched the registry, a vocabulary, a review skill, the gate policy or the
  *               root manifest, so nothing the change edits was reclassified;
+ *               The branch's own gate notes are held to the same: a class list may sit among them;
  *   doors       no registry links an external door. Which doors reached the change earlier cannot be
  *               read back, and any base file can be what makes one reach it.
  *
@@ -42,7 +43,8 @@ export declare function governancePaths(registry: string, sides: ReadonlyArray<S
 /**
  * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
  * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
- * across the merges of the base since.
+ * across the merges of the base since. With a `landing`, such a gate's receipt is unbound either way once the
+ * branch has edited what it was judged by.
  */
 export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound>;
 /**

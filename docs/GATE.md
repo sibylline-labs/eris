@@ -486,10 +486,13 @@ stays bound across merges of the target, when all of these hold:
 - **The bar.** No commit on the target since then touched the surface registry, a class list (or any file in
   `docs/dev/surfaces/`, `docs/vocabulary/` or `thoughts/vocabulary/`), a review or audit skill, a `gates.yaml`,
   `.gates/jwks.json` or the root eris manifest.
+  Nor did the branch's own notes since the receipt: a class list may sit under `thoughts/`.
 - **Doors.** The registry links no external door (`entrypoints:`). Which doors reached the change at the earlier
   commit cannot be read back, so a repo that links any keeps the strict rule.
 
-Anything else reads `stale-head` and names the first condition that failed. "On the target" means up to the
+Anything else reads `stale-head` and names the first condition that failed. On a verified target these three
+receipts also read `stale-head` with no merge at all once the branch edits a class list or other governance file
+under `thoughts/`, in every leg. "On the target" means up to the
 target's tip, whether or not the branch has merged that far: run `git fetch` first.
 
 The target is verified under `--unlock merge --pr <N>`, which reads the tip of the branch the pull request

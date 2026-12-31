@@ -363,6 +363,33 @@ describe("eris gate ci: a ticketed PR", () => {
     }
   });
 
+  // admits: integration: the profile leg checks a review against the class list at the review's own commit, so an edit of that list among the gate notes passed there, and on a two-way merge no other leg asks.
+  it.each([["with no merge", false], ["after a clean merge of main", true]] as const)("fails the profile leg on a review whose class list the branch has since edited, %s", async (_, merges) => {
+    const list = "thoughts/vocabulary/auth.md";
+    bundle = { ...BUNDLE, profiles: { ci: ["adversarial-review"] } };
+    for (const [edit, code] of [["thoughts/note.md", 0], [list, 3]] as const) {
+      const { d, head: at, base } = shop(undefined, (x) => write(x, list, "## S1: one\n\n## S2: two\n"));
+      write(d, edit, "## S1: one\n");
+      git(d, "add", "--", edit);
+      git(d, "commit", "-q", "-m", "a note");
+      if (merges) {
+        git(d, "checkout", "-q", "main");
+        write(d, "src/other.ts", "y\n");
+        git(d, "add", "--", "src/other.ts");
+        git(d, "commit", "-q", "-m", "on main");
+        git(d, "checkout", "-q", "feat");
+        git(d, "merge", "-q", "--no-edit", "main");
+      }
+      const main = git(d, "rev-parse", "main");
+      git(d, "update-ref", "refs/remotes/origin/main", main);
+      store = {};
+      put("ABC-1", reviewed(bound("adversarial-review", at), { dir: d, base, head: at, surface: "auth" }));
+      const r = await gateCi(d, event(git(d, "rev-parse", "HEAD"), main));
+      const row = r.out.split("\n").find((l) => l.startsWith("adversarial-review\t"));
+      expect({ row, leg: r.out.includes(`@ci\tprofile\t${code === 0 ? "pass" : "fail"}\n`) }, edit).toEqual({ row: `adversarial-review\t${code === 0 ? "pass" : "drift"}\tPASS`, leg: true });
+    }
+  });
+
   // admits: integration: a hosted posture that turns both reviews off must neither pass the profile leg nor lower the unlock leg's bar on a tier-1 diff; only the routed legs together show it, observed at their rows.
   it("holds plan-review and the surface's review bar when the hosted posture sets both off on a registered surface", async () => {
     const policy = { profile_default: "ci", gates: { "plan-review": "off", "adversarial-review": "off" }, signoff: { "one-way": "human", "two-way": "self" } } as const;

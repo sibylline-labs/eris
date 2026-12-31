@@ -199,7 +199,7 @@ export function cloneRoot(env: Env, slug: string): string | null {
 /** The directory gate notes are committed under: a commit that changes only these stays bound to its head. */
 export const NOTE_PREFIX = "thoughts/";
 
-/** `sameCode`: unbound by a merge alone, over a tree that is the same outside `NOTE_PREFIX`. */
+/** `sameCode`: unbound by something other than the change's code, which is the same outside `NOTE_PREFIX`. */
 export type CommitBound = { readonly bound: true } | { readonly bound: false; readonly why: string; readonly sameCode?: true };
 
 export const FULL_SHA = /^[0-9a-f]{40}$/i;
