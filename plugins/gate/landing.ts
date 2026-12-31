@@ -230,6 +230,15 @@ export async function surfaceReviewGap(
 ): Promise<string | null> {
   const [lc, lh] = [commit.toLowerCase(), head.toLowerCase()];
   if (lc === lh) return null;
+  try {
+    return await reviewGap(g, top, lc, lh, at);
+  } catch (e) {
+    if (!(e instanceof GateFailure)) throw e;
+    return e.failure.what;
+  }
+}
+
+async function reviewGap(g: Git, top: string, lc: string, lh: string, at: Parameters<typeof surfaceReviewGap>[4]): Promise<string | null> {
   const since = await firstParentsTo(g, top, lh, lc);
   if (since === null) return "it is not on the head's first-parent history";
   const unnamed = await unnamedList(g, top, lc, at.by);
@@ -238,15 +247,15 @@ export async function surfaceReviewGap(
   const sides = await Promise.all([lc, lh, ...(tip === undefined ? [] : [tip])].map((rev) => registryAt(g, top, rev, at.registry)));
   const merges = since.filter((row) => row.length > 2);
   if (merges.length > 0) {
-    if (tip === undefined) return `a merge (${merges[0]![0]!.slice(0, 12)}) came after it, and there is no verified target to read past it`;
+    if (tip === undefined) return `a merge (${merges[0]![0]!.slice(0, 12)}) came after it, and there is no verified target to read past it (a merge into one is checked with --pr <N>)`;
     const target = await targetSince(g, top, tip, lc, lh);
     if (typeof target === "string") return target;
     for (const [sha, , second, ...more] of merges) if (more.length > 0 || !target.own.has(second!)) return mergesMore(sha!);
-    const [then, touched] = await Promise.all([netEntries(g, top, target.forkThen, lc), steppedPaths(g, top, target.forkThen, tip)]);
+    const [then, touched] = await Promise.all([changedBetween(g, top, target.forkThen, lc), steppedPaths(g, top, target.forkThen, tip)]);
     if (then === null || touched === null) return "git could not read what the target changed since";
     const bar = barPaths(at.registry, sides, touched.map(utf8), at.by);
     if (bar.length > 0) return `the target has since changed what it is judged by (${some(bar)})`;
-    const shared = at.ofSurface(touched.filter((p) => then.has(p)).map(utf8));
+    const shared = at.ofSurface(touched.map(utf8).filter((p) => then.includes(p)));
     if (shared.length > 0) return `the target has since changed ${some(shared)}, which this change edits`;
   }
   const edited = new Set<string>();

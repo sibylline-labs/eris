@@ -665,7 +665,7 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
   review skill its report names, a `gates.yaml`, `.gates/jwks.json` or the root eris manifest;
 - each merge since `C` is a two-parent merge of a commit on the verified target's first-parent chain
   ([Merges of the base](#merges-of-the-base)), and no commit on the target since, up to its tip, touched that bar or a
-  file of `S` the change edits. So under `--unlock merge` without `--pr`, `deploy` and `effect`, no merge is read past.
+  file of `S` the change edits, `thoughts/` included. So under `--unlock merge` without `--pr`, `deploy` and `effect`, no merge is read past.
 
 Each surface that rests on an earlier review prints
 `@carried\t<gate>\t<surface>\t<comment-id>\t<commit>` after the gate's row, and an announcement lists that

@@ -2281,7 +2281,7 @@ ${extra}    one_way_unlock:
   it("holds the earlier review to what a receipt at the head is held to across the commits since", async () => {
     /** When the carry compares only the surface's own files, a review outlives the skill or policy it was judged by, or a merge nobody verified: observed on the exit per history, with a verified merge of an unrelated base change as the control. */
     const SKILL = "skills/adversarial-review/SKILL.md";
-    const since = (edit: (d: string) => void) => rounds((d) => (edit(d), fixAuth(d)));
+    const since = (edit: (d: string) => void, ...first: [reg?: string, alsoFirst?: (d: string) => void]) => rounds((d) => (edit(d), fixAuth(d)), ...first);
     const commit = (d: string, file: string) => (write(d, file, "x\n"), git(d, "add", "-A"), git(d, "commit", "-q", "-m", file));
     const onMain = (d: string, file: string) => {
       git(d, "checkout", "-q", "main");
@@ -2298,6 +2298,15 @@ ${extra}    one_way_unlock:
       }
       git(d, "merge", "-q", "--no-edit", from);
     };
+    const POLICY_FILE = "thoughts/policy/p.md";
+    /** The target's first-parent chain no longer holds the commit the branch left it at. */
+    const rerooted = (d: string) => {
+      const root = git(d, "commit-tree", "main^{tree}", "-m", "root");
+      const tip = git(d, "commit-tree", "main^{tree}", "-p", root, "-p", "main", "-m", "rerooted");
+      git(d, "update-ref", "refs/heads/main", tip);
+      git(d, "update-ref", "refs/remotes/origin/main", tip);
+      git(d, "merge", "-q", "--no-edit", "main");
+    };
     const putBack = (d: string) => (commit(d, SKILL), git(d, "revert", "--no-edit", "HEAD"));
     const judged = (r: ReturnType<typeof rounds>, pr?: number) => {
       const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: git(r.d, "merge-base", "main", r.head), head: r.head, surface: "auth" }).evidence[0]!;
@@ -2308,16 +2317,59 @@ ${extra}    one_way_unlock:
     for (const [r, pr, why] of [
       [kept, undefined, "no verified target"],
       [since((d) => write(d, SKILL, "# weaker\n")), 1, `what it is judged by (${SKILL})`],
-      [since(merging(SKILL, "main")), 1, `what it is judged by (${SKILL})`],
-      [since(merging("gates.yaml", "main")), 1, "what it is judged by (gates.yaml)"],
+      [since(merging(SKILL, "main")), 1, `the target has since changed what it is judged by (${SKILL})`],
+      [since((d) => (merging("docs/a.md", "main")(d), onMain(d, "gates.yaml"))), 1, "the target has since changed what it is judged by (gates.yaml)"],
+      [since((d) => (git(d, "branch", "side", "main"), onMain(d, "docs/a.md"), git(d, "checkout", "-q", "side"), commit(d, "docs/b.md"), git(d, "checkout", "-q", "feat"), git(d, "merge", "-q", "--no-edit", "main", "side"))), 1, "more than the target's own commits"],
+      [since((d) => (git(d, "checkout", "-q", "-b", "other", "main"), commit(d, "docs/a.md"), git(d, "merge", "-q", "--no-edit", "feat"), git(d, "checkout", "-q", "-B", "feat"))), 1, "not on the head's first-parent history"],
+      [since(rerooted), 1, "not on the target's own history"],
       [since(merging("docs/a.md", "side")), 1, "more than the target's own commits"],
       [since(putBack), 1, `the branch has since changed what it is judged by (${SKILL})`],
       [since((d) => (merging("docs/a.md", "main")(d), onMain(d, "src/billing/pay.ts"))), 1, "the target has since changed src/billing/pay.ts, which this change edits"],
+      [since((d) => (merging("docs/a.md", "main")(d), onMain(d, POLICY_FILE)), registry().replace("- src/billing/**", "- src/billing/**\n      - thoughts/policy/**"), (d) => write(d, POLICY_FILE, "ours\n")), 1, `the target has since changed ${POLICY_FILE}, which this change edits`],
     ] as const) {
       const out = await judged(r, pr);
       expect({ why, rc: out.rc, carried: out.stdout.includes("@carried") }).toEqual({ why, rc: 3, carried: false });
       expect(out.stderr).toContain(why);
     }
+  });
+
+  // admits: integration: a registry the target broke is read only for the carry, at run time.
+  it("refuses the carry, and still reads a human sign-off, when the target's registry cannot be read", async () => {
+    /** When the unreadable registry stops the whole check, no signature can merge until the base is repaired: observed on the exit and the last row. */
+    const r = rounds((d) => {
+      git(d, "checkout", "-q", "main");
+      write(d, ".claude/surfaces.yml", "surfaces: [\n");
+      git(d, "commit", "-qam", "broken");
+      git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+      git(d, "checkout", "-q", "feat");
+      fixAuth(d);
+    });
+    const unsigned = await r.judge([r.first, r.second], undefined, 1);
+    expect([unsigned.rc, unsigned.stderr.includes("no earlier one stands for it")]).toEqual([3, true]);
+    const signed = await r.judge([r.first, r.second, bound("door-signoff", r.head, ISSUE, { authorized: "Pat asked: ship it", evidence: [line("door: merge")] })], undefined, 1);
+    expect([signed.rc, signed.stdout.split("\n").at(-2)]).toEqual([0, "@unlock\thuman-signed\tmerge"]);
+  });
+
+  // admits: integration: a report and the receipt that carries it can sit on two sides of a merge.
+  it("reads an earlier report across a merge of the verified target, as at the head", async () => {
+    /** When the earlier report is judged with no target, one accepted across a clean merge later reads head-mismatch: observed on the exit, with an unverified merge as the control. */
+    let merged = "";
+    const r = rounds((d) => {
+      git(d, "checkout", "-q", "main");
+      write(d, "docs/a.md", "x\n");
+      git(d, "add", "-A");
+      git(d, "commit", "-q", "-m", "main moves");
+      git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+      git(d, "checkout", "-q", "feat");
+      git(d, "merge", "-q", "--no-edit", "main");
+      merged = git(d, "rev-parse", "HEAD");
+      fixAuth(d);
+    });
+    const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: git(r.d, "merge-base", "main", r.head), head: r.head, surface: "auth" }).evidence[0]!;
+    const reviews = [r.round(merged, [r.on(r.c1, "auth"), r.on(r.c1, "billing")]), r.round(r.head, [auth])];
+    const out = await r.judge(reviews, undefined, 1);
+    expect({ rc: out.rc, carried: out.stdout.includes("@carried\tadversarial-review\tbilling"), err: out.stderr }).toEqual({ rc: 0, carried: true, err: expect.any(String) });
+    expect((await r.judge(reviews)).rc).toBe(3);
   });
 
   // admits: integration: the qualifier a surface owes must bind the report that answers for it.

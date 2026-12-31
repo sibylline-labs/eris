@@ -1297,7 +1297,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           judging: (commit, source) =>
             judgeOn(
               input.issue,
-              { headSha: commit, headSource: "--head-sha", base: input.base, repo: expectedRepo },
+              { ...atHead, headSha: commit },
               source === name ? requiredEffort : effortOwed(source, gateName, requiredEffort),
             ),
           verifies: async (artifact) => (await recordedBytes(input.ep, g, input.cwd, input.issue, artifact, input.readRetry)) !== null,
