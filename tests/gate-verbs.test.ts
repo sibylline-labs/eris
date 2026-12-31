@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { formatReviewReport, type GateReceipt, type GateReviewReport, RUNGS, sha256Hex } from "eris/gates-contract";
 import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -180,6 +180,9 @@ const put = (payload: unknown, version: "v1" | "v2" = "v2", id = `c-${clock}`) =
   return id;
 };
 
+/** A build that adds one rule of its own. */
+const XYZZY: GateDefaults = { extraSecretRules: (text) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []) };
+
 const artifactFile = () => {
   const file = join(home, "plan.md");
   writeFileSync(file, "plan");
@@ -277,6 +280,73 @@ describe("record and check round trip", () => {
     // PAIRED: the format named, not pasted, is recorded, so the refusal above is the scan's.
     expect((await run("Pat asked: reject bare `mnd_` handles")).code).toBe(0);
     expect(posts()).toHaveLength(1);
+  });
+
+  // admits: boundary-io: a distribution's own rule must stop every text the built-in scan stops, or that text lands in a tracker comment; dropped at any one call, that field is sent. Observed at the block and the request log, paired with the same call in a build that adds none.
+  it.each([
+    ["record", "--evidence", (x: string) => `ran it with ${x}`],
+    ["record", "--log", (x: string) => `ran it with ${x}`],
+    ["record", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["record", "--actor", (x: string) => `${x}@example.com`],
+    ["skip", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["skip", "--reason", (x: string) => `the store refused ${x}`],
+    ["skip", "--actor", (x: string) => `${x}@example.com`],
+  ])("refuses a distribution's extra rule in %s %s, and refuses when that rule throws", async (verb, flag, text) => {
+    const words = (value: string) => {
+      const file = join(home, "run.log");
+      if (flag === "--log") writeFileSync(file, value);
+      const given: Record<string, string> = { "--authorized": "Pat asked: do it", "--actor": "a@example.com", ...(verb === "skip" ? { "--reason": "not needed on this change" } : { "--verdict": "PASS" }), [flag]: flag === "--log" ? file : value };
+      return [verb, "plan-review", "--issue", ISSUE, "--artifact", artifactFile(), ...Object.entries(given).flat()];
+    };
+    const r = await gate(words(text("xyzzy-1234")), { defaults: XYZZY });
+    expect({ code: r.code, out: r.out, sent: seen.length }).toEqual({ code: 2, out: "", sent: 0 });
+    expect(r.err).toContain(flag === "--actor" ? "--actor is invalid" : `${flag}${flag === "--log" || flag === "--evidence" ? " #1" : ""} holds a secret (xyzzy)`);
+    expect(r.err).not.toContain("xyzzy-1234");
+
+    const broken = await gate(words(text("plugh")), { defaults: { extraSecretRules: (t) => { throw new Error(`cannot read ${t}`); } } });
+    expect({ code: broken.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(broken.err).toContain("slug: gate-secret-detected");
+    expect(broken.err).toContain("the secret scan could not run");
+    expect(broken.err).not.toContain("plugh");
+
+    // PAIRED: ordinary text passes the extra rule, and a build that adds none posts what the rule refused.
+    expect((await gate(words(text("plugh")), { defaults: XYZZY })).code).toBe(0);
+    expect((await gate(words(text("xyzzy-1234")))).code).toBe(0);
+    expect(posts()).toHaveLength(2);
+  });
+
+  // admits: boundary-io: the built-in scan must still run when a build adds rules; one that answers "no match" for a credential must not let it through. Observed at the block and the request log.
+  it("keeps the built-in rules whatever the extra ones answer", async () => {
+    const secret = ["ghp", "Zk3vQ9xW7bN2mR8tY5cL1pD6sF4gH0jKaBcE"].join("_");
+    const r = await gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--evidence", secret, "--actor", "a@example.com"], { defaults: { extraSecretRules: () => [] } });
+    expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(r.err).toContain("--evidence #1 holds a secret (github-pat)");
+  });
+
+  // admits: boundary-io: an artifact and a doctrine section travel compressed, where no later scan can read them; an extra rule must drop the copy and keep the receipt, as a built-in one does, on a record and on the skip `check` writes itself. Observed at the posted receipts.
+  it("carries no copy of an artifact or a doctrine section an extra rule matches", async () => {
+    const file = join(home, "doctrine.md");
+    const doctrine = (word: string) => writeFileSync(file, `active: fast\n\n## fast\n\nThe ${word} posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n    sdk-check: off\n\`\`\`\n`);
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "quick: [sdk-check]\n");
+    type Copied = { copy?: { content: string } };
+    const last = () => posts().at(-1)!.receipt as unknown as { gate: string; artifact: Copied; doctrine: Copied };
+    const record = () => gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", file, "--doctrine", file, "--actor", "a@example.com"], { defaults: XYZZY });
+
+    doctrine("xyzzy-1234");
+    const r = await record();
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("no copy carried: the secret scan matched xyzzy");
+    expect([last().artifact.copy, last().doctrine.copy]).toEqual([undefined, undefined]);
+    const check = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file], { defaults: XYZZY });
+    expect(check.code).toBe(0);
+    expect([last().gate, last().doctrine.copy]).toEqual(["sdk-check", undefined]);
+
+    // PAIRED: the same file without the word travels whole.
+    doctrine("ordinary");
+    expect((await record()).code).toBe(0);
+    expect(gunzipSync(Buffer.from(last().artifact.copy!.content, "base64")).toString()).toContain("The ordinary posture.");
+    expect(gunzipSync(Buffer.from(last().doctrine.copy!.content, "base64")).toString()).toContain("The ordinary posture.");
   });
 
   // admits: boundary-io: a door-signoff carrying an unlock action over a file artifact is unconditionally rejected as stale-head by unlock; record must refuse it before sending, warn on non-unlock file artifacts, and stay quiet on committed git artifacts and non-passing verdicts.

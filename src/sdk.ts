@@ -86,7 +86,7 @@ export type { VerbPath } from "./cli/registry";
 export { flagsOf, REGISTRY, rowsOfGroup } from "./cli/registry";
 export type { ArgError, HelpJson, HelpJsonFlag, SubOf } from "./cli/args";
 export { argErrorWhat, asksForHelp, GlobalFlagError, helpJson, helpText, parseGlobal, readVerbArgs, refuseArg, resolveHelpPath, usageLine } from "./cli/args";
-export type { SecretHit } from "eris/outbound-scan";
+export type { ExtraSecretRules, SecretHit } from "eris/outbound-scan";
 export { scanStrings, secretRules } from "eris/outbound-scan";
 export { onPath } from "./cli/ts-verb";
 export { RELEASE_UPDATE } from "./cli/commands/update/opt-in";

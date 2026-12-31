@@ -23,6 +23,9 @@
  *     is scanned without being named here.
  *   - The path that names a hit is built from the object's keys, so a key that
  *     matches a rule is withheld from every path that runs through it.
+ *   - Extra rules only add: the built-in ones run on every text whatever the
+ *     extra ones answer. One that throws, or answers no list, throws out of the
+ *     scan, so a caller never reads that text as clean.
  */
 import { type RedactionClass } from "./redact";
 export interface SecretHit {
@@ -31,12 +34,14 @@ export interface SecretHit {
     /** The gitleaks rule id, or the redaction class of one of our own credentials. */
     readonly rule: string;
 }
+/** Rules a distribution adds to the built-in ones: the ids of those that match `text`, `[]` for none. */
+export type ExtraSecretRules = (text: string) => ReadonlyArray<string>;
 /** The rules that fire on `text`, by id. */
 export declare function secretRules(text: string): string[];
 /** Every secret in every named field. */
 export declare function scanSecrets(fields: Readonly<Record<string, string | undefined>>): SecretHit[];
-/** Every secret in every object key and string leaf of `value`, each named by its dotted path. */
-export declare function scanStrings(value: unknown, path?: string): SecretHit[];
+/** Every secret in every object key and string leaf of `value`, each named by its dotted path; `extra` adds rules to the built-in ones. */
+export declare function scanStrings(value: unknown, path?: string, extra?: ExtraSecretRules): SecretHit[];
 export declare function isRedactionClass(s: string): s is RedactionClass;
 /** A class the caller allowed that matched, and where. */
 export interface Override {

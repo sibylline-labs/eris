@@ -1925,7 +1925,8 @@ by the agent to its host as an error reply, not as a verb's failure block.
 `eris loop hand-back` found a secret in the body: a vendored gitleaks rule (`packages/outbound-scan`)
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
-and run it again. Exit 2.
+and run it again. A distribution can add rules of its own ([LOOP.md](LOOP.md#distribution-seams)); when
+one of them fails, the line says the scan could not run: fix that rule, or update that build. Exit 2.
 
 ### loop-hosts-invalid
 
@@ -2035,7 +2036,9 @@ body), `--authorized` or `--reason` holds a secret: a vendored gitleaks rule (`p
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. Raised by
 `eris gate record`, `eris gate skip` and `eris surface lock | unlock`. The `ERROR` line names the flag,
 which one of that flag's items it was when the flag repeats, and the rule ids, never the text. No
-receipt was posted and no media was uploaded.
+receipt was posted and no media was uploaded. A distribution can add rules of its own
+([GATE.md](GATE.md#a-distributions-gate)); when one of them fails, the line says the scan could not run,
+and nothing was posted either: fix that rule, or update that build.
 
 `eris doctrine set` raises it for `--reason`, `--actor`, `--issues` or a posture's name in `--file`,
 `eris doctrine push` for the edited policy tree, and `eris doctrine settings set` for the key or value.

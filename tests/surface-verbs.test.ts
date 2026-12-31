@@ -9,9 +9,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GATE_RECEIPT_SCHEMA_V3, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
+import { GATE_RECEIPT_SCHEMA_V3, gatesEndpoint, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
+import { GateFailure } from "../plugins/gate/failure";
 import { type GateDeps } from "../plugins/gate/gate";
+import { liveGit } from "../plugins/gate/git";
+import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
+import { setLock } from "../plugins/gate/surface-lock";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -45,6 +49,7 @@ let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
 let clock: number;
+let requests: number;
 let proseCutoverAt: string | undefined;
 let mandateActive: boolean | undefined;
 let responseDate: string | undefined;
@@ -60,6 +65,7 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
+      requests++;
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: null, author: { kind: "app", name: null } }));
@@ -105,6 +111,7 @@ beforeEach(() => {
   store = {};
   posts = [];
   clock = 0;
+  requests = 0;
   proseCutoverAt = undefined;
   mandateActive = undefined;
   responseDate = undefined;
@@ -117,7 +124,7 @@ interface Ran {
   err: string;
 }
 
-async function surface(args: string[], deps: GateDeps = {}): Promise<Ran> {
+async function surface(args: string[], deps: GateDeps = {}, defaults: GateDefaults = {}): Promise<Ran> {
   let out = "";
   let err = "";
   const ctx = {
@@ -129,7 +136,7 @@ async function surface(args: string[], deps: GateDeps = {}): Promise<Ran> {
   };
   const all: GateDeps = { home, cwd: work, now: () => new Date("2026-11-17T09:00:00.000Z"), sleep: async () => {}, jitter: () => 0, ...deps };
   try {
-    return { code: await surfaceHandler({}, all)(args, ctx), out, err };
+    return { code: await surfaceHandler(defaults, all)(args, ctx), out, err };
   } catch (e) {
     if (e instanceof CliExit) return { code: e.code, out, err };
     throw e;
@@ -180,6 +187,50 @@ describe("surface lock and unlock", () => {
     // PAIRED: the same call with the format named, not pasted, is recorded, so the refusal above is the scan's.
     expect((await run("Dan asked: rotate the leaked `mnd_` handle")).code).toBe(0);
     expect(posts).toHaveLength(before + 1);
+  });
+
+  // admits: boundary-io: a distribution's own rule must stop a lock's text before a refusal quotes the grant and before a request leaves; observed at the block and the request count, paired with ordinary text in the same build.
+  it.each([
+    ["--authorized", "Dan asked: use xyzzy-1234"],
+    ["--authorized", "doctrine:xyzzy-1234"],
+    ["--reason", "the store refused xyzzy-1234"],
+  ])("refuses a distribution's extra rule in surface lock %s %j, sending and quoting nothing", async (flag, value) => {
+    const extraSecretRules = (text: string) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []);
+    const run = (given: Record<string, string>) => surface(["lock", "auth", ...Object.entries({ "--authorized": HUMAN, "--reason": "incident in flight", ...given }).flat()], {}, { extraSecretRules });
+    const r = await run({ [flag]: value });
+    expect({ code: r.code, out: r.out, requests }).toEqual({ code: 2, out: "", requests: 0 });
+    expect(r.err).toContain(`${flag} holds a secret (xyzzy)`);
+    expect(r.err).not.toContain("xyzzy-1234");
+    expect((await run({})).code).toBe(0);
+    expect(posts).toHaveLength(1);
+  });
+
+  // admits: boundary-io: a caller of `setLock` that did not check the flags itself must still post nothing an extra rule matches, since the receipt write scans what it is handed; observed at the refusal and the POST log, for each text the lock carries.
+  it.each([
+    ["reason", { reason: "the store refused xyzzy-1234" }],
+    ["grant", { authorized: "Dan asked: use xyzzy-1234" }],
+    ["actor", { actor: "xyzzy-1234@example.com" }],
+  ])("setLock posts no %s an extra rule matches", async (_text, given) => {
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const run = {
+      ep: ep.value,
+      g: liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox }),
+      cwd: work,
+      now: new Date("2026-11-17T09:00:00.000Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      extraSecretRules: (text: string) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []),
+    };
+    const lockWith = (over: object) => setLock(run, { name: "auth", to: "locked", reason: "incident in flight", authorized: HUMAN, registry: ".claude/surfaces.yml", actor: "a@example.com", ...over });
+    const refused = await lockWith(given).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(refused).toBeInstanceOf(GateFailure);
+    expect((refused as GateFailure).failure.what).not.toContain("xyzzy-1234");
+    expect(posts).toHaveLength(0);
+    expect((await lockWith({})).kind).toBe("recorded");
+    expect(posts).toHaveLength(1);
   });
 
   // admits: unlocking restores the open state, and lifting needs the same human grant as locking.
