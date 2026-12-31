@@ -657,7 +657,8 @@ The deciding receipt stands when all of these hold, where `C` is the commit it w
 - `git diff C..<head>` touches no path `S` matches (in the merge-base registry or the head's), nor `S`'s
   vocabulary, nor the registry;
 - neither does the diff between the two commits where `C` and the head left the base. A base change to `S` that
-  a merge brings in, or drops, needs a new review of `S`;
+  a merge brings in, or drops, needs a new review of `S`. Both diffs are also taken from the commit each report
+  for `S` names as its `target.head_sha`, which can be earlier than `C`;
 - no external door `S` links in either registry (`entrypoints:`) is reached, added, removed or altered
   between `C` and the head, and a surface that links one needs a new review once a merge moves where the change
   left the base. A door that cannot be compared does not stand;

@@ -2352,11 +2352,11 @@ ${extra}    one_way_unlock:
 
   // admits: integration: a report and the receipt that carries it can sit on two sides of a merge.
   it("reads an earlier report across a merge of the verified target, as at the head", async () => {
-    /** When the earlier report is judged with no target, one accepted across a clean merge later reads head-mismatch: observed on the exit, with an unverified merge as the control. */
+    /** When the earlier report is judged with no target, one accepted across a clean merge later reads head-mismatch: observed on the exit, with an unverified merge as the control. When the surface is compared only from the later commit, a base change to it that the merge brought in is never reviewed. */
     let merged = "";
-    const r = rounds((d) => {
+    const across = (file: string) => rounds((d) => {
       git(d, "checkout", "-q", "main");
-      write(d, "docs/a.md", "x\n");
+      write(d, file, "x\n");
       git(d, "add", "-A");
       git(d, "commit", "-q", "-m", "main moves");
       git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -2365,11 +2365,19 @@ ${extra}    one_way_unlock:
       merged = git(d, "rev-parse", "HEAD");
       fixAuth(d);
     });
-    const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: git(r.d, "merge-base", "main", r.head), head: r.head, surface: "auth" }).evidence[0]!;
-    const reviews = [r.round(merged, [r.on(r.c1, "auth"), r.on(r.c1, "billing")]), r.round(r.head, [auth])];
+    const reviewsOf = (r: ReturnType<typeof rounds>) => {
+      const auth = reviewed({ actor: "op@example.com" }, { dir: r.d, base: git(r.d, "merge-base", "main", r.head), head: r.head, surface: "auth" }).evidence[0]!;
+      return [r.round(merged, [r.on(r.c1, "auth"), r.on(r.c1, "billing")]), r.round(r.head, [auth])];
+    };
+    const r = across("docs/a.md");
+    const reviews = reviewsOf(r);
     const out = await r.judge(reviews, undefined, 1);
     expect({ rc: out.rc, carried: out.stdout.includes("@carried\tadversarial-review\tbilling"), err: out.stderr }).toEqual({ rc: 0, carried: true, err: expect.any(String) });
     expect((await r.judge(reviews)).rc).toBe(3);
+    const guarded = across("src/billing/guard.ts");
+    const unseen = await guarded.judge(reviewsOf(guarded), undefined, 1);
+    expect(unseen.rc).toBe(3);
+    expect(unseen.stderr).toContain(`1 path(s) of billing changed since it was reviewed at ${guarded.c1.slice(0, 12)} (src/billing/guard.ts)`);
   });
 
   // admits: integration: the qualifier a surface owes must bind the report that answers for it.

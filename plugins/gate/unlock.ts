@@ -645,6 +645,7 @@ const surfacePaths = (sides: ReadonlyArray<SurfacesFile | null>, surface: string
  * The deciding receipt stands when its artifact verifies, every report it holds on the surface passes at the
  * commit it was recorded on, that commit is in the head's history, and nothing of the surface changed since:
  * no path its globs match on either registry side, not its vocabulary, not the registry, no door it links.
+ * The same is asked from the commit each of those reports read, which a merge may separate from the receipt's.
  * Paths are held on both ends of the change: `commit..head`, and the two merge-bases, since a merge that
  * takes in the base and drops its edits to the surface changes the pull request's diff and not the files.
  * The review is then held to the history and the bar a receipt at the head is held to (`surfaceReviewGap`).
@@ -708,21 +709,26 @@ async function carriedReview(
     if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
     if (!(await on.verifies(a))) return { why: `${at}: its artifact does not verify` };
     if (!(await isAncestor(g, top, commit, head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
-    const [forkThen, forkNow] = await Promise.all([mergeBase(g, top, on.tip, commit), mergeBase(g, top, on.tip, head)]);
-    if (forkThen === null || forkNow === null) return { why: `git could not find where ${commit.slice(0, 12)} left the base` };
+    const forkNow = await mergeBase(g, top, on.tip, head);
     const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
-    for (const [a1, b1, what] of [
-      [commit, head, "changed"],
-      [forkThen, forkNow, "changed on the base and merged in"],
-    ] as const) {
-      if (a1 === b1) continue;
-      const since = await changedBetween(g, top, a1, b1);
-      if (since === null) return { why: `git could not list the changes since ${commit.slice(0, 12)}` };
-      const touched = [...new Set([...surfacePaths(sides, name, since), ...since.filter((p) => governing.includes(p))])];
-      if (touched.length > 0) return { why: `${touched.length} path(s) of ${name} ${what} since it was reviewed at ${commit.slice(0, 12)} (${touched.slice(0, 3).join(", ")})` };
+    // A receipt may carry a report from before a merge, so the surface is held from each commit a report read too.
+    for (const start of new Set([...own.map((e) => e.report.target.head_sha.toLowerCase()), commit])) {
+      const short = start.slice(0, 12);
+      const forkThen = await mergeBase(g, top, on.tip, start);
+      if (forkThen === null || forkNow === null) return { why: `git could not find where ${short} left the base` };
+      for (const [a1, b1, what] of [
+        [start, head, "changed"],
+        [forkThen, forkNow, "changed on the base and merged in"],
+      ] as const) {
+        if (a1 === b1) continue;
+        const since = await changedBetween(g, top, a1, b1);
+        if (since === null) return { why: `git could not list the changes since ${short}` };
+        const touched = [...new Set([...surfacePaths(sides, name, since), ...since.filter((p) => governing.includes(p))])];
+        if (touched.length > 0) return { why: `${touched.length} path(s) of ${name} ${what} since it was reviewed at ${short} (${touched.slice(0, 3).join(", ")})` };
+      }
+      const door = await on.doorGap(start, forkThen !== forkNow);
+      if (door !== null) return { why: door };
     }
-    const door = await on.doorGap(commit, forkThen !== forkNow);
-    if (door !== null) return { why: door };
     const gap = await surfaceReviewGap(g, top, commit, head, {
       landing: on.landing,
       registry: on.registry,
