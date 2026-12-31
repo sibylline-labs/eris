@@ -63,12 +63,13 @@ export default definePlugin({
     "socrates harmonize": {
       summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)",
       json: true,
-      usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]",
+      usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--timeout <seconds>]",
       flags: [
         { name: "--epic", takesValue: true, valueName: "id", summary: "Sweep only this review Epic (identifier or id)" },
         { name: "--force", takesValue: false, summary: "Apply clean entries immediately without waiting for the veto window" },
         { name: "--filter-nfr-conflicts", takesValue: false, summary: "Dismiss compliance-only NFR conflict cards during the sweep" },
         { name: "--limit", takesValue: true, valueName: "n", summary: "Maximum open Epics to scan in an org-wide sweep (1-50)" },
+        { name: "--timeout", takesValue: true, valueName: "seconds", summary: "How long to wait for the sweep to answer (1-900, default 30)" },
       ],
     },
     "socrates revert": {

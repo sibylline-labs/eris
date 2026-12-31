@@ -63,6 +63,10 @@ interface SocratesCallBase<T> {
     ambiguousFails?: boolean;
     /** The `fix:` line for a body that does not decode, by HTTP status. */
     badResponseFix?: (status: number) => string | undefined;
+    /** How long to wait for the reply; 30 seconds when absent. */
+    timeoutMs?: number;
+    /** The `fix:` line when no reply arrives in time; the unreachable fix when absent. */
+    timeoutFix?: string;
 }
 /** What one route sends and how its refusals read: a GET carries a query, a POST or PUT a body. */
 export type SocratesCall<T> = (SocratesCallBase<T> & {

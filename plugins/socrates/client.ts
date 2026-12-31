@@ -120,6 +120,10 @@ interface SocratesCallBase<T> {
   ambiguousFails?: boolean;
   /** The `fix:` line for a body that does not decode, by HTTP status. */
   badResponseFix?: (status: number) => string | undefined;
+  /** How long to wait for the reply; 30 seconds when absent. */
+  timeoutMs?: number;
+  /** The `fix:` line when no reply arrives in time; the unreachable fix when absent. */
+  timeoutFix?: string;
 }
 
 /** What one route sends and how its refusals read: a GET carries a query, a POST or PUT a body. */
@@ -130,6 +134,11 @@ export type SocratesCall<T> =
       method?: "POST" | "PUT";
       body: unknown;
     });
+
+/** Bun's `fetch` gives up after 5 minutes whatever its signal says, so a caller's own deadline switches that off. */
+function withoutRuntimeDeadline(send: typeof fetch): typeof fetch {
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => send(input, { ...init, timeout: false } as RequestInit)) as typeof fetch;
+}
 
 /** One exchange's outcome: the route's reply, or the gateway's problem+json. */
 export type SocratesOutcome<T> = { kind: "reply"; reply: T } | { kind: "problem"; problem: SocratesProblem };
@@ -197,16 +206,18 @@ export async function sendSocrates<T extends object>(ctx: VerbContext, deps: Soc
   const query = call.method === "GET" ? new URLSearchParams(call.query).toString() : "";
   const url = `${base}${call.path}${query === "" ? "" : `?${query}`}`;
   const headers = { accept: "application/json, application/problem+json", authorization: `Bearer ${endpoint.token}` };
+  const timeoutMs = call.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const sent = await httpAnswer({
     ...(call.method === "GET" ? { method: "GET", headers } : { method: call.method ?? "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(call.body) }),
     url,
-    timeoutMs: REQUEST_TIMEOUT_MS,
+    timeoutMs,
     maxBytes: REPLY_MAX_BYTES,
-    fetch: deps.fetch,
+    fetch: call.timeoutMs === undefined ? deps.fetch : withoutRuntimeDeadline(deps.fetch ?? globalThis.fetch),
   });
   if (sent.kind !== "answer") {
-    const why = sent.kind === "timeout" ? `no answer within ${REQUEST_TIMEOUT_MS / 1000}s` : printable(sent.message);
-    fail(ctx, "socrates-unreachable", `cannot reach ${url}: ${why}`, "check the url and your connection, then run the command again");
+    const why = sent.kind === "timeout" ? `no answer within ${timeoutMs / 1000}s` : printable(sent.message);
+    const fix = (sent.kind === "timeout" ? call.timeoutFix : undefined) ?? "check the url and your connection, then run the command again";
+    fail(ctx, "socrates-unreachable", `cannot reach ${url}: ${why}`, fix);
   }
   const { status } = sent;
 

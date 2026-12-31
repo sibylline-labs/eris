@@ -41,6 +41,8 @@ import {
   SocratesSettingsResponse,
 } from "./socrates-contract.v1.verbs";
 
+const HARMONIZE_TIMEOUT_MAX_S = 900;
+
 export const SETTINGS_HARMONIZE_USAGE = `Usage: eris socrates settings harmonize [--auto on|off] [--veto-hours <n>]
                                         [--source-comment on|off] [--exception-card on|off]
                                         [--operator-ask on|off]
@@ -63,6 +65,7 @@ Sign in first with 'eris login'.
 `;
 
 export const HARMONIZE_USAGE = `Usage: eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]
+                                [--timeout <seconds>]
 
 Sweep open Socrates review Epics (or one named Epic), auto-applying clean single-project
 decisions and carrying over exceptions. Only an org admin may run it.
@@ -71,6 +74,7 @@ decisions and carrying over exceptions. Only an org admin may run it.
   --force                   apply clean entries immediately without waiting for the veto window
   --filter-nfr-conflicts    dismiss compliance-only NFR conflict cards during the sweep
   --limit <n>               maximum open Epics to scan in an org-wide sweep (1-${HARMONIZE_LIMIT_MAX})
+  --timeout <seconds>       how long to wait for the sweep to answer (1-${HARMONIZE_TIMEOUT_MAX_S}, default 30)
 
 --output json prints {epics_scanned, epics_closed, zombie_epics_reconciled, auto_applied,
 human_applied, human_rejected, exceptions_carried, judgements_queued, nfr_checks_queued,
@@ -97,7 +101,7 @@ Sign in first with 'eris login'.
 
 const SETTINGS_HARMONIZE_FIX =
   "eris socrates settings harmonize [--auto on|off] [--veto-hours <1-168>] [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]";
-const HARMONIZE_FIX = "eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <1-50>]";
+const HARMONIZE_FIX = "eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <1-50>] [--timeout <1-900>]";
 const REVERT_FIX = "eris socrates revert (--candidate <id> | --entry <id>) [--reason <text>]";
 
 const onOff = (b: boolean): string => (b ? "on" : "off");
@@ -250,12 +254,13 @@ export async function runSettingsHarmonize(args: string[], ctx: VerbContext, dep
 export async function runHarmonize(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates harmonize", args, ctx, { help: HARMONIZE_USAGE });
   if (a === null) return 0;
-  const { "--epic": epic, "--force": force, "--filter-nfr-conflicts": filterNfr, "--limit": limitRaw } = a.flags;
+  const { "--epic": epic, "--force": force, "--filter-nfr-conflicts": filterNfr, "--limit": limitRaw, "--timeout": timeoutRaw } = a.flags;
   if (epic !== undefined && limitRaw !== undefined) {
     fail(ctx, "socrates-flag-required", "--limit applies to an org-wide sweep and cannot be combined with --epic", HARMONIZE_FIX);
   }
   if (epic !== undefined) assertNoSecrets(ctx, { "--epic": epic }, "remove the secret from --epic");
   const limit = limitRaw === undefined ? undefined : parseBoundedInt(ctx, "--limit", limitRaw, 1, HARMONIZE_LIMIT_MAX, HARMONIZE_FIX);
+  const timeoutS = timeoutRaw === undefined ? undefined : parseBoundedInt(ctx, "--timeout", timeoutRaw, 1, HARMONIZE_TIMEOUT_MAX_S, HARMONIZE_FIX);
 
   const parsed = decode(SocratesHarmonizeRequest, {
     schema_version: SOCRATES_CONTRACT_VERSION,
@@ -288,6 +293,8 @@ export async function runHarmonize(args: string[], ctx: VerbContext, deps: Socra
       return undefined;
     },
     badResponseFix: routeMissingFix(path),
+    ...(timeoutS !== undefined ? { timeoutMs: timeoutS * 1000 } : {}),
+    timeoutFix: `the sweep may still finish on the server: check 'eris socrates status', or pass --timeout <seconds> (up to ${HARMONIZE_TIMEOUT_MAX_S}) to wait longer`,
   });
   if (ctx.format === "json") return json(ctx, result);
   ctx.stdout.write(renderHarmonizeResult(result));
