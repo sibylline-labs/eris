@@ -51,9 +51,9 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly repos: readonly string[];
     readonly triggers: readonly ("manual" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request")[];
     readonly scopes: readonly string[];
+    readonly yes: boolean;
     readonly exact: readonly string[];
     readonly clear: readonly ("env" | "kubeconfig" | "scopes")[];
-    readonly yes: boolean;
     readonly hosts: readonly string[];
     readonly prefixes: readonly string[];
     readonly allRepos: boolean;

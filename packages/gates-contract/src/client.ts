@@ -1401,7 +1401,7 @@ export async function artifactCopy(ep: GatesEndpoint, sha256: string): Promise<O
 export const ASKS_LIST_MAX = 100;
 
 export const ASK_DOORS = ["one-way", "two-way"] as const;
-export const ASK_STATES = ["open", "answered", "expired", "withdrawn"] as const;
+export const ASK_STATES = ["open", "answered", "expired", "withdrawn", "held"] as const;
 
 /** The fields of an `ask@1` record the gate verbs read; the rest of the record is not decoded. */
 export const AskRow = Schema.Struct({

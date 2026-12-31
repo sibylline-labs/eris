@@ -146,7 +146,7 @@ const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "bloc
 
 const PLAN_REVIEW = "plan-review";
 
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export const TERMINAL_GATES: ReadonlyArray<string> = [FINAL_GATES];
 
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
@@ -918,13 +918,13 @@ export function askMatchesPrContext(
 }
 
 /**
- * The open blocking asks bound to the issue, or to `targetPr`, by id in first-seen order. Every row
- * is kept only when its `binds` match the read and it is open and blocking, so a server that ignored
+ * The asks holding the gate (open and blocking, or held) bound to the issue, or to `targetPr`, by id
+ * in first-seen order. Every row is kept only when its `binds` match the read and it holds, so a server that ignored
  * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
  */
 async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
-  const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
-    const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
+  const read = async (q: { issue?: string; state: "open" | "held"; blocking?: true }): Promise<ReadonlyArray<AskRow>> => {
+    const rows = unwrap(await listAsks(ep, { ...q, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
       precondition(
         "asks-listing-truncated",
@@ -934,9 +934,10 @@ async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?
     }
     return rows;
   };
-  const live = (a: AskRow) => a.state === "open" && a.blocking;
-  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
-  if (targetPr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === targetPr));
+  const live = (a: AskRow) => a.state === "held" || (a.state === "open" && a.blocking);
+  const holding = async (q: { issue?: string }) => [...(await read({ ...q, state: "open", blocking: true })), ...(await read({ ...q, state: "held" }))].filter(live);
+  const rows = (await holding({ issue })).filter((a) => a.binds.issue === issue);
+  if (targetPr !== undefined) rows.push(...(await holding({})).filter((a) => a.binds.pr === targetPr));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
@@ -983,6 +984,7 @@ const CHECK_FIX =
   "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
+  "  A held ask (blocking or not) holds it until withdrawn: 'eris ask withdraw <id> --note <direction>'.\n" +
   "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
   "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
   "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
@@ -992,12 +994,14 @@ const CHECK_FIX =
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
   const pr = input.asks?.pr;
-  input.out(`@asks\t${open.length === 0 ? "clear" : "open"}\t${open.length}`);
+  const held = open.filter((a) => a.state === "held").length;
+  const state = held > 0 ? "held" : open.length === 0 ? "clear" : "open";
+  input.out(`@asks\t${state}\t${held > 0 ? held : open.length}`);
   // The id and question are the asker's text: quoted, so a newline cannot forge a failure-block line.
-  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.door}): ${JSON.stringify(a.question)}`);
+  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.state === "held" ? "held, " : ""}${a.door}): ${JSON.stringify(a.question)}`);
   if (input.asks?.json === true) {
-    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, binds: a.binds }));
-    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state: open.length === 0 ? "clear" : "open", open: view } }));
+    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, ...(a.state === "held" ? { state: a.state } : {}), binds: a.binds }));
+    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state, open: view } }));
   }
 }
 
@@ -1477,7 +1481,11 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (!res.ok) throw res.e;
     const open = filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: asksRepoVerified ? input.asks?.repo : undefined });
     emitAsks(input, open);
-    if (open.length > 0) failing.push(`open blocking ask(s): ${open.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ")}`);
+    const named = (rows: ReadonlyArray<AskRow>) => rows.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ");
+    const blocking = open.filter((a) => a.state !== "held");
+    const held = open.filter((a) => a.state === "held");
+    if (blocking.length > 0) failing.push(`open blocking ask(s): ${named(blocking)}`);
+    if (held.length > 0) failing.push(`held ask(s): ${named(held)}`);
   }
 
   if (failing.length > 0) {

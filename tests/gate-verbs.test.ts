@@ -1128,6 +1128,19 @@ describe("floor, door, remediate and asks rows", () => {
     expect(full.err).toContain("slug: asks-listing-truncated");
   });
 
+  // admits: integration: @asks passes while a held ask binds the issue, or stays blocked once it is withdrawn
+  it("fails on a held ask, blocking or not, and passes once withdrawn", async () => {
+    put(receipt({ gate: "final-gates" }));
+    asks = [{ id: "a1", question: "q?", door: "two-way", blocking: false, state: "held", binds: { issue: ISSUE } }];
+    const held = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(held.code).toBe(3);
+    expect(held.out).toContain("@asks\theld\t1\n");
+    expect(held.err).toContain("held ask(s): a1");
+    asks = [{ ...(asks[0] as object), state: "withdrawn" }];
+    const cleared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(cleared.out).toContain("@asks\tclear\t0\n");
+  });
+
   // admits: boundary-io: a PR-scoped blocking ask on a multi-repo issue must not hold a sibling PR in another repo or PR number, while issue-wide asks and issue-level checks (no --pr) still hold; observed at @asks across --pr and bare checks.
   it("excludes other-PR and other-repo blocking asks when --pr is passed, while holding issue-wide asks and bare issue checks", async () => {
     const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: `Hold ${id}?`, door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });

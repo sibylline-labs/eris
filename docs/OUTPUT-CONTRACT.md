@@ -46,6 +46,7 @@ so nothing is lost.
 | `1` | hard failure (an unslugged `ERROR` line, or the §4 failure block) |
 | `2` | **idempotent no-op** — nothing was written and this is not an error, where a command documents one (payload emitted either way); several plugins (`doctrine`, `gate`, `loop`, `ask`, `mandate`, `bus`, `demeter`, `tpm`) also use `2` for locally rejected arguments before any network call |
 | `3` | **precondition, refusal, or failed check** — signed out (`eris-login-required`), a failed gate/doctrine/monotone check, or an endpoint refusal where a plugin documents it |
+| `4` | **ask held** — `eris ask wait` found the operator had held the ask |
 | `10` | **an update is available**, from `RELEASE_UPDATE` (`eris update --check`) only. Not a failure: the answer a script asked for |
 | `124` | **wait timeout** — `eris ask wait --timeout`, `eris mandate request --wait --timeout`, or a passkey approval wait in `eris doctrine push` / `settings set` elapsed before an answer or signature arrived |
 | `141` | **the reader closed stdout early** (`eris <verb> | head`): 128 + SIGPIPE, with nothing on stderr. Core ends the run here for every verb |

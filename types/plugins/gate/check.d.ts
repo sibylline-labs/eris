@@ -51,7 +51,7 @@ import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
 export type GateStatus = "missing" | "bad-digest" | "blocking" | "unresolved" | "drift" | "other-branch" | "pass" | "incomplete" | "skipped" | "unauthorized-skip" | "doctrine-stale" | "review-stale" | "deferred" | "forbidden" | "absent";
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export declare const TERMINAL_GATES: ReadonlyArray<string>;
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
 export declare const EXPECT_RETRY_DELAYS_MS: ReadonlyArray<number>;
