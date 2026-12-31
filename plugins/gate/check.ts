@@ -35,7 +35,10 @@
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
- * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. `readOnly` (`--dry-run`) prints those
+ * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. On a tier-1 change (tier-one.ts) `off` turns
+ * neither `plan-review` nor `adversarial-review` off: with no receipt it reads `missing`, and a doctrine skip
+ * already recorded reads `doctrine-stale`; a profile that checks `final-gates` owes `plan-review` even when it
+ * does not list it, once the change touches a registered surface. `readOnly` (`--dry-run`) prints those
  * skips and writes nothing.
  *
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
@@ -45,6 +48,7 @@
 import { existsSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import * as Effect from "effect/Effect";
 import {
   activePosture,
   ASKS_LIST_MAX,
@@ -119,6 +123,7 @@ import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } 
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
+import { TIER_ONE_GATES, type TierOneHold, tierOneHold } from "./tier-one";
 
 export type GateStatus =
   | "missing"
@@ -138,6 +143,8 @@ export type GateStatus =
   | "absent";
 
 const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "blocking", "unresolved", "drift", "other-branch", "incomplete", "unauthorized-skip", "doctrine-stale", "review-stale", "forbidden"]);
+
+const PLAN_REVIEW = "plan-review";
 
 /** The gates that end a run: checking one also refuses an open blocking ask. */
 export const TERMINAL_GATES: ReadonlyArray<string> = [FINAL_GATES];
@@ -951,7 +958,7 @@ const CHECK_FIX =
   "burden: record the gate again with the missing evidence (--test-run, --e2e, --log, --screenshot, ... <file>).\n" +
   "  A define-future over a non-empty delta owes its picture: eris graph diff <baseline.json> <target.delta.json> --image diff.png,\n" +
   "  then record define-future again with --screenshot diff.png.\n" +
-  "doctrine-stale: the active posture no longer turns the gate off; run the gate and record it.\n" +
+  "doctrine-stale: the active posture no longer turns the gate off, or the change is tier-1 and no posture can; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
   "  re-run the review on main's skill and vocabulary and record it, or (before Mandate) record with a human --authorized grant\n" +
   "  (under Mandate, requires a direct-root v3 door:signoff mandate stamp for review-stale:<gate>).\n" +
@@ -1047,7 +1054,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
-  const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
+  const wanted = new Set<string>([...input.gates, ...forbid, PLAN_REVIEW, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
   const classed: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
   const doorSignoffs: { readonly latest: Latest; readonly atNs: bigint; readonly idx: number }[] = [];
   const issueReceipts: GateReceipt[] = [];
@@ -1109,7 +1116,19 @@ export async function checkGates(input: CheckInput): Promise<void> {
       : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
   const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
-  for (const gate of input.gates) {
+  let holdRead: Promise<TierOneHold | null> | undefined;
+  const holdOf = async (gate: string): Promise<TierOneHold | null> => {
+    if (!TIER_ONE_GATES.includes(gate)) return null;
+    const hold = await (holdRead ??= Effect.runPromise(tierOneHold(input)));
+    if (hold?.kind !== "empty") return hold;
+    input.warn(`WARN ${gate}: whether the change is tier-1 is not checked: ${hold.why}`);
+    return null;
+  };
+  const omitted = input.applyModes === true && finalChecked && !input.gates.includes(PLAN_REVIEW) && !forbid.includes(PLAN_REVIEW);
+  const owedHold = omitted ? await holdOf(PLAN_REVIEW) : null;
+  const gates = owedHold?.kind === "crossed" ? [...input.gates, PLAN_REVIEW] : input.gates;
+  if (owedHold?.kind === "unread") input.warn(`WARN ${PLAN_REVIEW}: whether this profile owes it is not checked: ${owedHold.why}`);
+  for (const gate of gates) {
     const source = modeSource(posture?.policy, gate, input.profile);
     const mode = source?.mode ?? "on";
     if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
@@ -1118,10 +1137,17 @@ export async function checkGates(input: CheckInput): Promise<void> {
     }
     let l = latest.get(gate);
     let s = await statusOf(c, l, doctrine);
-    if (posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
+    const postureSkip = s.status === "skipped" && l !== undefined && !hasValidSkipMandateStamp(l.receipt, input.issue) && !isHumanGrant(l.receipt.authorized);
+    const hold = mode === "off" || postureSkip || !input.gates.includes(gate) ? await holdOf(gate) : null;
+    if (hold !== null) {
+      const off = !input.gates.includes(gate) ? `this profile leaves ${gate} out, but ${hold.why}` : `${active === undefined ? "the doctrine" : `doctrine ${active.slug}`} sets ${modeSource(active?.policy, gate)?.key ?? `gates.${gate}`}: off, but ${hold.why}`;
+      if (postureSkip) s = { status: "doctrine-stale", why: off };
+      else if (s.status === "missing") s = { ...s, why: off };
+    }
+    if (hold === null && posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
       s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
     }
-    if (mode === "off" && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
+    if (mode === "off" && hold === null && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
       const key = source?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
@@ -1465,6 +1491,6 @@ export async function checkGates(input: CheckInput): Promise<void> {
   }
 
   if (failing.length > 0) {
-    precondition("gate-check-failed", `${failing.length} of ${input.gates.length + forbid.length + (burdenLine ? 1 : 0)} gate(s) do not pass on ${input.issue}: ${failing.join(", ")}`, CHECK_FIX);
+    precondition("gate-check-failed", `${failing.length} of ${gates.length + forbid.length + (burdenLine ? 1 : 0)} gate(s) do not pass on ${input.issue}: ${failing.join(", ")}`, CHECK_FIX);
   }
 }

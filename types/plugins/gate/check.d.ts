@@ -35,7 +35,10 @@
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
- * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. `readOnly` (`--dry-run`) prints those
+ * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. On a tier-1 change (tier-one.ts) `off` turns
+ * neither `plan-review` nor `adversarial-review` off: with no receipt it reads `missing`, and a doctrine skip
+ * already recorded reads `doctrine-stale`; a profile that checks `final-gates` owes `plan-review` even when it
+ * does not list it, once the change touches a registered surface. `readOnly` (`--dry-run`) prints those
  * skips and writes nothing.
  *
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check

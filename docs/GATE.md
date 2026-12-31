@@ -230,7 +230,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
 | `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
-| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a gate the posture's `profile_gates` raises on the `--profile` checked | no |
+| `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a [review no posture can turn off](#reviews-a-posture-cannot-turn-off), or of a gate the posture's `profile_gates` raises on the `--profile` checked | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
 
 ### One issue, several pull requests
@@ -314,6 +314,35 @@ an `off` gate with no receipt gets a doctrine SKIPPED recorded for it, a `once-a
 `deferred` until `final-gates` is checked, and `define-future` in a git repo with no root manifest
 gets a `repo:no-eris-yaml` SKIPPED. `--dry-run` prints those skips as
 `<gate>\tskipped\t<reason>` and records nothing.
+
+### Reviews a posture cannot turn off
+
+A posture's `off` on `plan-review` or `adversarial-review` does not hold for a tier-1 change. With no receipt
+the row reads `missing`, and a doctrine skip recorded earlier reads `doctrine-stale` (under `--gates` too); the
+`WARN` says why. This is judged by what the posture does, not by its name:
+
+| The change | A posture's `off` |
+|---|---|
+| touches a path registered in `.claude/surfaces.yml` (and in a `--registry` you name, read beside it), read at the merge-base, the base's tip and the head, so a branch cannot unregister the surface it changes | refused |
+| is in a repo with a root `eris.config.ts`, `eris.yaml` or `pragma.ts` and no registry on its base, and changes anything but `thoughts/` and the registry itself | refused |
+| cannot be read: no checkout, no base, a git failure, a registry that does not decode, a `--registry` that names no file | refused |
+| anything else | holds |
+
+The change is `--base` (else origin's default branch) to `--head-sha`; with no `--head-sha`, to `HEAD` and to the
+working tree with its untracked files, together. When no commit is part of it (a merged branch, or a check run from
+the default branch while the work is on another), the `off` holds and a `WARN` says nothing was judged: name the work with
+`--head-sha`. `gate ci` judges the pull request's head against its base. A `once-at-end` review still reads `deferred` until
+`final-gates` is checked. To clear the row, run the review and record it. A human can still skip it: with `eris gate skip --mandate`, or
+with an `--authorized` grant recorded before the org's [prose cutover](#cutover-off-prose-skip-authority).
+
+A `--profile` that lists `final-gates` but not `plan-review` gains a `plan-review` row when the change touches a
+registered surface, unless the profile forbids it; when the change cannot be read, a `WARN` says so. The merge is judged separately: a posture's `gates` never lower a
+surface's [unlock bar](#unlock---unlock), so `--unlock merge` still asks for the reviews it names.
+
+**Adopting it.** A repo with a manifest and no registry adds one with `eris gates init`, then replaces the
+placeholder with its real tier-1 paths: until it does, the starter matches no file and holds nothing. Add
+it in a change of its own: beside other work it cannot clear that work, since a change would then draw its own bar.
+Under a posture that leaves both reviews on, nothing changes.
 
 ### The derived rows
 
@@ -825,7 +854,7 @@ leg's failure:
 
 | Leg | What it checks |
 |---|---|
-| `profile` | when `settings.ci.check_profile_in_ci` is `on`: the hosted posture's `profile_default` (default `spine`) from the hosted bundle's profiles, as `check --profile --dry-run` does. A gate the posture sets `off` reads `skipped`. |
+| `profile` | when `settings.ci.check_profile_in_ci` is `on`: the hosted posture's `profile_default` (default `spine`) from the hosted bundle's profiles, as `check --profile --dry-run` does. A gate the posture sets `off` reads `skipped`, except a [review no posture can turn off](#reviews-a-posture-cannot-turn-off). |
 | `monotone` | `.claude/surfaces.yml` (`--registry`), each surface's vocabulary, each registered review skill and each ratchet file the root manifest declares ([Ratchets](#ratchets)) at the merge-base against the head, one `@monotone\t<scope>\t<subject>\t<field>\t<tighter\|wider>\t<detail>` row per changed dimension. Any wider row fails (`gate-monotone-wider`) unless the issue's latest `surface-widen` receipt passes with a human grant, is bound to the PR head, and its artifact carries every wider row verbatim. |
 | `unlock` | whether the merge may proceed without a human on each registered surface the diff crosses. When a surface is crossed it first prints `@door\t<one-way\|two-way>\t<source>`: every signal can only close the door, so it reads one-way when the latest `define-future` (bar a valid doctrine/repo skip) does not pass or is not bound to the head, its verified artifact is a graph-target delta removing or changing anything (including sparse v1 deltas omitting empty fields) or failing strict decode, or a `door:` evidence line says `one-way` or counts `-n`, `−n` (`U+2212`), or `~n` above 0; when any earlier `define-future` on the issue (`define-future history`) has unverifiable recorded bytes, an invalid or removing/changing delta, or an inline one-way `door:` line (`text`, `log`, `test-run`, `e2e`); or when the issue has no valid head-bound `user_impact` receipt or its class's unladdered rung is human-before. A clean two-way merge with no non-tighter governance path prints `@surface` and `@lock` per crossed surface (and `@lock` per door-reached surface) and `@unlock\tnot-needed\tmerge` (a locked crossed or reached surface, unreadable/invalid/active-less doctrine, or `signoff.two-way: human` keeps it human-signed); a strictly-tighter committed governance diff with no uncommitted governance edits (zero `wider` rows across every scope, at least one `tighter` row on `surface`, `vocabulary`, or `review-skill`, no `review-skill` `entry` registration, no newly added surface setting `one_way_unlock`/`ledger` or looser-than-default thresholds, no zero-class/non-class new vocabulary, and positive repo-relative added globs) prints `@governance` and `@monotone` rows and does not force human sign-off on its own, returning `not-needed` when no surface or door is crossed, doctrine is readable and valid and does not set `signoff.two-way: human`, no affected surface is locked, and no hard rule holds. A one-way merge checks the bar's gate rows (unioning stricter posture review qualifiers and failing closed `unjudged` on unknown or compound qualifiers), `@baseline`, `@budget`, `@announce`, and `@governance` plus `@monotone` rows for a governance edit; when `adversarial-review` has no receipt bound to the head (and no receipt naming no commit) it prints `@dispatch\tadversarial-review\teris loop launch ...` with the shell-quoted main clone just before `@unlock\thuman`. It reads `unlocked` when `signoff.unlock: on` and every bar gate passes bound to the head, or `human-signed` on a passing human `door-signoff` carrying `door: merge`; anything else fails (`gate-unlock-human`), naming every reason. |
 

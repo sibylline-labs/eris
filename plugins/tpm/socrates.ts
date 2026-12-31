@@ -2,8 +2,8 @@
  * socrates.ts — the Socrates family: enrolment, candidate capture on shipped issues, and review Epic
  * health. Runs only when the snapshot carries a Socrates read (`socrates` non-null).
  *
- *   socrates-not-enrolled           a started project (or a Planned one with started/done work), or a project
- *                                   with completed shipping issues in the last `capture_days`, absent from enrolment
+ *   socrates-not-enrolled           a started project (or a Planned one with started/done work), or a non-terminal
+ *                                   project with completed shipping issues in the last `capture_days`, absent from enrolment
  *   socrates-capture-missing        an enrolled project's completed shipping issue in the window with no submitted
  *                                   candidate, no review sub-issue citing it, no clean nothing-to-capture and no launch
  *   socrates-capture-silent         `socrates-capture: launched|spawned` older than `grace_minutes` with no result after
@@ -182,6 +182,7 @@ function unregisteredPrds(soc: TpmSocrates, projects: readonly TpmProject[], iss
   return out;
 }
 
+const isTerminalProject = (p: TpmProject): boolean => p.state === "completed" || p.state === "canceled";
 const isActiveProject = (p: TpmProject): boolean => p.state === "started" || (p.state === "planned" && p.issues.started + p.issues.done > 0);
 
 /** Whether a project's non-canceled work is all done, Triage / Backlog stragglers aside. */
@@ -215,11 +216,14 @@ function awaitingClarification(issues: readonly TpmIssue[], epicKey: string): Tp
 export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly projects: readonly TpmProject[]; readonly issues: readonly TpmIssue[] }, nowMs: number, t: TpmThresholds): CheckResult {
   const { socrates: soc, projects, issues } = input;
   const enrolled = new Set(soc.enrolled_project_ids);
+  const projectsById = new Map(projects.map((p) => [p.id, p]));
   const { unenrolled, perIssue } = capture(issues, enrolled, nowMs, t);
 
   const notEnrolled = [];
   const seen = new Set<string>();
   for (const [pid, { name, keys }] of [...unenrolled].sort((a, b) => (lower(a[1].name) < lower(b[1].name) ? -1 : lower(a[1].name) > lower(b[1].name) ? 1 : 0))) {
+    const project = projectsById.get(pid);
+    if (project !== undefined && isTerminalProject(project)) continue;
     seen.add(pid);
     const sorted = [...keys].sort();
     const extra = sorted.length > 5 ? ` (+${sorted.length - 5} more)` : "";
@@ -229,7 +233,7 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
         name,
         `${keys.length} completed shipping issue(s) in last ${t.capture_days}d (${sorted.slice(0, 5).join(", ")}${extra}); project ${pid} not in eris socrates settings enrolment`,
         `ask the operator to enrol '${name}' via \`eris socrates enrol\``,
-        projects.find((p) => p.id === pid)?.url,
+        project?.url,
       ),
     );
   }
@@ -281,7 +285,7 @@ export function socratesChecks(input: { readonly socrates: TpmSocrates; readonly
   const graduation = [];
   const missingKeys = new Set(perIssue.filter((f) => f.id === "socrates-capture-missing").map((f) => f.ref));
   for (const p of projects) {
-    if (p.state === "completed" || p.state === "canceled" || !workAllDone(p) || !enrolled.has(p.id)) continue;
+    if (isTerminalProject(p) || !workAllDone(p) || !enrolled.has(p.id)) continue;
     const open = epics.filter((e) => epicMatches(e, p));
     const missing = issues.filter((i) => i.project_id === p.id && missingKeys.has(i.key)).length;
     if (open.length > 0 || missing > 0) {

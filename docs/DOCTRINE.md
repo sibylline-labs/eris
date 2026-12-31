@@ -92,6 +92,9 @@ in the JSON Schema under `x-eris-floor` as data a builder can show:
 - U2 changes always owe `revert-path`, `zero-downtime` and `e2e`; U3 changes owe those and
   `rollback-rehearsal`. A `user_impact.U2` or `U3` list may add, never drop.
 - `final-gates` and `user-impact` are never `off` (they may run `lite` or `once-at-end`).
+- `plan-review` and `adversarial-review` may be `off` in a policy, but `eris gate check` refuses it on a change to a
+  registered surface, and in a repo with a manifest and no registry
+  ([GATE.md](GATE.md#reviews-a-posture-cannot-turn-off)). `eris doctrine gates` sees no change, so it prints `off`.
 - `lifts` names only U0 and U1 classes, at `R1` or `R2`.
 - U3 is capped at `R1` in `ceilings`.
 - An operator's override (`resolveExecutionPolicy`, `resolveReviewMechanism` in `eris/gates-contract`) may
