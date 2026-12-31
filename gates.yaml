@@ -16,6 +16,8 @@ rules:
       paths:
         # One-way unlock decision, human door-signoff checks, hard rules, qualifiers
         - plugins/gate/unlock.ts
+        # The other open pull requests a merge would carry, which keep it human-signed
+        - plugins/gate/contained.ts
         # Hosted CI routing, allowlists, and posture evaluation
         - plugins/gate/ci.ts
         # Surface lock state, change budget counting, and unlocked announcements

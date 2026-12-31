@@ -1,7 +1,7 @@
 /**
  * The socrates plugin's manifest: `eris socrates submit`, `classify`,
- * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy` and `evidence` as registry rows plus
- * a handler thunk (docs/dev/PLUGINS.md).
+ * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy`, `evidence`, `enrol`,
+ * `scope` and `settings` as registry rows plus a handler thunk (docs/dev/PLUGINS.md).
  *
  * No `product`: every install has the verbs, and the endpoint answers an
  * unentitled workspace with a subscribe link, which the verb prints.
@@ -60,7 +60,40 @@ export default definePlugin({
       usage: "<epic> [--amend <child>=<path>]...",
       flags: [{ name: "--amend", takesValue: true, repeatable: true, valueName: "child>=<path", summary: "Edit a Done child from a JSON file before it is written" }],
     },
-    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)" },
+    "socrates harmonize": {
+      summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)",
+      json: true,
+      usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]",
+      flags: [
+        { name: "--epic", takesValue: true, valueName: "id", summary: "Sweep only this review Epic (identifier or id)" },
+        { name: "--force", takesValue: false, summary: "Apply clean entries immediately without waiting for the veto window" },
+        { name: "--filter-nfr-conflicts", takesValue: false, summary: "Dismiss compliance-only NFR conflict cards during the sweep" },
+        { name: "--limit", takesValue: true, valueName: "n", summary: "Maximum open Epics to scan in an org-wide sweep (1-50)" },
+      ],
+    },
+    "socrates revert": {
+      summary: "Supersede a previously applied living-doc entry and post a revert receipt (an org admin's)",
+      json: true,
+      usage: "(--candidate <id> | --entry <id>) [--reason <text>]",
+      flags: [
+        { name: "--candidate", takesValue: true, valueName: "id", summary: "The candidate id to revert" },
+        { name: "--entry", takesValue: true, valueName: "id", summary: "The living-doc entry id to revert (pass --candidate if ambiguous)" },
+        { name: "--reason", takesValue: true, valueName: "text", summary: "Optional reason recorded on the superseded entry (<= 500 chars)" },
+      ],
+    },
+    "socrates settings": { summary: "Read and change the org's Socrates settings (policy, harmonize, enrolment, assets, health, usage, Canon, team)" },
+    "socrates settings harmonize": {
+      summary: "Show or change opt-in auto-harmonize and end-condition escalation settings (an org admin's)",
+      json: true,
+      usage: "[--auto on|off] [--veto-hours <n>] [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]",
+      flags: [
+        { name: "--auto", takesValue: true, valueName: "on|off", summary: "Turn nightly exception-only auto-harmonize on or off" },
+        { name: "--veto-hours", takesValue: true, valueName: "n", summary: "Hours a review Epic waits before clean entries auto-apply (1-168)" },
+        { name: "--source-comment", takesValue: true, valueName: "on|off", summary: "Comment on the source issue on an end-condition rejection" },
+        { name: "--exception-card", takesValue: true, valueName: "on|off", summary: "File a needs-input Exception sub-issue on an end-condition rejection" },
+        { name: "--operator-ask", takesValue: true, valueName: "on|off", summary: "Raise an Operator Ask on an end-condition rejection" },
+      ],
+    },
     "socrates settings team": {
       summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)",
       json: true,
@@ -94,6 +127,19 @@ export default definePlugin({
       flags: [{ name: "--remove", takesValue: false, summary: "Unenrol the project instead" }],
     },
     "socrates settings projects": { summary: "List the Linear projects that can be enrolled, and which already are (an org admin's)", json: true, usage: "" },
+    "socrates settings assets": {
+      summary: "Show the repos, packages, URLs and surfaces an enrolled project owns, or bind them (an org admin's)",
+      json: true,
+      pos: ["project?"],
+      usage: "<project> [--repo <owner/name>]... [--package <pkg>]... [--url <https://...>]... [--surface <kind>]...",
+      flags: [
+        { name: "--repo", takesValue: true, repeatable: true, valueName: "owner/name", summary: "A GitHub repo; those given replace the list" },
+        { name: "--package", takesValue: true, repeatable: true, valueName: "pkg", summary: "A published package; those given replace the list" },
+        { name: "--url", takesValue: true, repeatable: true, valueName: "https://...", summary: "A live https URL; those given replace the list" },
+        { name: "--surface", takesValue: true, repeatable: true, valueName: "kind", summary: "A surface kind, such as docs or mcp; those given replace the list" },
+      ],
+    },
+    "socrates scope": { summary: "List the actively enrolled projects with their repos, packages, URLs and surfaces", json: true, usage: "" },
     "socrates enrol": {
       summary: "Enrol a Linear project in Socrates (an org admin's), or unenrol it with --remove",
       json: true,
@@ -164,11 +210,12 @@ export default definePlugin({
     "socrates export-review": {
       summary: "Compile Canon and the project's decisions into review criteria",
       json: true,
-      usage: "[--project <name>] [--out <path> [--check]]",
+      usage: "[--project <name>] [--out <path> [--check]] [--public]",
       flags: [
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
         { name: "--out", takesValue: true, file: true, valueName: "path", summary: "Write the block into this file, such as REVIEW.md" },
         { name: "--check", takesValue: false, summary: "Write nothing; exit 1 when --out's block differs from the compiled one" },
+        { name: "--public", takesValue: false, summary: "Export project decisions only (excluding org-wide Canon), omit hashes and scrub private references for public repos" },
       ],
     },
     "socrates status": {
@@ -201,10 +248,19 @@ export default definePlugin({
                                             policy_hash?, repo_policy?, meta: {_links: {override?}}}
   eris socrates resolve                    {epic, outcome, applied, carried_over, carry_over_epic?,
                                             amended?, reporting, contract_version}
+  eris socrates harmonize                  {epics_scanned, epics_closed, zombie_epics_reconciled,
+                                            auto_applied, human_applied, human_rejected,
+                                            exceptions_carried, judgements_queued, nfr_checks_queued,
+                                            entries: [{candidate_id, entry_id, issue_identifier,
+                                            doc_url}], contract_version}
+  eris socrates revert                     {candidate_id, entry_id, doc_id, doc_url, status,
+                                            contract_version}
   eris socrates consult                    {docs: [{doc, title, url, markdown, fetched_at,
                                             contract_version}], unavailable: [{doc, status, code,
                                             detail, settings?}], contract_version}
   eris socrates export-review              {criteria: [{name, instructions}], omitted}
+  eris socrates settings harmonize         {harmonize: {auto_harmonize, veto_window_hours,
+                                            end_condition_escalation} | null, contract_version}
   eris socrates settings team              {project, override: {id, key}?, filing_team: {id, key,
                                             source}, contract_version}
   eris socrates settings policy            {policy: {rubric_version, version, source, policy_hash, policy,
@@ -219,6 +275,9 @@ export default definePlugin({
   eris socrates settings projects          {projects: [{id, name, url, enrolled, source, readable}],
                                             contract_version}
   eris socrates enrol                      the same receipt: {project, enrolled, source, contract_version}
+  eris socrates settings assets            {project, repos, packages, urls, surfaces, contract_version}
+  eris socrates scope                      {canon_hash?, projects: [{id, name, team_id?, repos, packages,
+                                            urls, surfaces, canon_hash?}], contract_version}
   eris socrates settings health            {health: {install, webhook, reconcile, stuck}, contract_version}
   eris socrates settings usage             {usage: {window_days, entries, accept_rate, reject_rate,
                                             classifications}, contract_version}

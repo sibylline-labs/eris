@@ -1,7 +1,7 @@
 /**
  * frontend.ts — which of a change's paths sit under a frontend root, for the floor's `e2e` row.
  *
- * The roots are `repo.frontend_roots` in the checkout's root `eris.yaml`, read from both the target
+ * The roots are `repo.frontend_roots` in the checkout's root manifest, read from both the target
  * head (working tree when `headSha` is omitted, or the committed `headSha` tree when explicit
  * `--head-sha` is supplied) and the merge-base of `base` and that head, so a change cannot drop its
  * own root. Without `headSha`, the changed paths are the working tree against that merge-base plus
@@ -11,10 +11,11 @@
  * Outside a git checkout there is no change to read, and nothing is touched.
  */
 
-import { lstatSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { manifestSyntax, parseManifestText } from "../../src/cli/plugin";
 import { precondition } from "./failure";
 import { changedPaths, type Git, mergeBase, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { headManifest, manifestAt, type RootManifest } from "./manifest";
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
@@ -41,52 +42,20 @@ function normRoot(raw: string): string | null {
   return n === ".." || n.startsWith("../") ? null : n;
 }
 
-/** The `repo.frontend_roots` of one side's root `eris.yaml` text (none: `[]`). */
-function declaredRoots(label: string, text: string): string[] {
+/** The `repo.frontend_roots` of one side's root manifest (none: `[]`). */
+function declaredRoots(label: string, { name, text }: RootManifest): string[] {
   let doc: unknown;
   try {
-    doc = Bun.YAML.parse(text.replace(/^﻿/, ""));
+    doc = parseManifestText(name, text);
   } catch (e) {
-    return unresolved(`eris.yaml (${label}) is not YAML: ${e instanceof Error ? e.message.split("\n")[0] : "parse failed"}`);
+    return unresolved(`${name} (${label}) is ${manifestSyntax(name)}: ${e instanceof Error ? e.message.split("\n")[0] : "parse failed"}`);
   }
   const at = (v: unknown, key: string): unknown => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>)[key] : undefined);
   const list = at(at(doc, "repo"), "frontend_roots");
   if (list === undefined || list === null) return [];
-  const bad = () => unresolved(`eris.yaml (${label}): repo.frontend_roots must be a list of repo-relative directories`);
+  const bad = () => unresolved(`${name} (${label}): repo.frontend_roots must be a list of repo-relative directories`);
   if (!Array.isArray(list)) return bad();
   return list.map((entry) => (typeof entry === "string" ? (normRoot(entry) ?? bad()) : bad()));
-}
-
-/** The working tree's root `eris.yaml`, or null when there is none; refuses symlinks and non-regular files. */
-function headManifest(top: string): string | null {
-  const path = `${top}/eris.yaml`;
-  try {
-    const st = lstatSync(path);
-    if (!st.isFile()) return unresolved("eris.yaml is not a regular file");
-    return readFileSync(path, "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    return unresolved(`eris.yaml could not be read: ${(e as Error).message}`);
-  }
-}
-
-/** Read a committed regular-file root `eris.yaml` at `rev`, or null when absent; refuses symlinks, gitlinks, and git errors. */
-async function readRegularRootManifest(g: Git, top: string, rev: string): Promise<string | null> {
-  const ls = await run(g, top, ["ls-tree", "-z", rev, "--", "eris.yaml"]);
-  if (!ok(ls)) return unresolved(`git could not list eris.yaml at ${rev.slice(0, 12)}`);
-  const entries = ls.stdout.toString("utf8").split("\0").filter((rec) => rec !== "");
-  if (entries.length === 0) return null;
-  const rec = entries[0]!;
-  if (rec.startsWith("120000 ") || rec.startsWith("160000 ")) {
-    return unresolved(`eris.yaml at ${rev.slice(0, 12)} is a symlink or gitlink`);
-  }
-  const tab = rec.indexOf("\t");
-  if (tab === -1 || rec.slice(tab + 1) !== "eris.yaml" || !rec.slice(0, tab).includes(" blob ")) {
-    return unresolved(`eris.yaml at ${rev.slice(0, 12)} is not a regular file`);
-  }
-  const shown = await run(g, top, ["show", `${rev}:eris.yaml`]);
-  if (!ok(shown)) return unresolved(`git could not read eris.yaml at ${rev.slice(0, 12)}`);
-  return shown.stdout.toString("utf8");
 }
 
 /** What the change since `base` touches under the frontend roots (against explicit `headSha` when given, else checkout working tree); empty when no side lists a root. */
@@ -107,23 +76,23 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
     if (targetHead === null) {
       return unresolved(`--head-sha ${headSha.slice(0, 12)} does not name a commit in this checkout`);
     }
-    const headText = await readRegularRootManifest(g, top, targetHead);
-    const head = headText === null ? [] : declaredRoots(`head ${targetHead.slice(0, 12)}`, headText);
+    const headDoc = await manifestAt(g, top, targetHead, unresolved);
+    const head = headDoc === null ? [] : declaredRoots(`head ${targetHead.slice(0, 12)}`, headDoc);
     const tip = await revParse(g, base, top);
     if (tip === null) {
       return unresolved(`base ${base} does not name a commit in this checkout, so frontend roots cannot be verified for --head-sha ${targetHead.slice(0, 12)}`);
     }
     const fork = await mergeBase(g, top, tip, targetHead);
     if (fork === null) {
-      const tipText = await readRegularRootManifest(g, top, tip);
-      const tipRoots = tipText === null ? [] : declaredRoots(`base ${base}`, tipText);
+      const tipDoc = await manifestAt(g, top, tip, unresolved);
+      const tipRoots = tipDoc === null ? [] : declaredRoots(`base ${base}`, tipDoc);
       if (head.length > 0 || tipRoots.length > 0) {
-        return unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} shares no history with ${targetHead.slice(0, 12)}`);
+        return unresolved(`the root manifest lists repo.frontend_roots, but base ${base} shares no history with ${targetHead.slice(0, 12)}`);
       }
       return none;
     }
-    const baseText = await readRegularRootManifest(g, top, fork);
-    const before = baseText === null ? [] : declaredRoots("merge-base", baseText);
+    const baseDoc = await manifestAt(g, top, fork, unresolved);
+    const before = baseDoc === null ? [] : declaredRoots("merge-base", baseDoc);
     const roots = [...new Set([...head, ...before])];
     if (roots.length === 0) return none;
     const diff = await run(g, top, [
@@ -145,25 +114,25 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
     const paths = [...new Set(tracked)].filter((f) => roots.some((r) => under(f, r))).sort();
     return { roots: roots.filter((r) => paths.some((f) => under(f, r))).sort(), paths };
   }
-  const text = headManifest(top);
-  const head = text === null ? [] : declaredRoots("working tree", text);
+  const headDoc = headManifest(top, unresolved);
+  const head = headDoc === null ? [] : declaredRoots("working tree", headDoc);
   const tip = await revParse(g, base, top);
   const fork = tip === null ? null : await mergeBase(g, top, tip, "HEAD");
   if (fork === null) {
     if (head.length > 0) {
-      return unresolved(`eris.yaml lists repo.frontend_roots, but base ${base} names no commit sharing history with HEAD`);
+      return unresolved(`the root manifest lists repo.frontend_roots, but base ${base} names no commit sharing history with HEAD`);
     }
     if (tip !== null) {
-      const tipText = await readRegularRootManifest(g, top, tip);
-      const tipRoots = tipText === null ? [] : declaredRoots(`base ${base}`, tipText);
+      const tipDoc = await manifestAt(g, top, tip, unresolved);
+      const tipRoots = tipDoc === null ? [] : declaredRoots(`base ${base}`, tipDoc);
       if (tipRoots.length > 0) {
-        return unresolved(`eris.yaml at base ${base} lists repo.frontend_roots, but base ${base} shares no history with HEAD`);
+        return unresolved(`the root manifest at base ${base} lists repo.frontend_roots, but base ${base} shares no history with HEAD`);
       }
     }
     return none;
   }
-  const baseText = await readRegularRootManifest(g, top, fork);
-  const before = baseText === null ? [] : declaredRoots("merge-base", baseText);
+  const baseDoc = await manifestAt(g, top, fork, unresolved);
+  const before = baseDoc === null ? [] : declaredRoots("merge-base", baseDoc);
   const roots = [...new Set([...head, ...before])];
   if (roots.length === 0) return none;
   const tracked = await changedPaths(g, top, fork);

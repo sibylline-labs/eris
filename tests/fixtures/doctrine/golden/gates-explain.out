@@ -39,6 +39,8 @@ guarded	user-impact	on
     Rounds a remediation loop may run before it stops and a human signs off with every round's report (default 2, at most 5).
 @remediate	scope	findings-only
     What a remediation round may change (findings-only: the open review findings and nothing else).
+@ask	mode	paused
+    Whether a loop may put its questions to the operator as asks: active (default), paused.
 @ask	two_way_timeout	24h
     How long a two-way ask with a recommendation waits before it is answered with that recommendation: none (default), or <n>h from 4 to 720. A one-way ask never times out.
 @ask	digest	daily

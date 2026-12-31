@@ -47,6 +47,8 @@ export { RexCoords };
 export const REX_MIN_VERSION = "1.0.0";
 /** The Rex session loops open their windows in, unless `--rex-session` names another. */
 export const REX_SESSION_DEFAULT = "eris-loops";
+/** The env var set inside every Rex window `openRexWindow` creates, naming its shared container session. */
+export const REX_LOOP_SESSION_ENV = "ERIS_LOOP_REX_SESSION";
 /** A Rex call answers fast; a server that does not is unreachable. */
 const REX_TIMEOUT_MS = 15_000;
 /** Brief pause after Ctrl+C before closing a block so the program can handle SIGINT. */
@@ -84,11 +86,11 @@ export type RexProbe =
   | { readonly ok: false; readonly absent: boolean; readonly why: string };
 
 const Whoami = Schema.Struct({ endpoint: Schema.optionalKey(Schema.String), rex_version: Schema.optionalKey(Schema.String) });
-const Created = Schema.Struct({
+export const Created = Schema.Struct({
   window_id: Schema.NullOr(Schema.String),
   block_ids: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String))),
 });
-const CreatedSession = Schema.Struct({
+export const CreatedSession = Schema.Struct({
   session_id: Schema.String,
   initial_windows: Schema.optionalKey(Schema.NullOr(Schema.Array(Created))),
 });
@@ -100,12 +102,12 @@ const Process = Schema.Struct({ last_exit: Schema.optionalKey(Schema.NullOr(Exit
 const ProgramRecord = Schema.Struct({ state: Schema.optionalKey(Schema.NullOr(Schema.String)) });
 const ProgramStatus = Schema.Struct({ records: Schema.optionalKey(Schema.NullOr(Schema.Array(ProgramRecord))) });
 
-const decodeOr = <S extends Schema.Top>(schema: S, raw: unknown): S["Type"] | null => {
+export const decodeOr = <S extends Schema.Top>(schema: S, raw: unknown): S["Type"] | null => {
   const d = decodeResult(schema, raw);
   return d._tag === "Success" ? d.success : null;
 };
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -213,7 +215,8 @@ function rememberContainer(run: Run, server: string, label: string, sessionId: s
   }
 }
 
-function writeOwnerOnly(dir: string, path: string, text: string): void {
+/** Write `path` whole (temp file + rename) in `dir`, owner-only (dir 0700, file 0600). */
+export function writeOwnerOnly(dir: string, path: string, text: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = join(dir, `.tmp-${randomBytes(6).toString("hex")}`);
@@ -296,7 +299,8 @@ export function rexBin(run: Run): string {
   return bin;
 }
 
-async function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string> {
+/** `rex -S <server> <args>`'s stdout; a call that fails is `loop-launch-failed`. */
+export async function rexCall(run: Run, bin: string, server: string, args: readonly string[], what: string, input?: string): Promise<string> {
   const r = await runChild(run, [bin, "-S", server, "--autostart=false", ...args], {
     timeoutMs: REX_TIMEOUT_MS,
     ...(input !== undefined ? { input } : {}),
@@ -312,7 +316,7 @@ const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const shQuote = (v: string): string => `'${v.replaceAll("'", `'\\''`)}'`;
 
 /** Always scrubbed from a Rex terminal even if inherited from the Rex server's own env. */
-const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN"];
+const ALWAYS_UNSET = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_HOST_SESSION_ID", "ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN", REX_LOOP_SESSION_ENV];
 
 /** Every name the env file must `unset` so the Rex server's own env cannot leak into the loop child. */
 export function rexUnsetNames(
@@ -369,7 +373,7 @@ export interface RexOpen {
 export async function openRexWindow(run: Run, o: RexOpen): Promise<RexCoords> {
   const envFile = join(envDir(run.home), `${randomBytes(12).toString("hex")}.env`);
   try {
-    writeOwnerOnly(envDir(run.home), envFile, envFileText(o.env, o.unset));
+    writeOwnerOnly(envDir(run.home), envFile, envFileText({ ...o.env, [REX_LOOP_SESSION_ENV]: o.sessionLabel }, o.unset));
   } catch (e) {
     launchFailed(`cannot write the loop's env file under ${envDir(run.home)}: ${(e as Error).message}`);
   }
@@ -476,9 +480,35 @@ export async function rexClose(run: Run, coords: RexCoords, opts: { readonly int
   if (r.code !== 0 && !/not found/i.test(childDetail(r))) launchFailed(`rex block close failed (rc=${r.code}): ${childDetail(r)}`);
 }
 
-/** Focus the block on the server, then ask the connected Rex app to show its session and window. */
-export async function rexOpenInApp(run: Run, coords: RexCoords): Promise<void> {
+const ClientList = Schema.Struct({
+  clients: Schema.Array(
+    Schema.Struct({
+      info: Schema.optionalKey(Schema.NullOr(Schema.Struct({ kind: Schema.optionalKey(Schema.String), label: Schema.optionalKey(Schema.String) }))),
+      principal: Schema.optionalKey(Schema.NullOr(Schema.Struct({ kind: Schema.optionalKey(Schema.String) }))),
+      connection_state: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+/**
+ * The label of the Rex app running on this machine, or null when there is not exactly one. An app has the
+ * same label on every server it is attached to, and here it is the one attached over the local socket.
+ */
+export async function thisMachinesApp(run: Run): Promise<string | null> {
+  const r = await runChild(run, [rexBin(run), "--autostart=false", "client", "ls", "--json"], { timeoutMs: REX_TIMEOUT_MS });
+  const listed = r.kind === "exited" && r.code === 0 ? decodeOr(ClientList, parseJson(r.stdout)) : null;
+  const labels = new Set(
+    (listed?.clients ?? []).flatMap((c) =>
+      c.info?.kind === "app" && c.principal?.kind === "peer" && (c.connection_state ?? "connected") === "connected" && (c.info.label ?? "") !== "" ? [c.info.label!] : [],
+    ),
+  );
+  return labels.size === 1 ? [...labels][0]! : null;
+}
+
+/** Focus the block on the server, then ask a connected Rex app to show its session and window: the one labelled `app`, else the only one. */
+export async function rexOpenInApp(run: Run, coords: RexCoords, app?: string): Promise<void> {
   const bin = rexBin(run);
   await rexCall(run, bin, coords.server, ["focus", coords.block_id, "-s", coords.session_id], "focus");
-  await rexCall(run, bin, coords.server, ["do", "session.select", `session_id=${coords.session_id}`, `window_id=${coords.window_id}`], "do session.select");
+  const client = app === undefined ? [] : [`--client=${app}`];
+  await rexCall(run, bin, coords.server, [...client, "do", "session.select", `session_id=${coords.session_id}`, `window_id=${coords.window_id}`], "do session.select");
 }

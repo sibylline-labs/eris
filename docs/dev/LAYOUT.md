@@ -9,6 +9,9 @@ eris                    # POSIX sh shim: unsets BUN_CONFIG_VERBOSE_FETCH, execs 
 bin/eris.ts             # the package's `eris` command (package.json `bin`, for an npm or bun install): an
                         #   `env -S bun --no-env-file --config=/dev/null` shebang, refuses BUN_CONFIG_VERBOSE_FETCH
                         #   (eris-verbose-fetch-set), then runs src/main.ts's runProgram; tests/bin.test.ts
+eris.config.ts          # how eris and the harness run this repo (conventions, ci.local gates, ratchets)
+pragma.ts               # the architecture rules `pragma lint --strict` holds
+REVIEW.md               # what a pull request review checks
 package.json            # @sibylline-labs/eris: `bin`, `exports`, and `files`, the allow-list of what the npm
                         #   tarball holds (tests/package.test.ts reads `npm pack --dry-run`)
 src/                    # The TS program the shim and the bin run
@@ -47,6 +50,10 @@ src/                    # The TS program the shim and the bin run
                         #   skill-kind contract check, exported from the SDK)
 ts/lib/eris-fail.ts     # the ERROR/slug/fix/docs failure block, and the WARN lines
 plugins/index.ts        # the plugins this build compiles in, composed by src/main.ts (docs/dev/PLUGINS.md)
+plugins/checks/         # `eris checks report|stats` (docs/CHECKS.md): index.ts (manifest), checks.ts (the handlers). The client every
+                        #   check reports through is src/cli/check-run.ts, over the wire shapes in src/cli/checks-contract.ts
+plugins/settings/       # `eris settings notifications` (docs/SETTINGS.md): index.ts (manifest), settings.ts (the GET and PUT of
+                        #   /v1/doorbell/preferences on the login bearer), contract.ts (the wire shapes)
 plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstall` (docs/ADVISOR.md, plugins/advisor/README.md):
                         #   zero-Eris-auth cross-harness advisor — index.ts (manifest), advisor.ts (handlers), backends.ts
                         #   (HTTP via HeraHttp + local CLI subscriptions), config.ts (~/.eris/advisor.json), mcp.ts (stdio MCP server),
@@ -54,13 +61,14 @@ plugins/advisor/        # `eris advisor ask|mcp|status|set|on|off|setup|uninstal
 plugins/doctrine/       # `eris doctrine check|schema|gates|effect|pull|path`: index.ts (the manifest, and doctrinePlugin(defaults), the
                         #   same plugin reading a distribution's doctrine and profiles files), doctrine.ts (the
                         #   handlers), pull.ts (pull and path, and freshTree, the tree the loop verbs read), org-tree.ts (the pulled tree: write, verify, swap), governed.ts (the policy that governs a verb's work: the org's tree, or the gateway's resolution); the contract is packages/gates-contract, imported by name (docs/DOCTRINE.md)
-plugins/loop/           # `eris loop list|resolve|launch|status|resume|stop|reap|hand-back`: index.ts (the manifest, and loopPlugin(defaults): the org's verified
+plugins/loop/           # `eris loop list|resolve|launch|capacity|status|resume|stop|reap|hand-back`: index.ts (the manifest, and loopPlugin(defaults): the org's verified
                         #   tree and the distribution seams a build supplies, and loopRows), runtime.ts (the LoopRuntime contract a
                         #   build's runtime implements), sessions.ts (a ref resolved over every runtime), handlers.ts (the dispatch and the one failure render), help.ts, deps.ts (the
                         #   endpoint, the child env and the subprocess seam), names.ts (operand normalisers), target.ts (key or
                         #   yak id), claims.ts (the claim and its ledger, primary and legacy directories), body.ts (a body from the verified tree), prompt.ts
                         #   (the header), claude.ts (the background-job runtime: ~/.claude/jobs, claude --bg, stop, agents),
-                        #   transitions.ts (In Progress and Todo moves), launch.ts, hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
+                        #   transitions.ts (In Progress and Todo moves), launch.ts, host.ts, delegate.ts and pointers.ts (a launch
+                        #   on another Rex host: reaching it, running it there, the pointer kept here), route.ts (the other verbs on that host, and reap --host), cloud.ts and cloud-verbs.ts (--host demeter: the start of a cloud run, and the verbs on one), capacity.ts and place.ts (loops against a machine's cap, and --host auto over every host), hand-back.ts, stop.ts, open-prs.ts (the PRs a tpm loop would leave open), resume.ts, status.ts
                         #   (a job's state, in-flight calls, newest message), reap.ts and reap-worktrees.ts (docs/LOOP.md)
 plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate|linear-review|ci`: index.ts (the manifest, and gatePlugin(defaults): the ladder file and the
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
@@ -69,7 +77,7 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   the evidence burden and the surfaces a change crosses), impact.ts (the class and doors a build computes from the change), shape.ts (the lines a zero-downtime,
                         #   first-contact or deployed receipt carries), actor.ts (who recorded it), store.ts (the endpoint); `ci`: ci.ts (the event,
                         #   the route, the GET-only fetch), ci-verb.ts (the verb and its legs), registry.ts (.claude/surfaces.yml read
-                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), ledger.ts (lock and budget
+                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), contained.ts (the open pull requests a merge carries), ledger.ts (lock and budget
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
                         #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
                         #   subcommands.ts (monotone, schema included by default and overridable; remediate composed through GateDefaults.subcommands) and
@@ -96,8 +104,9 @@ plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issu
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)
-plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), connectors.ts (`demeter connectors`),
-                        #   trigger-edit.ts (`triggers update`, in place), edit.ts (the change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
+plugins/demeter/        # `eris demeter`: demeter.ts (the verbs), call.ts (the shape each verb takes), run-start.ts (what a start may carry, shared with `loop launch`), connectors.ts (`demeter connectors`),
+                        #   connector-args.ts (what create and update share), connector-edit.ts and trigger-edit.ts (`update`, in place), edit.ts (the
+                        #   change an edit states before it sends), secret.ts (a connector's secret, from stdin or a hidden prompt), contract.ts,
                         #   gateway.ts, labels.ts (label names to ids), opencode.ts (attach) (docs/DEMETER.md)
 plugins/workbench/      # `eris workbench setup|status|uninstall|doctor` (docs/WORKBENCH.md): workbench.ts (the verbs),
                         #   worker.ts (the Linear coding worker's CLI and settings file)
@@ -110,7 +119,7 @@ plugins/tpm/            # `eris tpm audit` (docs/TPM.md): index.ts (the manifest
                         #   other families), shared.ts (the finding builder and thresholds), olympus.ts (the signed-in
                         #   /v1/linear and /v1/socrates reads), local.ts (repos, gh PRs, Workbench sessions),
                         #   fakes.ts (builders for tests only)
-plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|dream|status|policy|evidence|settings`: index.ts (the manifest), submit.ts
+plugins/socrates/       # `eris socrates submit|classify|resolve|harmonize|revert|discover|consult|export-review|dream|status|policy|evidence|scope|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
                         #   links), answers.ts (the --answer/--override parsers classify and submit share), policy.ts
@@ -120,14 +129,15 @@ plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consul
                         #   open review Epics, one candidate's state), unfit.ts (the --evidence-file a submit --unfit
                         #   sends), fragment.ts (the committed line range a submit --fragment reads, under its
                         #   repo@sha:path#L provenance), evidence.ts (`evidence`: one stored fragment, read back),
-                        #   resolve.ts (a closed review Epic, resolved on the server), discover.ts (first-parent
+                        #   resolve.ts (a closed review Epic, resolved on the server), harmonize.ts (`settings harmonize`,
+                        #   `harmonize` and `revert` for exception-only auto-harmonize and entry supersede), discover.ts (first-parent
                         #   commits after the per-repo cursor in ~/.eris/socrates/cursors.json), consult.ts (a living
                         #   doc, or a brief of six, read whole over the consult route), export-review.ts (`export-review`: Canon and the
                         #   decisions compiled into review criteria, docs/SOCRATES-REVIEW.md), settings.ts (`settings team`, and the group's routing) and
-                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, `detail` and `teams` over their own routes, and `enrol`),
+                        #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, `detail`, `teams` and `assets` over their own routes, and `enrol` and `scope`),
                         #   socrates-contract.v1.ts (the vendored submit contract, unfit included) and
                         #   socrates-contract.v1.verbs.ts (classify, policy, evidence, consult, resolve,
-                        #   status, settings); their golden file is tests/fixtures/socrates-contract-v1.json
+                        #   status, settings, assets, scope, harmonize, revert); their golden file is tests/fixtures/socrates-contract-v1.json
 plugins/yak/            # `eris yak` as a plugin: index.ts (the manifest: rows + handler thunks), handlers.ts
                         #   (the dispatcher), yak.ts (the core), points.ts, extension.ts and usage.ts (the hook points a distribution extends the verbs at, what runs them, and their help lines), yak-{identity,context,submit}.ts, yak-reports.ts (`eris yak reports`, the org's own vendor reports with their Linear state), yak-clusters.ts (`eris yak clusters` and `eris yak show`, the hot clusters and one cluster or observation),
                         #   login.ts (`eris login`/`logout`, the device-code client), whoami.ts (`eris whoami`, the org a directory acts as), tokens.ts (`eris tokens ls|create|revoke`, an org's API tokens), org.ts (`eris org members [deactivate <id>]`, `eris org connect-linear` and `eris org delete --export|--confirm`, over the gateway's bearer `/v1/org/members`, `/v1/org/linear/connect`, `/v1/org/me`, `/v1/org/tokens` and `/v1/org/deletion` routes), yak-setup.ts (mints the bearer; docs/YAK.md); the wire contract is packages/yak-contract, imported by name
@@ -189,7 +199,7 @@ rule-tests/             #   are read through readEnv), plugin-manifest-lazy-hand
                         #   runtime-imports-no-testing (the program never imports testing/),
                         #   mandate-handle-* and mandate-* (a mandate bearer is read, sent and printed in named files only),
                         #   no-raw-fetch-outside-hera + no-zod-imports (HTTP through HeraHttp, shapes as Effect Schemas),
-                        #   regex-no-lookbehind (the pinned bun interprets a lookbehind pattern)
+                        #   regex-no-lookbehind (bun 1.3 interprets a lookbehind pattern)
 tests/                  # `bun test ./tests` — the whole suite. helpers/blackbox.ts drives the real
                         #   `./eris` in a physical per-test sandbox (PATH fakes, hideReal); helpers/plugins/
                         #   holds a tripwire plugin; helpers/release-fixture.ts is GitHub's releases API

@@ -78,7 +78,11 @@ export declare const AskDigest: Schema.Literals<readonly ["off", "hourly", "dail
 export type AskDigest = typeof AskDigest.Type;
 /** `"none"` is null, `"<n>h"` with n within the bounds is n, anything else is undefined. */
 export declare function twoWayTimeoutHours(value: string): number | null | undefined;
+export declare const ASK_MODES: readonly ["active", "paused"];
+export declare const AskMode: Schema.Literals<readonly ["active", "paused"]>;
+export type AskMode = typeof AskMode.Type;
 export declare const AskPolicy: Schema.Struct<{
+    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
     readonly two_way_timeout: Schema.optionalKey<Schema.String>;
     readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
     readonly session_budget: Schema.optionalKey<Schema.Number>;
@@ -97,6 +101,7 @@ export declare const DoctrinePolicy: Schema.Struct<{
         }>>>;
     }>>;
     readonly ask: Schema.optionalKey<Schema.Struct<{
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
         readonly two_way_timeout: Schema.optionalKey<Schema.String>;
         readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
         readonly session_budget: Schema.optionalKey<Schema.Number>;

@@ -34,6 +34,8 @@ let meStatus = 200;
 let meEntitlements: Record<string, string> | null = null;
 /** Whether the org has no Linear workspace, which `me` answers as `linear: null`. */
 let meNoLinear = false;
+/** The bearer of each `DELETE /v1/org/tokens/self`. */
+let revoked: (string | null)[] = [];
 const ME_TAIL = {
   entitlements: { accounts: "active", yak: "trialing" },
   features: {},
@@ -56,6 +58,10 @@ beforeAll(() => {
       if (path === "/v1/device/code") {
         return Response.json({ device_code: DEVICE_CODE, user_code: "BCDF-GHJK", verification_uri: "https://dash.example.test/device", expires_in: 600, interval: 1 });
       }
+      if (path === "/v1/org/tokens/self" && req.method === "DELETE") {
+        revoked.push(req.headers.get("authorization"));
+        return Response.json({ tokenId: "tok_1" });
+      }
       if (path === "/v1/org/me") {
         if (meStatus !== 200) return Response.json({ error: { code: "unauthorized" } }, { status: meStatus });
         const org = req.headers.get("authorization")?.split("_")[1] ?? "";
@@ -74,6 +80,7 @@ beforeEach(() => {
   meStatus = 200;
   meEntitlements = null;
   meNoLinear = false;
+  revoked = [];
   root = realpathSync(mkdtempSync(join(sandbox, "t-")));
   home = join(root, "home");
   mkdirSync(home);
@@ -246,11 +253,45 @@ describe("eris whoami", () => {
     const after = await drive(runWhoami as never, [], { cwd: c });
     expect({ rc: after.rc, first: after.stdout.split("\n")[0] }).toEqual({ rc: 0, first: `org: ${ORG_C}` });
   });
+
+  // admits: whoami hiding a distinct repo.tracker_org or letting a malformed repo.tracker_org slip past; observed on stdout/stderr over real HTTP.
+  it("reports tracker org when repo.tracker_org differs from repo.org, omits it under ERIS_ORG, and fails closed when invalid", async () => {
+    const a = checkout("a");
+    await login(ORG_A, a);
+    await login(ORG_B, a);
+
+    const split = join(root, "split");
+    mkdirSync(join(split, ".git"), { recursive: true });
+    writeFileSync(join(split, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_A}\n`);
+
+    const shown = await drive(runWhoami as never, [], { cwd: split });
+    expect(shown.rc).toBe(0);
+    expect(shown.stdout).toContain(`org: ${ORG_B}\nwhy: repo.org in ${join(split, "eris.yaml")}\ntracker org: ${ORG_A} (default) (repo.tracker_org in ${join(split, "eris.yaml")})\n`);
+
+    // Explicit ERIS_ORG overrides both surfaces, so no separate tracker org line appears.
+    const pinned = await drive(runWhoami as never, [], { cwd: split, env: { PATH: process.env.PATH, HOME: home, ERIS_ORG: ORG_B } });
+    expect(pinned.rc).toBe(0);
+    expect(pinned.stdout).not.toContain("tracker org:");
+
+    // Unsigned-in tracker_org is flagged in the line.
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: ${ORG_C}\n`);
+    const unsigned = await drive(runWhoami as never, [], { cwd: split });
+    expect(unsigned.rc).toBe(0);
+    expect(unsigned.stdout).toContain(`tracker org: ${ORG_C} (not signed in) (repo.tracker_org in ${join(split, "eris.yaml")})\n`);
+
+    // Malformed tracker_org fails closed.
+    writeFileSync(join(split, "eris.yaml"), `service: split\nrepo:\n  org: ${ORG_B}\n  tracker_org: bogus\n`);
+    const bad = await drive(runWhoami as never, [], { cwd: split });
+    expect(bad.rc).toBe(1);
+    expect(bad.stderr).toContain("org-selector-invalid");
+    expect(bad.stderr).toContain("repo.tracker_org");
+  });
 });
 
 describe("eris logout with several orgs", () => {
-  // admits: logout in one org's repo signing every org out; file state after the verb
-  it("removes only the org this directory acts as", async () => {
+  // admits: logout in one org's repo signing every org out, or revoking another org's token; the bearers sent and the file state after each verb
+  it("revokes and removes only the org this directory acts as", async () => {
     const a = checkout("a");
     const b = checkout("b", ORG_B);
     await login(ORG_A, a);
@@ -260,10 +301,12 @@ describe("eris logout with several orgs", () => {
     expect(stored()).toEqual({ url: url(), token: bearer(ORG_A) });
     const again = await drive(runLogout as never, [], { cwd: b });
     expect(again.stdout).toBe(`not logged in to org ${ORG_B}: no token for it in ${yaksJson()}\n`);
+    expect(revoked).toEqual([`Bearer ${bearer(ORG_B)}`]);
     await login(ORG_B, a);
     const def = await drive(runLogout as never, [], { cwd: a });
     expect(def.stdout).toBe(`logged out: removed the token from ${yaksJson()}\n`);
     expect(stored()).toEqual({ url: url(), orgs: { [ORG_B]: { url: url(), token: bearer(ORG_B) } } });
+    expect(revoked).toEqual([`Bearer ${bearer(ORG_B)}`, `Bearer ${bearer(ORG_A)}`]);
   });
 });
 

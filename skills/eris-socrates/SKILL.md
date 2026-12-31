@@ -75,8 +75,8 @@ Never invent a house rule.
 | `eris socrates status`, `settings detail` | See what is pending and which review Epics are open; `detail` adds filing-team overrides and the projects Linear hides |
 | `eris socrates policy` | Print the org's policy that `classify` and `submit` apply |
 | `eris socrates discover` | List the commits in this repo that no candidate has covered yet |
-| `eris socrates resolve` | Resolve a closed review Epic |
-| `eris socrates settings teams`, `settings team`, `enrol`, `settings projects` | List the teams a project's reviews can file on (by project id only), set which one they file on, enrol a project by name or id, or list the projects that can be enrolled (an org admin's) |
+| `eris socrates resolve`, `harmonize`, `revert`, `settings harmonize` | Resolve a closed review Epic, auto-apply clean single-project decisions, revert an applied entry to `## Superseded`, or read/update auto-harmonize settings (writes are an org admin's) |
+| `eris socrates settings teams`, `settings team`, `enrol`, `settings projects`, `scope`, `settings assets` | List the teams a project's reviews can file on (by project id only), set which one they file on, enrol a project by name or id, or list the projects that can be enrolled (an org admin's). `scope` lists the active projects with the repos, packages, URLs and surfaces each owns; `settings assets` binds them, and the values given replace that list |
 
 Before you run a verb for the first time, run `eris socrates <verb> --help` and follow it.
 For a failure, the printed `fix:` line says what to do next.

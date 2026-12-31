@@ -97,9 +97,9 @@ bleed-reducing fix is raised to before the posture's ceilings and the U3 cap.
 Then, when the posture has a policy.remediate block, one
 '@remediate\\t<key>\\t<value>' line per setting (on, loop, runtime
 '<default>→<escalate>', max_rounds, scope), defaults filled in. Then one
-'@ask\\t<key>\\t<value>' line per ask setting (two_way_timeout '<n>h' or none,
-digest off|hourly|daily, session_budget), defaults filled, for every posture
-with a policy: block.
+'@ask\\t<key>\\t<value>' line per ask setting (mode active|paused,
+two_way_timeout '<n>h' or none, digest off|hourly|daily, session_budget),
+defaults filled, for every posture with a policy: block.
 Prints nothing when there is no doctrine file (no --file, the build names
 none and no org policy is pulled, or the file does not exist) or the active posture has no policy: block,
 since nothing is then skipped or deferred. A doctrine that does not parse

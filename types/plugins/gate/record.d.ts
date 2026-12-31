@@ -18,6 +18,7 @@
  */
 import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
 import type { AcceptanceVerb } from "./mandate";
@@ -131,8 +132,15 @@ export interface Recorded {
     readonly mandateStamped?: true | undefined;
     readonly copied: CopyOutcome;
     readonly secretRules: ReadonlyArray<string>;
+    /** Artifact-derived evidence kinds owed by a passing receipt that are absent from `receipt.evidence`. */
+    readonly owedLacking?: ReadonlyArray<EvidenceKind> | undefined;
     /** True when a PASS/AMENDED door-signoff was recorded over a file artifact (which `--unlock` rejects as stale-head). */
     readonly unboundDoorSignoff?: true | undefined;
+    /** Where a `final-gates` receipt says it was recorded, and the `origin` names its pull request may go by when that is not known. */
+    readonly recordedAt?: {
+        readonly branch: string | undefined;
+        readonly unsure: ReadonlyArray<string>;
+    } | undefined;
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 }

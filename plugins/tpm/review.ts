@@ -24,8 +24,9 @@ export function reviewChecks(input: { readonly repos: readonly TpmRepo[]; readon
     if (reviewed && !r.gitattributes_review) {
       out.findings.push(found("review-gitattributes-missing", ref, `${r.review_mechanism} repo with no review-* rule in .gitattributes`, "add review-* categories to .gitattributes (see docs/SOCRATES-REVIEW.md)"));
     }
-    if (reviewed && !r.review_md) out.findings.push(found("review-md-missing", ref, `${r.review_mechanism} repo with no REVIEW.md`, "run `eris socrates export-review --out REVIEW.md` and commit it"));
-    if (r.review_md && r.review_md_in_sync === false) out.findings.push(found("review-md-drifted", ref, "REVIEW.md differs from `eris socrates export-review --check`", "run `eris socrates export-review --out REVIEW.md` and commit the change"));
+    const exportCmd = r.visibility === "public" ? "eris socrates export-review --public --out REVIEW.md" : "eris socrates export-review --out REVIEW.md";
+    if (reviewed && !r.review_md) out.findings.push(found("review-md-missing", ref, `${r.review_mechanism} repo with no REVIEW.md`, `run \`${exportCmd}\` and commit it`));
+    if (r.review_md && r.review_md_in_sync === false) out.findings.push(found("review-md-drifted", ref, "REVIEW.md differs from `eris socrates export-review --check`", `run \`${exportCmd}\` and commit the change`));
     if (r.visibility === "public" && r.review_mechanism === "linear-review") {
       out.findings.push(found("review-policy-visibility-mismatch", ref, "public repo routed to linear-review alone; Linear's review agent does not read public repos", "route it to adversarial-review or both in doctrine policy.review"));
     }

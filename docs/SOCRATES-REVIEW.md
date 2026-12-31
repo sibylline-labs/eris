@@ -4,19 +4,30 @@ Turns the org's Canon and a project's Load-Bearing Decisions into criteria a PR 
 model is involved: the same docs give the same text.
 
 ```bash
-eris socrates export-review --project "<name>" --out REVIEW.md   # write the block into REVIEW.md
-eris socrates export-review --project "<name>"                    # print the block
-eris socrates export-review --project "<name>" --output json      # criteria records
-eris socrates export-review --project "<name>" --out REVIEW.md --check   # CI: exit 1 when REVIEW.md is stale
+eris socrates export-review --project "<name>" --out REVIEW.md            # write the block into REVIEW.md
+eris socrates export-review --project "<name>" --public --out REVIEW.md   # project-only scrubbed block for a public repo
+eris socrates export-review --project "<name>"                            # print the block
+eris socrates export-review --project "<name>" --output json              # criteria records
+eris socrates export-review --project "<name>" --out REVIEW.md --check    # CI: exit 1 when REVIEW.md is stale
 ```
 
 An entry is exported when it sits under any `##` section but `## Superseded` and `## Open conflicts`, and its `superseded-by:` is `-`. Its title, hash and
 statement are exported; sources, scope and dates are not. A statement over 2000 characters is cut and
 says so; a block over 100000 characters leaves the later entries out and says how many. When an
 enrolled project has no Load-Bearing Decisions doc in Linear yet (HTTP 404 `socrates_doc_not_found`),
-`export-review` warns (`socrates-doc-unavailable`) and exports Canon alone with
-`### Load-bearing decisions` set to `(none)`; a missing Canon doc or any other refusal still exits
-`1` (`socrates-refused`) and writes nothing.
+`export-review` warns (`socrates-doc-unavailable`) and exports Canon alone (or an empty
+project-decisions block under `--public`) with `### Load-bearing decisions` set to `(none)`; a
+missing Canon doc in private mode or any other refusal still exits `1` (`socrates-refused`) and
+writes nothing.
+
+Pass `--public` when exporting into a public repository. It scopes the export to the project's
+Load-Bearing Decisions alone — org-wide Canon is neither fetched nor emitted (no `### Org Canon`
+section or `Org Canon` criteria), so private org-wide architecture and internal product rules cannot
+leak into a public repository. It also omits entry hashes and deterministically strips private
+tracker links, internal hosts, secret-store paths, non-example emails, tracker/rule keys (keeping
+standard prefixes such as `RFC`, `SHA`, `UTF`, `ISO`, `CVE`, `CWE`, `EIP`, `ERC`),
+requirements/register labels and commit hashes, while keeping the rule prose intact. Pair `--public`
+with `--check` in CI so the drift check compares against the project-only scrubbed block.
 
 Only the lines between `<!-- socrates-review:begin -->` and `<!-- socrates-review:end -->` are
 rewritten. A file without them gets the block appended. Unpaired or repeated markers are refused.
@@ -26,7 +37,7 @@ file: exit 0 when they match, exit 1 with `socrates-export-drifted` when the blo
 no block or the file is missing. A CI step runs it to hold `REVIEW.md` to the living docs.
 
 The exported text is your org's own. Read it before committing it to a repo that is more widely readable
-than the docs are.
+than the docs are, and pass `--public` for public repositories.
 
 ## Linear review criteria: GraphQL or MCP?
 

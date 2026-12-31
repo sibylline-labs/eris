@@ -72,16 +72,19 @@ const probeFile = (p: string): ManifestProbe => {
 
 /**
  * Why `repo:no-eris-yaml` does not pre-authorize skipping `gate` over the git checkouts `roots`, or
- * null when it does: the gate is `define-future`, a checkout resolved, and none has a root `eris.yaml`.
+ * null when it does: the gate is `define-future`, a checkout resolved, and none has a root manifest
+ * (`eris.config.ts` or `eris.yaml`).
  */
 export function noErisYamlSkipBlocker(roots: ReadonlyArray<string>, gate: string): string | null {
   if (gate !== DEFINE_FUTURE_GATE) return `only ${DEFINE_FUTURE_GATE} is skipped when a repo has no eris.yaml, not ${gate}`;
   const valid = roots.filter((top) => top.trim() !== "");
   if (valid.length === 0) return "not inside a git repository";
   for (const top of valid) {
-    const probed = probeFile(`${top}/eris.yaml`);
-    if (probed === "present") return `${top}/eris.yaml exists`;
-    if (typeof probed === "object") return `cannot verify ${top}/eris.yaml (${probed.error})`;
+    for (const name of ["eris.config.ts", "eris.yaml"]) {
+      const probed = probeFile(`${top}/${name}`);
+      if (probed === "present") return `${top}/${name} exists`;
+      if (typeof probed === "object") return `cannot verify ${top}/${name} (${probed.error})`;
+    }
   }
   return null;
 }

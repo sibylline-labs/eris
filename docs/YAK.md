@@ -149,9 +149,12 @@ and login says so: `logged in to org <id>: …`. Pass `--org <id>` (the id `eris
 prints) to say which org you expect: a login that lands in another org is refused
 ([`login-org-mismatch`](ERRORS.md#login-org-mismatch), exit 1) and writes nothing.
 
-`eris logout` removes the token from the file and keeps the url. The token stays
-valid until you revoke it: `eris tokens revoke <id>` (ids from `eris tokens ls`; do
-it while still signed in) or the endpoint's dashboard (Settings > API Tokens).
+`eris logout` revokes the token at the endpoint that issued it
+(`DELETE /v1/org/tokens/self`, which revokes only the token it is sent), then
+removes it from the file and keeps the url. The file's token goes only to the url
+saved beside it, and `ERIS_YAKS_TOKEN` is never sent or revoked. If the endpoint
+cannot be reached or refuses, logout still removes the token here, exits 0 and
+warns ([`logout-not-revoked`](ERRORS.md#logout-not-revoked)) that it stays valid.
 
 ### `eris tokens`: API tokens from the CLI
 
@@ -212,29 +215,35 @@ upgrade every copy of `eris` on the machine before signing in to a second org.
 Each command acts as one org, chosen in this order:
 
 1. `ERIS_ORG=<org id>`, when set;
-2. `repo.org` in the nearest `eris.yaml` that names one, from the current
-   directory up to the checkout root (the directory holding `.git`) or the
-   home directory, whichever comes first (a manifest at home or above is never
-   read);
+2. `repo.tracker_org` (for tracker and governance verbs — `gate`, `doctrine`,
+   `gates` reads, `loop`, `ask`, `socrates`, `tpm`, `mandate` and `acp` — when
+   set), else `repo.org`, in the nearest `eris.yaml` that names one, from the
+   current directory up to the checkout root (the directory holding `.git`) or
+   the home directory, whichever comes first (a manifest at home or above is
+   never read);
 3. the default org.
 
 ```yaml
 # eris.yaml at a repo's root
 repo:
   org: 01HZX3K5Q8W2N4R6T8V0Y2B4D6
+  # Optional: when this repo's Linear issues, gate receipts, doctrine, loops,
+  # asks and Socrates docs live in a different org from repo.org.
+  tracker_org: 01J0AAAAAAAAAAAAAAAAAAAAAB
 ```
 
 A repo that selects an org this machine is not signed in to fails with
 [`org-not-signed-in`](ERRORS.md#org-not-signed-in) before anything is sent. The
-default org's token is never used in its place. A malformed id, or an
-`eris.yaml` on the walk that cannot be parsed, fails with
-[`org-selector-invalid`](ERRORS.md#org-selector-invalid). With
-`ERIS_YAKS_TOKEN` set, a repo that selects an org accepts the variable only
+default org's token is never used in its place. A malformed `ERIS_ORG`,
+`repo.org` or `repo.tracker_org` id, or an `eris.yaml` on the walk that cannot
+be parsed, fails with [`org-selector-invalid`](ERRORS.md#org-selector-invalid).
+With `ERIS_YAKS_TOKEN` set, a repo that selects an org accepts the variable only
 when it is a token for that org ([`org-token-mismatch`](ERRORS.md#org-token-mismatch)).
 
 `eris whoami` prints the org the current directory acts as, why that org was
-chosen, where its token comes from (the file or `ERIS_YAKS_TOKEN`), the url, and
-every org the machine is signed in to. It then asks the org (`GET /v1/org/me`)
+chosen (plus `tracker org:` when `repo.tracker_org` selects a different org for
+tracker and governance verbs), where its token comes from (the file or
+`ERIS_YAKS_TOKEN`), the url, and every org the machine is signed in to. It then asks the org (`GET /v1/org/me`)
 for your role, its tier, its Linear connection (`no workspace` for an org that has none) and its entitlements. `--output json` prints that answer exactly as the server sent
 it. It never prints a token, and exits 1 (`yak-unauthorized` when the bearer is
 rejected, `yak-admin-unavailable` when the endpoint does not answer) rather than
@@ -293,8 +302,10 @@ Linear reads `connected` (stdout `connected`, exit 0). The wait ends at the link
 [`org-connect-timeout`](ERRORS.md#org-connect-timeout). Only an org admin may: a member is
 refused by the server with [`org-admin-required`](ERRORS.md#org-admin-required) before any link exists to
 open, and a platform with no dashboard address is
-[`org-connect-unconfigured`](ERRORS.md#org-connect-unconfigured). A link that is not an `http(s)` url is
-never opened. `--output json` prints the org's own body from the last read.
+[`org-connect-unconfigured`](ERRORS.md#org-connect-unconfigured). A link that is not a validated `https`
+(or loopback `http` on a loopback gateway) URL without userinfo, control/format characters, whitespace,
+backslashes, or credential echoes is never printed or opened. `--output json` prints the org's own body
+from the last read.
 
 ### `eris slack link` and `eris slack unlink`: answer asks in Slack as yourself
 
@@ -320,8 +331,11 @@ only printed under `--no-browser`) and asks `gh` every few seconds, for up to 10
 (`POST /v1/github/installation`), sending your own `gh auth token` once as proof that you own the GitHub
 organization: the server checks it is an active owner of the organization and lists the installation
 with it through GitHub's owner-only API, under the platform's App id, and keeps nothing. Every `gh` call
-names `--hostname github.com`, the install link must be a `https://github.com/apps/` page, and no
-request follows a redirect. Only an org admin may
+names `--hostname github.com` with eris, gateway, and opencode credentials, capabilities, and
+`BUN_CONFIG_VERBOSE_FETCH` stripped from its environment, the install link must be a validated
+`https://github.com/apps/<slug>[/installations/new]` page matching the App slug without userinfo, ports,
+query, fragment, percent-encoding, control/format characters, whitespace, backslashes, or credential echoes,
+and no request follows a redirect. Only an org admin may
 ([`org-admin-required`](ERRORS.md#org-admin-required)), and only an owner of the GitHub organization can
 prove it ([`org-github-not-owner`](ERRORS.md#org-github-not-owner),
 [`org-github-unproven`](ERRORS.md#org-github-unproven)). Personal accounts cannot be proven. `eris org

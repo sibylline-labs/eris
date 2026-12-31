@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isatty } from "node:tty";
 import { type GatesEndpoint, gatesEndpoint, type RetryOpts } from "eris/gates-contract";
-import { readEnv, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, runCommand, type VerbContext } from "../../src/cli/plugin";
+import { type OrgBearer, readEnv, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, runCommand, type VerbContext } from "../../src/cli/plugin";
 import { type Ledger, ledgerOf } from "./claims";
 import { stop, unwrap } from "./failure";
 import { type LoopDefaults, type LoopTree, runtimesOf } from "./index";
@@ -87,22 +87,28 @@ export function runtimeEnv(run: Run, cwd = run.cwd, extra: Readonly<Record<strin
   return { home: run.home, cwd, env: { ...childEnv(run.env, run.scrub), ...extra }, fetch: run.fetch, now: run.now, sleep: run.sleep, warn: run.warn };
 }
 
-/** The gates endpoint on the `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
-export async function endpoint(run: Run, cwd = run.cwd): Promise<GatesEndpoint> {
-  const bearer = await resolveOrgBearer({ home: run.home, env: run.env, cwd });
+/** The `eris login` bearer of the org `cwd` acts as; no login stops with `eris-login-required`. */
+export async function login(run: Run, cwd = run.cwd): Promise<OrgBearer> {
+  const bearer = await resolveOrgBearer({ home: run.home, env: run.env, cwd, surface: "tracker" });
   if ("reason" in bearer) {
     const slug = RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug) ? bearer.slug : "eris-login-required";
     const fix = slug === "eris-login-required" ? "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run." : bearer.fix;
     return stop({ slug, what: bearer.reason, fix, docs: `docs/ERRORS.md#${slug}`, exit: 3 });
   }
-  return unwrap(gatesEndpoint(bearer.value.url, bearer.value.token, { fetch: run.fetch }));
+  return bearer.value;
 }
 
-/** eris's own bearer, which no loop child inherits. */
-const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN"]);
+/** The gates endpoint on `login`'s bearer. */
+export async function endpoint(run: Run, cwd = run.cwd): Promise<GatesEndpoint> {
+  const bearer = await login(run, cwd);
+  return unwrap(gatesEndpoint(bearer.url, bearer.token, { fetch: run.fetch }));
+}
+
+/** eris's own bearers and Rex-window marker, which no loop child inherits. */
+const SCRUBBED_ENV = new Set(["ERIS_YAKS_TOKEN", "ERIS_CHECKS_TOKEN", "ERIS_LOOP_REX_SESSION"]);
 
 /**
- * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearer and each name in
+ * A loop child's env: the caller's, minus `CLAUDECODE`, `CLAUDE_CODE_*`, eris's bearers and each name in
  * `scrub` (an entry ending `*` drops every name it prefixes; `[]` for none).
  */
 export function childEnv(env: Readonly<Record<string, string | undefined>>, scrub: ReadonlyArray<string>): Record<string, string> {

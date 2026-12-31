@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { TPM_POLICY_DEFAULTS } from "eris/gates-contract";
 import type { TpmAuditReport } from "../plugins/tpm/contract";
 import { type AuditOptions, auditTpm } from "../plugins/tpm/engine";
-import { fakeSnapshot } from "../plugins/tpm/fakes";
+import { fakeProject, fakeSnapshot } from "../plugins/tpm/fakes";
 import { legacyIssue, legacyPr, legacySnapshot } from "./helpers/tpm-legacy";
 
 type Row = Record<string, unknown>;
@@ -275,6 +275,18 @@ describe("parity: Socrates capture", () => {
     expect(socPairs(r)).toEqual([[UNENROLLED.name, "socrates-not-enrolled"]]);
     expect(r.findings[0]?.evidence).toContain("A-10");
     expect(socPairs(capture([cIssue("A-12", { project: UNENROLLED, completedAt: "2026-11-01T00:00:00Z" })]))).toEqual([]);
+  });
+
+  // admits: algorithmic: pairing issue-level unenrolled grouping with snapshot projects terminal states suppresses false positives while preserving issue-only legacy parity; runtime join logic invisible to static types.
+  it("suppresses socrates-not-enrolled when a snapshot marks the project completed or canceled", () => {
+    const shipped = [cIssue("A-13", { project: UNENROLLED, completedAt: "2026-12-09T12:00:00Z" })];
+    for (const state of ["completed", "canceled"] as const) {
+      const snap = {
+        ...legacySnapshot(shipped, { enrolled: [ENROLLED.id] }),
+        projects: [fakeProject({ id: UNENROLLED.id, name: UNENROLLED.name, state, last_update_at: CAP_NOW })],
+      };
+      expect(socPairs(run(snap, CAP_NOW))).toEqual([]);
+    }
   });
 
   // admits: algorithmic: missing / skipped capture detection, skipping Epics, review issues, old issues and issues a review sub-issue cites.

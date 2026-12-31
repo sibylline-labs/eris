@@ -1277,37 +1277,73 @@ describe("redact() — marker length vs. replaced-value length (documented, not 
 
 // --- 4. ReDoS guard --------------------------------------------------------------
 
-describe("redact() — pathological input does not hang", () => {
-  it("50KB of 'a=' repeats completes fast", () => {
-    const pathological = "a=".repeat(25_000); // 50,000 bytes
-    const start = performance.now();
-    const result = redact(pathological);
-    const elapsedMs = performance.now() - start;
-    expect(elapsedMs).toBeLessThan(2000);
-    expect(result.total).toBe(0);
-  });
+// Speed is asserted as growth, never as a number of milliseconds: a fixed limit
+// tracks the machine it was tuned on (a hosted runner takes 13-16x what a laptop
+// does), while the ratio of two timings taken on one machine, one after the other,
+// does not. A quadratic or exponential pass shows as a ratio far over linear's.
+const GROWTH = 4; // the large input is this many times the small one
+const MAX_RATIO = 10; // linear gives 4, a quadratic pass 16
+const HANG_CEILING_MS = 20_000; // only a hang reaches this, on any runner
+const HANG_TEST_TIMEOUT_MS = 60_000; // bun's 5 s default would end a slow runner's test first
+const MIN_MS = 2; // a time this short is timer and GC noise, and a ratio over it says nothing
 
-  it("a keyword-dense pathological input (TOKEN= repeated) completes fast", () => {
-    const pathological = "TOKEN=".repeat(10_000);
-    const start = performance.now();
-    const result = redact(pathological);
-    const elapsedMs = performance.now() - start;
-    expect(elapsedMs).toBeLessThan(2000);
+const MIN_ROUNDS = 3;
+const MAX_ROUNDS = 12;
+
+/**
+ * Redacts `make(1)` and `make(GROWTH)`, an input GROWTH times the size, and asserts the time grew by about
+ * GROWTH. Noise only ever adds time, so each size keeps its fastest run, and the two are timed in turn so a
+ * busy spell on the machine falls on both. A ratio still too high after MIN_ROUNDS is timed again, up to
+ * MAX_ROUNDS: more rounds bring a linear pass down to its own ratio, and a quadratic one stays at 16.
+ */
+function expectLinearGrowth(make: (scale: number) => string): { small: RedactionResult; large: RedactionResult } {
+  const inputs = [make(1), make(GROWTH)] as const;
+  const best = [Infinity, Infinity];
+  const results: RedactionResult[] = [];
+  const ratio = (): number => best[1]! / Math.max(best[0]!, MIN_MS);
+  for (let round = 0; round < MIN_ROUNDS || (round < MAX_ROUNDS && ratio() >= MAX_RATIO && best[1]! < HANG_CEILING_MS / MAX_ROUNDS); round++) {
+    for (const [i, input] of inputs.entries()) {
+      const start = performance.now();
+      results[i] = redact(input);
+      best[i] = Math.min(best[i]!, performance.now() - start);
+    }
+  }
+  expect(best[1]!).toBeLessThan(HANG_CEILING_MS);
+  expect(ratio()).toBeLessThan(MAX_RATIO);
+  return { small: results[0]!, large: results[1]! };
+}
+
+describe("redact() — pathological input does not hang", () => {
+  it("200KB of 'a=' repeats grows linearly", () => {
+    /** When a pass rescans from every `=`, the time on a run of `a=` grows faster than the size; observed at the time at 800KB against the time at 200KB. */
+    const { small, large } = expectLinearGrowth((k) => "a=".repeat(100_000 * k)); // 200,000 and 800,000 bytes
+    expect(small.total).toBe(0);
+    expect(large.total).toBe(0);
+  }, HANG_TEST_TIMEOUT_MS);
+
+  it("a keyword-dense pathological input (TOKEN= repeated) grows linearly", () => {
+    /** When a governed name followed by another governed name makes the assignment pass backtrack, the time grows faster than the size; observed at the time at 4x the input against the time at 1x. */
     // every "TOKEN=" is immediately followed by the next "TOKEN=" token,
     // which is itself a valid (if silly) unquoted value — assert it does not
     // hang, not a specific count.
-    expect(result.total).toBeGreaterThanOrEqual(0);
-  });
+    const { large } = expectLinearGrowth((k) => "TOKEN=".repeat(60_000 * k));
+    expect(large.total).toBeGreaterThanOrEqual(0);
+  }, HANG_TEST_TIMEOUT_MS);
 
-  it("a long run of unterminated PEM BEGIN markers with no END completes fast", () => {
+  it("a long run of unterminated PEM BEGIN markers with no END completes", () => {
+    /** When an unterminated PEM run sends a pass into a loop that does not end, redact() never returns; observed at the time at the hang ceiling (not at growth: the pass is quadratic, see the comment). */
+    // Not asserted linear: PEM_RE's lazy body rescans to the end of the text from
+    // every BEGIN, so this input is quadratic (it was before every redact() change
+    // in this file), and only the hang ceiling holds. The size is the one the
+    // old 2000 ms limit was set on.
     const pathological = `${BEGIN_RSA}\n`.repeat(2_000) + "x".repeat(20_000);
     const start = performance.now();
     redact(pathological);
-    const elapsedMs = performance.now() - start;
-    expect(elapsedMs).toBeLessThan(2000);
-  });
+    expect(performance.now() - start).toBeLessThan(HANG_CEILING_MS);
+  }, HANG_TEST_TIMEOUT_MS);
 
-  it("200KB adversarial to ASSIGNMENT_RE's bounded-affix NAME group completes in well under 70ms", () => {
+  it("200KB adversarial to ASSIGNMENT_RE's bounded-affix NAME group grows linearly", () => {
+    /** When near-miss names make the bounded-affix NAME group backtrack more than it moves forward, the time grows faster than the size; observed at the time at 800KB against the time at 200KB. */
     // Stresses the `[A-Za-z0-9_]{0,60}WORD[A-Za-z0-9_]{0,60}`
     // construction specifically: many short, space-separated identifiers,
     // most of which are near-misses of a governed word (close enough to
@@ -1318,15 +1354,12 @@ describe("redact() — pathological input does not hang", () => {
     // pathological-input tests.
     const nearMisses = ["TOKE", "SECRE", "PASSWOR", "CREDENTIA", "SESSIO", "COOKI", "AUT"];
     const chunk = nearMisses.map((w) => `${w}_${w}_value`).join(" ") + " ";
-    const pathological = chunk.repeat(Math.ceil(200_000 / chunk.length));
-    const start = performance.now();
-    const result = redact(pathological);
-    const elapsedMs = performance.now() - start;
-    expect(elapsedMs).toBeLessThan(70);
-    expect(result.total).toBe(0);
-  });
+    const { large } = expectLinearGrowth((k) => chunk.repeat(Math.ceil((200_000 * k) / chunk.length)));
+    expect(large.total).toBe(0);
+  }, HANG_TEST_TIMEOUT_MS);
 
   it("200KB of maximal \\b-boundary density (hyphen-separated single chars) stays linear, not exponential", () => {
+    /** When a `\\b` at every hyphen gives the engine a fresh start per two bytes and the pass backtracks from each, the time grows faster than the size; observed at the time at 200KB against the time at 50KB. */
     // The hyphen fix added `-` to ASSIGNMENT_RE's prefix/suffix
     // class, but `-` is NOT a `\w` character, so `\b` still fires at every
     // hyphen/letter transition — a hyphen-dense input now creates far MORE
@@ -1338,29 +1371,17 @@ describe("redact() — pathological input does not hang", () => {
     //
     // This is NOT exponential — scaling asserts LINEAR growth directly,
     // which is the actual safety property (a merely higher constant factor
-    // is fine; a changed complexity CLASS is not). The 1000ms ceiling at
-    // 200KB matches this file's other worst-case ReDoS margins (2000ms at
-    // 50-60KB) rather than the tighter 70ms used above, because this
-    // pattern is deliberately denser than realistic near-miss prose.
-    const at100k = "a-".repeat(50_000); // 100,000 bytes
-    const at200k = "a-".repeat(100_000); // 200,000 bytes
-
-    const t1 = performance.now();
-    const r1 = redact(at100k);
-    const ms100k = performance.now() - t1;
-
-    const t2 = performance.now();
-    const r2 = redact(at200k);
-    const ms200k = performance.now() - t2;
-
-    expect(ms200k).toBeLessThan(1000);
-    expect(r1.total).toBe(0);
-    expect(r2.total).toBe(0);
-    // doubling the input should roughly double the time (allow generous
-    // slack for GC/JIT noise) — an exponential blowup would instead show
-    // as an order-of-magnitude jump, not a ~2x one.
-    expect(ms200k).toBeLessThan(Math.max(ms100k * 6, 50));
-  });
+    // is fine; a changed complexity CLASS is not). Quadrupling the input
+    // should about quadruple the time; a quadratic pass shows as 16x and an
+    // exponential one as far more. No millisecond figure is asserted but the
+    // hang ceiling: the time at 200KB is machine-dependent (about 100 ms on a
+    // laptop, over a second on a hosted runner, twice what it was before the
+    // second, unbounded assignment scan that runs on text longer than 20,000
+    // characters).
+    const { small, large } = expectLinearGrowth((k) => "a-".repeat(25_000 * k)); // 50,000 and 200,000 bytes
+    expect(small.total).toBe(0);
+    expect(large.total).toBe(0);
+  }, HANG_TEST_TIMEOUT_MS);
 });
 
 // --- long runs: no pattern's bound decides what ships ---------------------------
@@ -1433,11 +1454,10 @@ describe("redact() — a credential of any length", () => {
   });
 
   it("when 200KB repeats a JWT's opening letters, it completes in linear time", () => {
-    /** When a long JWT is matched by a pattern that rescans the text from every `eyJ`, this input takes seconds, and the pass runs on whole trace frames; observed at the elapsed time. */
-    const start = performance.now();
-    expect(redact("eyJ".repeat(66_000)).total).toBe(0);
-    expect(performance.now() - start).toBeLessThan(1000);
-  });
+    /** When a long JWT is matched by a pattern that rescans the text from every `eyJ`, this input takes seconds, and the pass runs on whole trace frames; observed at the time at 200KB against the time at 50KB. */
+    const { large } = expectLinearGrowth((k) => "eyJ".repeat(16_500 * k));
+    expect(large.total).toBe(0);
+  }, HANG_TEST_TIMEOUT_MS);
 });
 
 // --- recovery phrases and author names -------------------------------------------

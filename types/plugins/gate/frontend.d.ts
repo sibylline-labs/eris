@@ -1,7 +1,7 @@
 /**
  * frontend.ts — which of a change's paths sit under a frontend root, for the floor's `e2e` row.
  *
- * The roots are `repo.frontend_roots` in the checkout's root `eris.yaml`, read from both the target
+ * The roots are `repo.frontend_roots` in the checkout's root manifest, read from both the target
  * head (working tree when `headSha` is omitted, or the committed `headSha` tree when explicit
  * `--head-sha` is supplied) and the merge-base of `base` and that head, so a change cannot drop its
  * own root. Without `headSha`, the changed paths are the working tree against that merge-base plus

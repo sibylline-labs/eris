@@ -36,7 +36,7 @@ export function sessionReceipt(verb: string, id: string, name: string, legacyPre
 }
 
 /** Refuse to stop the tpm loop on `issue` while pull requests it manages are open and not handed on. */
-async function refuseOpenPrs(run: Run, issue: string): Promise<void> {
+export async function refuseOpenPrs(run: Run, issue: string): Promise<void> {
   const { open, unread } = await openTpmPrs(run, issue);
   if (unread.length > 0) run.warn(`eris loop: could not check every open PR of the tpm loop on ${issue}${open.length === 0 ? ", so stopping it without that check" : ""}: ${unread.join("; ")}`);
   if (open.length === 0) return;

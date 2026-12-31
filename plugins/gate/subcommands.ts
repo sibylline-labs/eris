@@ -40,7 +40,7 @@ import {
   U_CLASS_CEILING,
   UNLOCK_GATE,
 } from "eris/gates-contract";
-import { nodeRunner, ok, readArgs, renderFailureBlock, shownWord, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
+import { type CheckFinding, nodeRunner, type NoteCheck, ok, readArgs, renderFailureBlock, shownWord, type VerbContext, type VerbHandler, withCheckRun, withoutBearers } from "../../src/cli/gateway";
 import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
@@ -296,12 +296,13 @@ export function schemaHandler(defaults: GateDefaults = {}, deps: GateDeps = {}):
 /** `eris gate monotone`, with what the build supplies; `deps` is what a test substitutes. */
 export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}): VerbHandler {
   const offline = checkOfflineTree(defaults, deps);
-  const monotoneEff = fn("Gate.monotone")(function* (args: string[], ctx: VerbContext) {
+  const monotoneEff = fn("Gate.monotone")(function* (args: string[], ctx: VerbContext, note: NoteCheck) {
     const a = readArgs(GATE_SUBCOMMAND_ROWS, "gate monotone", args, ctx, { help: MONOTONE_USAGE });
     if (a === null) return 0;
     const f = a.flags;
     if (f["--base"] === undefined) return refuseUsage(ctx, "gate monotone: missing --base", "gate monotone");
     yield* offline(ctx, f["--issue"]);
+    const wider: CheckFinding[] = [];
     yield* Effect.tryPromise({
       try: () =>
         judgeGateMonotone(
@@ -312,16 +313,27 @@ export function monotoneHandler(defaults: GateDefaults = {}, deps: GateDeps = {}
             registry: f["--registry"] ?? ".claude/surfaces.yml",
             registryExplicit: f["--registry"] !== undefined,
             ...(f["--issue"] !== undefined ? { issue: f["--issue"] } : {}),
-            out: (l) => ctx.stdout.write(`${l}\n`),
+            out: (l) => {
+              ctx.stdout.write(`${l}\n`);
+              const [scope = "", , , verdict] = l.split("\t");
+              if (verdict === "wider") wider.push({ slug: `${scope}-wider` });
+            },
             err: (l) => ctx.stderr.write(`${l}\n`),
           },
           deps,
         ),
       catch: (err) => err,
-    }).pipe(Effect.catch((err) => (err instanceof GateFailure ? Effect.fail(toErisError(err.failure)) : Effect.die(err))));
+    }).pipe(
+      Effect.catch((err) => {
+        if (!(err instanceof GateFailure)) return Effect.die(err);
+        if (err.failure.slug === "gate-monotone-wider") note({ tool: "eris-gate-monotone", verdict: "fail", findings: wider });
+        return Effect.fail(toErisError(err.failure));
+      }),
+    );
+    note({ tool: "eris-gate-monotone", verdict: "pass", findings: [] });
     return 0;
   });
-  return (args, ctx) => runForGate(monotoneEff(args, ctx));
+  return (args, ctx) => withCheckRun(ctx, (note) => runForGate(monotoneEff(args, ctx, note)), { home: deps.home, cwd: deps.cwd, fetch: deps.fetch });
 }
 
 /** The three handlers, with what the build supplies; `deps` is what a test substitutes. */

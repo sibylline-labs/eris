@@ -112,6 +112,7 @@ export function makeMandateFake(opts: { readonly orgId: string; readonly now?: (
 
   return {
     node: (id: string): FakeNode | undefined => nodes.get(id),
+    allNodes: (): ReadonlyArray<FakeNode> => [...nodes.values()],
     idOf: (handle: string): string | undefined => byHandle.get(handle),
     chain,
     requests: (): ReadonlyArray<FakeRequest> => requests,

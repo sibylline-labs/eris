@@ -588,6 +588,16 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly kind: "repo" | "project" | "initiative";
         readonly ref: string;
     };
+    readonly repos: readonly {
+        readonly path: string;
+        readonly visibility: "public" | "private" | "no-remote";
+        readonly origin: string | null;
+        readonly review_md_in_sync: boolean | null;
+        readonly review_mechanism: "adversarial-review" | "linear-review" | "both" | "none";
+        readonly gitattributes_review: boolean;
+        readonly review_md: boolean;
+        readonly bootstrap_missing?: readonly string[] | undefined;
+    }[];
     readonly initiatives: readonly {
         readonly id: string;
         readonly name: string;
@@ -609,7 +619,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly id: string;
         readonly name: string;
         readonly url: string;
-        readonly state: "backlog" | "started" | "completed" | "canceled" | "paused" | "planned";
+        readonly state: "paused" | "backlog" | "started" | "completed" | "canceled" | "planned";
         readonly priority: number;
         readonly progress: number;
         readonly lead_id: string | null;
@@ -622,7 +632,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly last_update_at: string | null;
         readonly updates: number;
         readonly transitions: readonly {
-            readonly to: "backlog" | "started" | "completed" | "canceled" | "paused" | "planned";
+            readonly to: "paused" | "backlog" | "started" | "completed" | "canceled" | "planned";
             readonly at: string;
         }[];
         readonly initiative_ids: readonly string[];
@@ -635,16 +645,6 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
             readonly done: number;
             readonly canceled: number;
         };
-    }[];
-    readonly repos: readonly {
-        readonly path: string;
-        readonly origin: string | null;
-        readonly visibility: "public" | "private" | "no-remote";
-        readonly review_md_in_sync: boolean | null;
-        readonly review_mechanism: "both" | "none" | "adversarial-review" | "linear-review";
-        readonly gitattributes_review: boolean;
-        readonly review_md: boolean;
-        readonly bootstrap_missing?: readonly string[] | undefined;
     }[];
     readonly socrates: {
         readonly oldest_pending_at: string | null;
@@ -718,34 +718,34 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
     }[] | undefined;
     readonly review_criteria?: readonly {
         readonly name: string;
-        readonly repos: readonly string[];
         readonly enabled: boolean;
+        readonly repos: readonly string[];
         readonly body?: string | undefined;
     }[] | null | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmFinding: (input: unknown) => Result.Result<{
-    readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
     readonly fix: string;
     readonly id: string;
     readonly evidence: string;
     readonly ref: string;
     readonly family: "review" | "execution" | "container" | "pulse" | "socrates";
+    readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
     readonly url?: string | undefined;
 }, DecodeFailure>;
 export declare const decodeTpmAuditReport: (input: unknown) => Result.Result<{
+    readonly exit: 0 | 2 | 1;
     readonly version: "tpm-audit/v1";
     readonly scope: {
         readonly kind: "repo" | "project" | "initiative";
         readonly ref: string;
     };
-    readonly exit: 0 | 1 | 2;
     readonly findings: readonly {
-        readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
         readonly fix: string;
         readonly id: string;
         readonly evidence: string;
         readonly ref: string;
         readonly family: "review" | "execution" | "container" | "pulse" | "socrates";
+        readonly bucket: "tpm-apply" | "operator-harmonize" | "operator-decision";
         readonly url?: string | undefined;
     }[];
     readonly strict: boolean;

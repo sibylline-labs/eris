@@ -24,6 +24,7 @@ import { replaceBus } from "../plugins/bus/singleton";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
 import { HUB_FRAME_MAX_BYTES, backoffMs, connectHub, connectUrl } from "../plugins/bus/hub";
 import { createBusLog } from "../plugins/bus/log-events";
+import { runBusSend } from "../plugins/bus/verb-send";
 import { runBusStatus } from "../plugins/bus/verb-status";
 import { runBusSubscribe } from "../plugins/bus/verb-subscribe";
 import type { VerbContext } from "../src/cli/gateway";
@@ -2633,6 +2634,69 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect(await call(bus, { op: "channel_pending", session: ONEOFF, filter: "all" })).toEqual({ op: "error", code: "unbound" });
   });
 
+  // admits: integration: a finished loop session carries a caller_session and held a roster slot for 24 h, and a running loop whose only activity is the hook's pending read must not be pruned with it; only the sweep, the store and the hub socket show which slot is freed
+  it("detaches an idle identified session, keeping one that still reads pending and a registered agent", async () => {
+    let clockMs = 1_700_000_000_000;
+    const RUNNING = "cccccccc-06cc-4a51-9a6e-0b5f1c0d2e3f";
+    const bus = await startConnected({ now: () => new Date(clockMs), claudeRunner: claudeFake().runner, oneOffIdleMs: IDLE, identifiedIdleMs: IDLE * 4, channelSweepIntervalMs: 20 });
+    await bind(bus, { agent: "tpm" });
+    await bind(bus, { session: ONEOFF, caller_session: CC, issue: "ABC-1" });
+    await bind(bus, { session: RUNNING, caller_session: CC });
+    clockMs += IDLE * 2;
+    await call(bus, { op: "channel_pending", session: RUNNING, filter: "new" });
+    await Bun.sleep(80);
+    expect(logs.lines("bus.channel_pruned")).toEqual([]);
+    clockMs += IDLE * 3;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === ONEOFF), "detach of the finished loop session");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.reason])).toEqual([[ONEOFF, "idle_identified"]]);
+  });
+
+  const MANY = Array.from({ length: 40 }, (_, i) => `dddddddd-06cc-4a51-9a6e-${String(i).padStart(12, "0")}`);
+  const bindMany = async (bus: BusHandle): Promise<void> => {
+    for (const session of MANY) await bind(bus, { session });
+    await hub.until(() => hub.attached().length === MANY.length, "all attached");
+  };
+  const rosterOf = (sessions: readonly string[]) =>
+    JSON.stringify({
+      t: "roster",
+      sessions: sessions.map((session) => ({ session, runtime: "claude-code", caller_session: null, state: "idle", attached_at: "2099-01-01T00:00:00.000Z", last_active_at: "2099-01-01T00:00:00.000Z" })),
+    });
+
+  // admits: integration: the first roster after a reconnect re-sent every attach, 2N frames per connect; only the daemon's open wave against a hub socket counts them
+  it("sends one attach per binding on a reconnect whose roster is already current", async () => {
+    const bus = await startConnected({ claudeRunner: claudeFake().runner });
+    await bindMany(bus);
+    const mark = hub.memberFrames.length;
+    const sent = () => hub.memberFrames.slice(mark).filter((f) => f.t === "session_attach");
+    hub.drop();
+    await logs.until("bus.connected", 2);
+    hub.sendRaw(rosterOf(MANY));
+    await hub.until(() => sent().length === MANY.length, "every binding re-attached");
+    await Bun.sleep(100);
+    expect(sent().length).toBe(MANY.length);
+  });
+
+  // admits: integration: a full roster answered each attach with bad_frame while the daemon kept sending the rest; only the wave, its hold and the retry against a hub socket show the stop and what is sent again
+  it("stops the attach wave on bad_frame and retries only what the roster lacks", async () => {
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, attachBackoffMs: 300 });
+    await bindMany(bus);
+    const mark = hub.memberFrames.length;
+    const sent = () => hub.memberFrames.slice(mark).filter((f) => f.t === "session_attach").map((f) => f.session as string);
+    hub.drop();
+    await logs.until("bus.connected", 2);
+    await hub.until(() => sent().length === 1, "the first attach alone");
+    hub.sendRaw(JSON.stringify({ t: "error", code: "bad_frame" }));
+    await logs.until("bus.attach_backoff");
+    const [first] = sent();
+    hub.sendRaw(rosterOf([first as string]));
+    await Bun.sleep(150);
+    expect(sent()).toEqual([first as string]);
+    await hub.until(() => sent().length === 2, "the retry's first attach");
+    hub.sendRaw(rosterOf(sent()));
+    await hub.until(() => sent().length === MANY.length, "the rest");
+    expect(new Set(sent()).size).toBe(MANY.length);
+  });
+
   // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
   it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
     let clockMs = 1_700_000_000_000;
@@ -2767,5 +2831,82 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(1);
     await call(bus, { op: "channel_pending", session: "ses_reach", filter: "new" });
     expect((await statusBySession()).ses_reach?.unshown_wakes).toBe(0);
+  });
+});
+
+// The oracle is what `eris bus send` prints and which of the hub's two doors saw the message.
+describe("channel publish over the daemon socket", () => {
+  /** Run `eris bus send --id <id>` against the test's bus directory and login. */
+  async function send(id: string, env: Record<string, string> = {}) {
+    const shell = capture();
+    const ctx = { ...shell.ctx, env: { ...shell.ctx.env, ...env } } as VerbContext;
+    const status = runBusSend(["--to", "session:ses_a", "--id", id, "hello"], ctx);
+    return { status, out: shell.out, err: shell.err };
+  }
+  const socketPublishes = () => hub.memberFrames.filter((f) => f.t === "publish");
+  /** Wait for the daemon's `nth` publish frame, then answer it as the hub does. */
+  async function answer(nth: number, frame: Record<string, unknown>): Promise<void> {
+    await hub.until(() => socketPublishes().length >= nth, `publish frame ${nth}`);
+    hub.sendRaw(JSON.stringify(frame));
+  }
+
+  // admits: integration: a connected daemon's publish still costs an HTTP call, drops the ack flag, or prints another line than HTTP does; only the two processes' wire shows it
+  it("sends one publish with ack over the socket and prints the hub's c_seq and delivered, a repeat id as 0", async () => {
+    await startConnected();
+    const first = await send("pub-1");
+    await answer(1, { t: "published", id: "pub-1", c_seq: 42, delivered: 2 });
+    expect([await first.status, first.out()]).toEqual([0, "42\t2\n"]);
+    const repeat = await send("pub-1");
+    await answer(2, { t: "published", id: "pub-1", c_seq: 0, delivered: 0 });
+    expect([await repeat.status, repeat.out()]).toEqual([0, "0\t0\n"]);
+    expect(repeat.err()).toContain("already taken");
+    expect(socketPublishes()[0]).toEqual({ t: "publish", id: "pub-1", ack: true, message: { channel: "bus-channel@1", kind: "agent.nudge", to: "session:ses_a", delivery: "queue", body: "hello", reply_to: null } });
+    expect(hub.httpPublishes).toEqual([]);
+  });
+
+  // admits: integration: a hub refusal reported from the socket (or swallowed) instead of the gateway's answer, losing the slug and exit status scripts read
+  it("takes a refused publish to HTTP under the same id and reports the gateway's refusal", async () => {
+    await startConnected();
+    hub.httpAnswer = () => new Response(JSON.stringify({ status: 403, code: "scope_denied" }), { status: 403, headers: { "content-type": "application/problem+json" } });
+    const sent = await send("pub-2");
+    await answer(1, { t: "error", code: "scope_denied", ref: "pub-2" });
+    expect(await sent.status).toBe(3);
+    expect(sent.err()).toContain("slug: bus-send-forbidden");
+    expect(hub.httpPublishes.map((p) => p.id)).toEqual(["pub-2"]);
+  });
+
+  // admits: integration: an older hub's ref-less bad_frame leaves the send waiting out its deadline or failing, and every later send pays for another bad frame
+  it("falls back when the hub refuses ack as bad_frame, and skips the socket until it reconnects", async () => {
+    await startConnected();
+    const first = await send("pub-3");
+    await answer(1, { t: "error", code: "bad_frame" });
+    expect([await first.status, first.out()]).toEqual([0, "7\t1\n"]);
+    const second = await send("pub-4");
+    expect(await second.status).toBe(0);
+    expect(socketPublishes()).toHaveLength(1);
+    expect(hub.httpPublishes.map((p) => p.id)).toEqual(["pub-3", "pub-4"]);
+  });
+
+  // admits: integration: a silent or dropped hub leaves the send hanging or exiting non-zero though HTTP would have taken it
+  it("falls back when the hub never answers, or drops the socket mid-publish", async () => {
+    await startConnected({ publishAnswerMs: 50 });
+    const silent = await send("pub-5");
+    expect([await silent.status, silent.out()]).toEqual([0, "7\t1\n"]);
+    const dropped = await send("pub-6");
+    await hub.until(() => socketPublishes().length >= 2, "publish frame 2");
+    hub.drop();
+    expect(await dropped.status).toBe(0);
+    expect(hub.httpPublishes.map((p) => p.id)).toEqual(["pub-5", "pub-6"]);
+  });
+
+  // admits: integration: a send under another token is published with the daemon's authority; only the hub's two doors show which credential carried it
+  it("never publishes another login's message on the daemon's socket, and sends without a daemon over HTTP", async () => {
+    const alone = await send("pub-7");
+    expect(await alone.status).toBe(0);
+    await startConnected();
+    const other = await send("pub-8", { ERIS_YAKS_TOKEN: `sib_test_${crypto.randomUUID().replaceAll("-", "")}` });
+    expect(await other.status).toBe(0);
+    expect(socketPublishes()).toEqual([]);
+    expect(hub.httpPublishes.map((p) => p.id)).toEqual(["pub-7", "pub-8"]);
   });
 });

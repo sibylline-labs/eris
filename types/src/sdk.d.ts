@@ -56,6 +56,10 @@
  *     `eris login` layers, the handle readers and the session resolver `eris mandate` runs on, so a
  *     distribution verb that spends or mints a mandate keeps no client of its own
  *     (docs/dev/PLUGINS.md#the-mandate-client);
+ *   - `readErisConfig`, the static reader of `eris.config.ts`, with `MANIFEST_FILES` and
+ *     `parseManifestText` for either manifest file (docs/CONFIG.md);
+ *   - `withCheckRun`, which reports the verdict a distribution's own check notes to the checks service
+ *     (docs/CHECKS.md), loaded on its first call;
  *   - `build()`, which compiles a distribution (src/build.ts), loaded on its
  *     first call so a plugin manifest importing this module stays light on the
  *     completion path.
@@ -63,6 +67,7 @@
  * This package's own plugins import src/cli/plugin.ts, not this module.
  */
 import type { BuildOptions, BuildResult } from "./build";
+import type { CheckRunDeps, NoteCheck } from "./cli/check-run";
 import type { VerbContext, VerbHandler } from "./cli/plugin";
 import type { DoctrineDefaultsSource } from "../plugins/doctrine";
 import type { PullDeps } from "../plugins/doctrine/pull";
@@ -95,7 +100,7 @@ export { YAK_CLUSTERS, YAK_FILING, YAK_RECEIPT, YAK_SUBMISSION } from "../plugin
 export type { DoctrineDefaults, DoctrineDefaultsSource } from "../plugins/doctrine";
 export { doctrinePlugin } from "../plugins/doctrine";
 export type { PullDeps } from "../plugins/doctrine/pull";
-export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
+export type { BurdenCrossed, BurdenSurfacesRequest, ChangeDoor, ChangeImpact, ChangeImpactRequest, DstObligation, GateActorRequest, GateDefaults, GateReviews, GateRows, GateSubcommand, ObligationsRequest, PolicyResolution, PulledTree, PulledTreeRequest, ReceiptLink, ResolvedGateActor, ReviewFreshness, ReviewFreshnessRequest, } from "../plugins/gate";
 export { GATE_SUBCOMMAND_ROWS, gatePlugin, gateRows, linearReviewHandler, parityHandler, remediateHandler } from "../plugins/gate";
 export { GateFailure } from "../plugins/gate/failure";
 export type { GateDeps } from "../plugins/gate/gate";
@@ -136,6 +141,7 @@ export type { SkillFinding, SkillKind, SkillKindRead } from "./runtime/skills-li
 export { lintSkills, readSkillKind, SKILL_KINDS } from "./runtime/skills-lint";
 export type { ErisFailureInput } from "../ts/lib/eris-fail";
 export type { BuildOptions, BuildResult, BuildStub } from "./build";
+export type { CheckFinding, CheckResult, CheckRunDeps, NoteCheck } from "./cli/check-run";
 /** Compile a distribution into one executable (src/build.ts). */
 export declare function build(opts: BuildOptions): Promise<BuildResult>;
 /** `eris doctrine`'s handler, reading `defaults` when a verb's file flag is absent; its code loads on the first call. */
@@ -167,3 +173,5 @@ export declare function gateHumanSignoff(ctx: VerbContext, defaults: GateDefault
 export declare function judgeGateMonotone(ctx: VerbContext, defaults: GateDefaults, input: GateMonotoneInput, deps?: GateDeps): Promise<void>;
 /** Read and validate a door-class ladder YAML file, or null when absent; loads on first call. */
 export declare function readGateLadder(file: string): Promise<DoorLadder | null>;
+/** Run a check and report the verdict it notes to the checks service, as `eris gate monotone` does (docs/CHECKS.md); its code loads on the first call. */
+export declare function withCheckRun(ctx: VerbContext, body: (note: NoteCheck) => Promise<number>, deps?: CheckRunDeps): Promise<number>;

@@ -165,13 +165,32 @@ const SessionBudget = Schema.Number.annotate(sessionBudgetExplained).check(
   Schema.makeFilter((n) => Number.isInteger(n) && n >= 1 && n <= SESSION_BUDGET_MAX, { expected: `an integer from 1 to ${SESSION_BUDGET_MAX}` }),
 );
 
+export const ASK_MODES = ["active", "paused"] as const;
+const askModeMeanings = meant({
+  summary: "Whether a loop may put its questions to the operator as asks.",
+  values: {
+    active: "A loop puts its questions to the operator with `eris ask`.",
+    paused: "A loop creates no ask and waits on none; it hands its questions back instead.",
+  },
+});
+export const AskMode = Schema.Literals(ASK_MODES).annotate(askModeMeanings);
+export type AskMode = typeof AskMode.Type;
+
+const askModeExplained = explained({
+  summary: "Whether a loop may put its questions to the operator as asks: active (default), paused.",
+  protects: "a loop waiting on a question nobody is there to answer.",
+  raise: "active: questions reach a human as asks while the work is under way.",
+  lower: "paused: a loop settles what it can and hands the rest back when it ends.",
+});
+
 const askPolicyExplained = explained({
-  summary: "Ask volume controls: the two-way timeout, the digest cadence and the per-session budget.",
+  summary: "Ask controls: the mode, the two-way timeout, the digest cadence and the per-session budget.",
   protects: "asks stalling a build, or flooding the operator.",
   raise: "Tighter limits: fewer open asks and slower timeouts, more waiting for a human.",
   lower: "Looser limits: more asks open at once, recommendations taken sooner.",
 });
 export const AskPolicy = Schema.Struct({
+  mode: Schema.optionalKey(AskMode.annotate(askModeExplained)),
   two_way_timeout: Schema.optionalKey(TwoWayTimeout),
   digest: Schema.optionalKey(AskDigest.annotate(askDigestExplained)),
   session_budget: Schema.optionalKey(SessionBudget),

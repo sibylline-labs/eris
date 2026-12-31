@@ -47,3 +47,7 @@ invalid:
     const { "ERIS_YAKS_TOKEN": token } = env;
   - |
     if ("ERIS_YAKS_TOKEN" in env) warn();
+  - |
+    const token = env.ERIS_CHECKS_TOKEN;
+  - |
+    const token = readEnv(ctx.env, "ERIS_CHECKS_TOKEN");

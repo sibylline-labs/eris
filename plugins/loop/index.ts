@@ -64,8 +64,8 @@ export interface LoopDefaults {
   readonly policy?: (ctx: VerbContext, req: PolicyRequest) => Promise<Outcome<LoopTree>>;
   /** Runtimes beside the built-in `claude`, by the name `--runtime` takes. */
   readonly runtimes?: Readonly<Record<string, LoopRuntime>>;
-  /** Lines a launch prompt carries after its `Hand-back:` line, before the loop's body. */
-  readonly promptLines?: (input: ComposePromptInput & { readonly cwd: string }) => ReadonlyArray<string>;
+  /** Lines a launch prompt carries after its `Hand-back:` line, before the loop's body. `tree` is the policy tree the launch read its body from. */
+  readonly promptLines?: (input: ComposePromptInput & { readonly cwd: string; readonly tree: LoopTree }) => ReadonlyArray<string>;
   /** Older session names and ledger directories that status, stop, resume, reap and the live check also read. */
   readonly legacy?: LoopLegacy;
   /** Loop slugs that run with no claim and no status write, as if launched or resumed `--unclaimed`. */
@@ -87,6 +87,7 @@ const v = <const N extends `--${string}`>(name: N, summary: string, valueName?: 
 const b = <const N extends `--${string}`>(name: N, summary: string) => ({ name, takesValue: false, summary }) as const;
 
 const REPORT_TO = v("--report-to", "An issue key the hand-back is also posted on", "KEY");
+const APP = v("--app", "The Rex app to show it in, by label ('rex client ls'); this machine's for a loop on another host, else the only one attached", "label");
 const UNCLAIMED = b("--unclaimed", "Run with no claim and no status write");
 
 const ROWS = {
@@ -99,21 +100,35 @@ const ROWS = {
     pos: ["loop", "issue"],
     flags: [
       v("--cwd", "The target repo (absolute, not $HOME); its org's policy is used", "abs"),
-      v("--model", "Claude's model: an alias such as sonnet or opus, or a full name", "m"),
-      v("--runtime", "The runtime the session runs on: claude (the default), or one this build supplies", "name"),
+      v("--host", "Where the loop runs: local (the default), a Rex host's label ('rex hosts list'), demeter for a cloud run, or auto for the least loaded of your machines", "local|rex-host|demeter|auto"),
+      v("--max-loops", "Refuse, before the claim, when the machine already runs this many loops", "n"),
+      b("--allow-cloud-overflow", "Let --host auto start a paid cloud run when none of your machines has room (--runtime opencode only)"),
+      v("--budget-usd", "A cloud run's spend cap, at most 100; the service's default when omitted (--host demeter, or auto when it may overflow)", "n"),
+      v("--model", "Claude's model: an alias such as sonnet or opus, or a full name; <provider>/<model> and optional on demeter", "m"),
+      v("--runtime", "The runtime the session runs on: claude (the default), or one this build supplies; opencode alone on demeter", "name"),
       v("--multiplexer", "Where the session runs: auto (Rex >= 1.0 else legacy), rex, or legacy", "auto|rex|legacy"),
       v("--rex-session", "The Rex session label to open loop windows in (default: eris-loops)", "label"),
       REPORT_TO,
       v("--caller", "The launching session's name, for the loop to message", "name"),
+      v("--caller-session", "The bus session a hand-back wakes, when the launch does not run in the launcher's own session", "id"),
       v("--context", "One line of context for the loop, at most 1024 characters", "text"),
       v("--stack-on", "An open PR in the --cwd repo the loop branches from and opens its PR against", "PR"),
       b("--force", "Launch beside a live session; release the prior claim"),
       UNCLAIMED,
     ],
-    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
+    usage: "<loop> <ISSUE|YAK-ID> --cwd <abs> --model <m> [--host <local|rex-host|demeter|auto>] [--max-loops <n>] [--allow-cloud-overflow] [--budget-usd <n>] [--runtime <name>] [--multiplexer <auto|rex|legacy>] [--rex-session <label>] [--report-to <KEY>] [--caller <name>] [--caller-session <id>] [--context <text>] [--stack-on <PR>] [--force] [--unclaimed]",
   },
-  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
-  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)", json: true, pos: ["ref"], usage: "<ref>" },
+  "loop capacity": {
+    summary: "How many loops a machine runs, its cap, and whether it has room for another",
+    json: true,
+    flags: [
+      v("--host", "What to measure: local (the default), a Rex host's label, or all (this machine and every Rex host)", "local|rex-host|all"),
+      v("--max-loops", "A cap to measure against, when lower than the machine's own", "n"),
+    ],
+    usage: "[--host <local|rex-host|all>] [--max-loops <n>]",
+  },
+  "loop open": { summary: "Focus a Rex loop's block and select its window in the connected Rex app (or attach on demand)", json: true, pos: ["ref"], flags: [APP], usage: "<ref> [--app <label>]" },
+  "loop attach": { summary: "Alias for 'loop open': focus a Rex loop's block and select its window in Rex (or attach on demand)", json: true, pos: ["ref"], flags: [APP], usage: "<ref> [--app <label>]" },
   "loop close-ui": {
     summary: "Close detachable loop Rex TUI panes without stopping server sessions or touching PTY/TPM panes",
     json: true,
@@ -137,11 +152,12 @@ const ROWS = {
     summary: "Stop finished loop sessions, release their claims, remove clean finished worktrees",
     json: true,
     flags: [
+      v("--host", "What to reap: local (the default: this machine and its cloud loops), a Rex host's label, demeter (the cloud loops alone), or all (this machine, then every Rex host)", "local|rex-host|demeter|all"),
       b("--dry-run", "Print what would be done; change nothing"),
       b("--worktrees-only", "Remove finished worktrees; stop no session and release no claim"),
       { name: "--repo", takesValue: true, repeatable: true, valueName: "abs", summary: "A repo whose worktrees are reaped, repeated for each; the known clones by default" },
     ],
-    usage: "[--dry-run] [--worktrees-only] [--repo <abs>]...",
+    usage: "[--host <local|rex-host|demeter|all>] [--dry-run] [--worktrees-only] [--repo <abs>]...",
   },
   "loop stop": { summary: "Stop a loop session, release its claim, move an In Progress issue to Todo", json: true, pos: ["ref"], flags: [b("--force", "Stop a tpm loop even while its project has open PRs not labelled train-ready")], usage: "<ref> [--force]" },
   "loop hand-back": {
@@ -155,8 +171,9 @@ const ROWS = {
 
 const JSON_FIX = `  eris loop list                           {loops}
   eris loop resolve                        {issue, yak?}
-  eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?, stackOn?, rex?}
-  eris loop open|attach                    {session, name, rex}
+  eris loop launch                         {issue, slug, session, runtime, model, claimId?, yak?, stackOn?, rex?, host?, placement?}
+  eris loop capacity                       {hosts}
+  eris loop open|attach                    {session, name, rex, host?}
   eris loop close-ui                       {lines}
   eris loop resume|stop|reap               {lines}
   eris loop hand-back                      {lines, failed}

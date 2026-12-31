@@ -1,12 +1,13 @@
 # `eris socrates` — living docs, decision capture and Canon
 
 `eris socrates` reads your organisation's living documentation and Canon, scores decision candidates
-locally against `rubric@v4`, submits candidates for review, manages enrolled Linear projects and
-settings, compiles decisions into PR review criteria, and resolves closed review Epics.
+locally against `rubric@v4`, submits candidates for review, manages settings, enrolled Linear
+projects and what each one owns, compiles decisions into PR review criteria, and resolves closed
+review Epics.
 
-All verbs that contact the Socrates endpoint use the `eris login` bearer of the org the current
-directory acts as (`ERIS_ORG`, else `repo.org` in the nearest `eris.yaml`, else the default org;
-see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
+All verbs that contact the Socrates endpoint use the `eris login` bearer of the tracker org the
+current directory acts as (`ERIS_ORG`, else `repo.tracker_org` or `repo.org` in the nearest
+`eris.yaml`, else the default org; see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
 `policy --cached` run locally with no network request.
 
 ```
@@ -20,15 +21,18 @@ eris socrates submit        --title <text> --statement <text> --source <url> [--
                             [--fragment <path>#L<x>[-L<y>]]... [--allow-redaction <class> --override-reason <text>] [--output json]
 eris socrates status        [--candidate <id>] [--output json]
 eris socrates resolve       <epic> [--amend <child>=<path>]... [--output json]
+eris socrates harmonize     [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates revert        (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
 eris socrates discover      [--since <rev>] [--limit <n>] [--output json]
 eris socrates discover      --advance <rev> [--output json]
 eris socrates evidence      <fragment-id> [--output json]
 eris socrates policy        [--cached] [--output json]
-eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates export-review [--project <name>] [--out <path> [--check]] [--public] [--output json]
 eris socrates dream         [--team <key|id>] [--dry-run | --apply] [--output json]
 eris socrates dream         --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply] [--output json]
 eris socrates enrol         <project> [--remove] [--output json]
-eris socrates settings      policy|enrolment|projects|health|usage|canon|team ... [--output json]
+eris socrates scope         [--output json]
+eris socrates settings      policy|harmonize|enrolment|projects|assets|health|usage|detail|teams|canon|team ... [--output json]
 ```
 
 Every verb accepts `--output json` (or `--json`); see [OUTPUT-CONTRACT.md §3](OUTPUT-CONTRACT.md#3-machine-surfaces)
@@ -169,7 +173,7 @@ A `decision` must carry either `--answer` or `--unfit`, a `practice` must carry 
 ## `export-review`
 
 ```bash
-eris socrates export-review [--project <name>] [--out <path> [--check]] [--output json]
+eris socrates export-review [--project <name>] [--out <path> [--check]] [--public] [--output json]
 ```
 
 Deterministically compiles current Canon and project Load-Bearing Decisions into review criteria
@@ -201,14 +205,44 @@ clears them, so the next run may propose the change again.
 A run can take a few minutes. The command waits and prints the run's id on stderr; `--run <id>` reads
 a run already started.
 
+## `harmonize` and `revert`
+
+```bash
+eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates revert (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
+```
+
+Exception-only auto-harmonize sweeps open Socrates review Epics (or one named `--epic`),
+auto-applying clean single-project decisions after the veto window and carrying over exceptions
+(Conflicts, PRDs, Canon proposals, end-condition rejections, and entries with reviewer comments).
+Only an org admin may run `harmonize` or `revert`.
+
+| Flag | Verb | Meaning |
+|---|---|---|
+| `--epic <id>` | `harmonize` | Sweep only this review Epic (identifier or Linear id, ≤ 128 chars); cannot be combined with `--limit` |
+| `--force` | `harmonize` | Apply clean entries immediately without waiting for the veto window |
+| `--filter-nfr-conflicts` | `harmonize` | Dismiss compliance-only NFR conflict cards during the sweep |
+| `--limit <n>` | `harmonize` | Maximum open Epics to scan in an org-wide sweep (`1`–`50`) |
+| `--candidate <id>` | `revert` | Candidate id to supersede (exclusive with `--entry`) |
+| `--entry <id>` | `revert` | Living-doc entry id to supersede (exclusive with `--candidate`; pass `--candidate` if ambiguous across projects) |
+| `--reason <text>` | `revert` | Optional reason recorded on the superseded entry and revert receipt (≤ 500 chars) |
+
+`revert` moves the living-doc entry into `## Superseded` and posts an idempotent revert receipt.
+Re-running `revert` on an already-reverted entry changes nothing and prints `already reverted`.
+Canon entries cannot be reverted here.
+
 ## `enrol` and `settings`
 
 ```bash
 eris socrates enrol <project> [--remove]
 eris socrates settings policy [--threshold <n>] [--verbosity <v>] [--escalation <e>] \
   [--reporting <r>] [--auto-resolve on|off] [--gate <key>=on|off]... [--weight <key>=<n>]... [--preview]
+eris socrates settings harmonize [--auto on|off] [--veto-hours <n>] \
+  [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]
 eris socrates settings enrolment [<project> [--remove]]
 eris socrates settings projects
+eris socrates settings assets <project> [--repo <owner/name>]... [--package <pkg>]... \
+  [--url <https://...>]... [--surface <kind>]...
 eris socrates settings health
 eris socrates settings usage
 eris socrates settings detail
@@ -222,14 +256,45 @@ eris socrates settings team --clear [--project <name>]
 |---|---|---|
 | `enrol <project> [--remove]` | org admin | Enrols or unenrols a Linear project (by name or id) so its living docs and review Epics run |
 | `settings policy` | read: any; write: org admin | Shows or updates scoring policy (`--threshold`, `--verbosity`: `spine\|load_bearing\|considered\|chatty\|everything`, `--escalation`: `off\|evidence\|connected_repos`, `--reporting`: `pulse\|epic_comment\|none`, `--auto-resolve on\|off`, `--gate`, `--weight`); `--preview` previews changes without sending |
+| `settings harmonize` | read: any; write: org admin | Shows or partially updates opt-in nightly auto-harmonize (`--auto on\|off`, `--veto-hours <1-168>`) and end-condition durability escalation channels (`--source-comment`, `--exception-card`, `--operator-ask`, each `on\|off`). Omitted flags keep their stored values |
 | `settings enrolment [<project> [--remove]]` | read: any; write: org admin | Lists enrolled projects and their Linear links, or enrols/unenrols `<project>` (same write as `enrol`) |
 | `settings projects` | org admin | Lists readable Linear projects and whether each is enrolled |
+| `settings assets <project> [--repo] [--package] [--url] [--surface]` | read: any; write: org admin | Binds the repos, packages, URLs and surfaces an enrolled project owns, or with no list flag prints what an active project has bound ([below](#settings-assets-and-scope)) |
 | `settings health` | any member | Prints install status, granted/missing Linear scopes, webhook delivery, reconcile state, and stuck writes |
 | `settings usage` | any member | Prints no-credit usage figures (entries by state, accept/reject rates, classifications and overrides) |
 | `settings detail` | any member | Prints the open review Epic count, the label state, each project whose review Epics file on a chosen team, the enrolled projects the Linear app cannot read, and whether the stored policy was reset to defaults |
 | `settings teams <project-id>` | any member | Lists the Linear teams an enrolled project's review Epics can file on and marks the one they file on now. Takes the project's Linear id (`eris --output json socrates settings enrolment` lists each id with its name) |
 | `settings canon [--team <key\|id>] [--doc <id> \| --clear]` | read: any; write: org admin | Shows, sets, or clears the Linear document id used as org Canon, or with `--team` as that team's Canon (`consult --canon --project` reads the team's, then the org's). A bare `settings canon` lists the org's Canon and every team's, marking a Canon whose Team Home pin did not land. The document must belong to a Linear team or project, not the workspace |
 | `settings team <team> \| --clear [--project <name>]` | org admin | Sets or clears the Linear team an enrolled project's review Epics file on (takes effect from the next review Epic) |
+
+## `settings assets` and `scope`
+
+An enrolled project can name what it owns outside Linear, so other tools can ask Socrates which repos,
+packages and sites are in use instead of guessing from a directory of clones.
+
+```bash
+eris socrates settings assets "Platform" --repo acme/api --repo acme/web \
+  --package @acme/sdk --url https://docs.acme.example --surface docs
+eris socrates scope --output json
+```
+
+| Flag | Holds |
+|---|---|
+| `--repo <owner/name>` | A GitHub repo, not a URL |
+| `--package <pkg>` | A published package name, scoped or not |
+| `--url <https://...>` | A live `https` URL, without credentials |
+| `--surface <kind>` | A kind of surface: lowercase letters, digits and hyphens, such as `docs`, `dash` or `mcp` |
+
+Each flag repeats, up to 50 times. The values given replace that list whole, and a list whose flag is
+not given keeps what it holds, so pass every repo when you change the repos. The dash empties a list.
+Any member can read a project's lists by leaving the flags out; the project must be active.
+
+`eris socrates scope` lists every actively enrolled project with its lists. Graduated and unenrolled
+projects, and those closed in Linear, are left out. In JSON, `canon_hash` identifies the Canon in
+force: the org's at the top, and on each project the one that applies to it. It is absent when no Canon
+doc is chosen, and `team_id` is absent until Socrates has read the project from Linear.
+
+A repo can name its own project in [`eris.config.ts`](CONFIG.md#the-repos-socrates-project).
 
 ## Exit codes and errors
 

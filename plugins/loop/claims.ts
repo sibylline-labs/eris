@@ -52,6 +52,8 @@ export const ClaimRecord = Schema.Struct({
   runtime: Schema.String,
   session_id: Schema.NullOr(Schema.String),
   claimed_at: Schema.String,
+  /** Where the session runs when it is not this machine: `demeter`, for a cloud run. */
+  host: Schema.optionalKey(Schema.String),
   multiplexer: Schema.optionalKey(Schema.Literals(["rex", "legacy"])),
   rex: Schema.optionalKey(RexCoords),
 });
@@ -174,10 +176,11 @@ export interface Reserved {
  * `linear-issue-claimed` (exit 3): nothing is written. Any other claim failure (a mid-reserve 503
  * after the gateway wrote the reserved row) and a ledger that cannot be written each best-effort
  * release the reservation by its claim id (`aborted`, which deletes only a row naming that id) and
- * stop with the original failure, so no claim is left that this machine cannot name.
+ * stop with the original failure, so no claim is left that this machine cannot name. `claimId` names the
+ * reservation when the caller must know its id beforehand (a cloud start repeated under one id).
  */
-export async function reserveClaim(ep: GatesEndpoint, input: { ledger: Ledger; issue: string; slug: string; runtime: string; now: number }): Promise<Reserved> {
-  const claimId = randomUUID();
+export async function reserveClaim(ep: GatesEndpoint, input: { ledger: Ledger; issue: string; slug: string; runtime: string; now: number; claimId?: string | undefined; host?: string | undefined }): Promise<Reserved> {
+  const claimId = input.claimId ?? randomUUID();
   const claimed = await claimIssue(ep, input.issue, { claimId, loop: claimLoopName(input.slug), runtime: input.runtime });
   if (!claimed.ok) {
     if (claimed.failure.slug !== "linear-issue-claimed") {
@@ -193,6 +196,7 @@ export async function reserveClaim(ep: GatesEndpoint, input: { ledger: Ledger; i
     runtime: input.runtime,
     session_id: null,
     claimed_at: new Date(input.now).toISOString().replace(/\.\d{3}Z$/, "+00:00"),
+    ...(input.host !== undefined ? { host: input.host } : {}),
   };
   try {
     writeClaimIn(input.ledger.dirs[0], record);

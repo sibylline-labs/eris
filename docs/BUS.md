@@ -272,23 +272,25 @@ nothing. Each term is stored in its canonical form (predicates in field order, v
 vocabulary order, `none` last), which `status` lists beside the subjects and `unwatch <term>` removes.
 
 Two presets are vendored with the grammar, so the daemon and the hub apply the same terms.
-`--preset tpm` (for a session that manages other sessions' work) wakes on new issues, project
-moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or blocking
-verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks, failed CI
-runs and alerts. It never wakes on machine comments (passing gate receipts, doctrine broadcasts,
-claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence), `gh.check_suite`
-or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels, edits,
-assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
-within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a
-session holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a
-project intake queue: an issue update wakes only on a project move, an urgent or high priority,
-or a move into triage, Todo or Done; a Linear comment only when it is a hand-back, a review, a
-person's, or a failing or blocking verdict; a PR comment only from a person, the merge train or
-a review request. `eris bus subscribe --help` prints the same description, and the terms are in
-`packages/bus-contract/src/event-filter.ts`. A session subscribed under an earlier `tpm`
-expansion keeps that expansion's terms until it subscribes again, and still counts as holding
-`tpm`. `comment_kind`, `gate_verdict` and `actor_kind` are set by the gateway; a person's
-comment carries neither of the first two.
+Presets can carry both filter exclusions and default-included subject patterns.
+`--preset tpm` (for a session that manages other sessions' work) includes `host:notice:*` by
+default (mute with `'!host:notice:*'` or `--exclude-type host.notice`) and wakes on new issues,
+project moves, urgent and high-priority issues, moves to Todo or Done, hand-backs, failing or
+blocking verdicts, reviews, ready and merged PRs, people's comments, merge-train holds, asks,
+failed CI runs, alerts and host notices. It never wakes on machine comments (passing gate receipts,
+doctrine broadcasts, claim notices, close ledgers, deploy waits, Socrates, ask mirrors, evidence),
+`gh.check_suite` or `gh.workflow_run`, `ci.run` progress, agent-session chatter, PR churn (labels,
+edits, assignments, pushes) and draft PR opens, bot PR comments, Linear field churn, or moves
+within backlog, started and canceled. A `ci.run` that passed or was cancelled wakes only a session
+holding a `gh:pr:` or `ci:run:` subject. `--preset tpm-intake` is `tpm` narrowed for a project
+intake queue (also including `host:notice:*` by default): an issue update wakes only on a project
+move, an urgent or high priority, or a move into triage, Todo or Done; a Linear comment only when
+it is a hand-back, a review, a person's, or a failing or blocking verdict; a PR comment only from a
+person, the merge train or a review request. `eris bus subscribe --help` prints the same
+description, and the terms are in `packages/bus-contract/src/event-filter.ts`. A session subscribed
+under an earlier `tpm` or `tpm-intake` expansion keeps that expansion's terms until it subscribes
+again, and still counts as holding the preset. `comment_kind`, `gate_verdict` and `actor_kind` are
+set by the gateway; a person's comment carries neither of the first two.
 
 An event a filter drops is marked handled for that session alone, as it arrives
 (or, for the stored backlog, when the filter is added or the session re-attaches),
@@ -330,7 +332,9 @@ many, and prints the count (the wire's `ack_all`).
 
 Run inside the subscribed session, `ack` and `unwatch` need no `--session` or
 `--session-key`: the session is the first in this process's ancestry (or the one
-`$ERIS_BUS_SESSION_KEY` / `$OPENCODE_SESSION_ID` names). When that session is not
+`$ERIS_BUS_SESSION_KEY` / `$OPENCODE_SESSION_ID` names). With a key, a process outside the
+session's ancestry (a harness that detaches its shell) still reaches the one session attached
+under that key; two sessions under one key refuse. When that session is not
 attached right now (parked, or the daemon was replaced) but the store keeps its
 rows within the restore window, the ack or unwatch lands on those rows, and the
 session gets the result when it re-attaches.
@@ -424,11 +428,12 @@ per-turn rebind) keeps an agent set by [`register`](#register). A bind that
 names a field replaces it; nothing clears one until the binding expires.
 
 **Activity and pruning.** Each binding records `last_active_at`, its
-last real activity: a bind (the hook binds every prompt, OpenCode on a turn) or
-a `channel_ack` from the session. A hub reconnect's re-attach is not activity.
+last real activity: a bind (the hook binds every prompt, OpenCode on a turn),
+a `channel_ack` from the session, or, for a `claude-code` session, a pending read
+(the hooks read after every tool call). A hub reconnect's re-attach is not activity.
 The daemon sends it on `session_attach` only once the hub connection's `roster`
 carried `last_active_at` (an older hub refuses the key and drops the attach);
-the first such roster re-sends every live binding's attach with it. An ack
+the first such roster re-sends only the attaches it shows an older time for. An ack
 re-sends the attach at most once a minute. A bind with `--session` (a push
 target) also records that session's PID: when that local push connection closes
 (with a short recheck for processes still exiting), on the daemon's periodic
@@ -445,13 +450,19 @@ A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
 
-One kind of `claude-code` binding is pruned anyway: a one-off session (`claude -p`) that binds once and
-never again. A hook-bound binding with no PID, no channel subscription, no `--agent`, `--repo`, `--issue`, `--lane` or `--caller-session`, no push connection and no
-unhandled wake frame, and whose last activity is over 30 minutes old, is dropped the same way
-(`bus.channel_pruned` with `reason: idle_oneoff`, then `session_detach`). The sweep, daemon start and
-hub open all run the check, so bindings an older build leaked go without a manual step. A parked
-session that has subscribed or registered stays attached; an interactive session that was only idle
-re-binds on its next prompt.
+One kind of `claude-code` binding is pruned anyway: a finished session. A hook-bound binding with no PID,
+no channel subscription, no `--agent` or `--lane`, no push connection and no unhandled wake frame is
+dropped the same way once idle for 30 minutes (`bus.channel_pruned` with `reason: idle_oneoff`, then
+`session_detach`), or for 2 hours when it names a `--repo`, `--issue` or `--caller-session`
+(`reason: idle_identified`). The sweep, daemon start and hub open all run the check, so bindings an older
+build leaked go without a manual step. A parked session that has subscribed or registered stays attached;
+an interactive session that was only idle re-binds on its next prompt.
+
+**Attach waves and `bad_frame`.** On each hub connect the daemon attaches the most recently active binding
+alone, then the rest in batches of 16 once a `roster` arrives (or a second passes). If the hub answers an
+attach with `bad_frame` (a full roster, say), the daemon stops the wave, sends no `session_attach` for a
+backoff that doubles from 1 second to 5 minutes (`bus.attach_backoff` with `attempt` and `retry_ms`), then
+retries only the bindings the roster does not list.
 
 ### register
 
@@ -636,9 +647,12 @@ eris bus send --to <subject> [--kind <kind>] [--delivery <delivery>] [--reply-to
 ```
 
 Publishes one `bus-channel@1` message on your org's channel as the operator, through the gateway
-(`POST /v1/bus/publish`, with the `eris login` bearer). It needs no daemon, session or `bus.sock`.
-It publishes over HTTP, not a socket, because only the hub's answer proves the write: a socket
-publish gets no answer on success.
+with the `eris login` bearer. It needs no daemon or session. When an `eris bus run` of the same
+login is connected, the message goes over its hub socket, which skips a gateway sign-in check per
+publish; otherwise, and whenever the daemon gets no confirmation (no daemon, an offline or older
+hub, a refusal), it goes to `POST /v1/bus/publish` under the same id, which the hub delivers once.
+No daemon is started for a send, and `ERIS_BUS_DIRECT=1` sends over HTTP only. Every refusal
+reported is the gateway's.
 
 - **`--to <subject>`** (required): `session:<id>`, `agent:<name>`, `issue:<KEY>`,
   `repo:<owner/name>` or `lane:<slug>`.
@@ -682,7 +696,7 @@ eris bus duck --repo <owner/name> --title <title> [--id <publish id>] [--active-
 
 Announces a failure several sessions share to every live session of a repo, as passive
 context. It publishes one `duck.context` message on `repo:<owner/name>` with delivery `context`
-through the same path as `eris bus send` (login bearer, no daemon): a session reads it as context
+through the same path as `eris bus send` (login bearer, no daemon needed): a session reads it as context
 (OpenCode as an `instructions.entry`, Claude Code through a hook's `eris bus pending --new`) and is
 never woken.
 
@@ -695,6 +709,33 @@ never woken.
   which a reader honours; the hub keeps the frame for its own 24 hours.
 - **`--active-within`**, **`--id`**, **stdout** and **exit codes**: as `send`. A second announcement for the same problem
   is a second `duck` call; a reader takes the newest.
+
+### notice
+
+```bash
+eris bus notice <topic>/<host> [--action emitted|cleared] [--tag <slug>] [--source <slug>] [--id <delivery-id>] [--output json]
+```
+
+Emits one content-free `host.notice` `bus-envelope@1` event onto your org's event bus through the
+gateway (`POST /v1/bus/host-notices`, with the `eris login` bearer). It needs no running daemon,
+session or `bus.sock`.
+
+- **`<topic>/<host>`** (required): lowercase topic slug and host slug (e.g. `change/mini`,
+  `horsemen/org`). Publishes both `host:notice:<topic>/<host>` and `host:machine:<host>`, so
+  fleet-wide (`host:notice:*`, default-included by `--preset tpm` and `--preset tpm-intake`),
+  topic-wide (`host:notice:change/*`), exact (`host:notice:change/<host>`), and host-wide
+  (`host:machine:<host>`) subscriptions all match.
+- **`--action`**: `emitted` (default) or `cleared`.
+- **`--tag <slug>`**: optional bounded signal slug (e.g. `gcloud-auth`, `horsemen-updated`).
+- **`--source <slug>`**: optional bounded emitter slug (e.g. `ares`, `horsemen`, `operator`).
+- **`--id <delivery-id>`**: caller dedupe id (default a new UUID); retries with the same id are
+  stored once.
+- **stdout**: `<delivery_id>` (the gateway's stored dedupe key), or with `--output json`
+  `{"delivery_id":"…","action":"…","subjects":[…],"facts":{…}}`.
+- **Exit codes**: `0` enqueued (`202`); `1` `bus-send-rate-limited` (`429`) or
+  `bus-hub-unreachable` (`5xx`, malformed answer, or timeout); `2` `bus-usage` (invalid target or
+  flags, or gateway `400`/`413`); `3` `eris-login-required` (no login or `401`) or
+  `bus-send-forbidden` (`402`/`403`).
 
 ### roster
 
@@ -962,6 +1003,7 @@ refused): any local process can write to the socket.
 | `{"op":"status"}` | `{"op":"status","pid","version","build","exe","started_at","hub","sessions":[{"pid","session_key"?,"patterns":[…]}],"channel_sessions"?:[{"session","runtime","pid"?:<pid>\|null,"push_live"?:<bool>,"unshown_wakes"?:<n>}],"handoffs"?:[{"session","state"}]}` (a line of at most 1 MiB) |
 | `{"op":"roster"}` | `{"op":"roster","hub","received_at":"…"\|null,"sessions":[…]\|null}`: the hub's last `roster` on the current connection, null until one arrives (a line of at most 512 KiB) |
 | `{"op":"session_pause","session":"<id>"}` or `session_resume` | `{"op":"session_state","session":"<id>","state":"local"\|"paused"\|"away"}` ([pause and resume](#pause-and-resume)) |
+| `{"op":"channel_publish","login":"<sha256 of url and token>","id":"<publish id>","message":{…},"active_within_seconds":<n>}` (`active_within_seconds` optional) | `{"op":"channel_published","id":"<publish id>","c_seq":<n>,"delivered":<n>}`, or `{"op":"channel_publish_unsent","id":"<publish id>"}` when the daemon has no confirmation (another login, hub offline or older, refused, or no answer within 5 s): publish over HTTP under the same id |
 | `{"op":"handover"}` | `{"op":"handing_over","pid":<pid>}`, then the daemon closes every connection and the socket ([Replacing the daemon](#replacing-the-daemon)) |
 | (pushed to an attached session) | `{"op":"event","id":<seq>,"envelope":{…}}` |
 | any refusal | `{"op":"error","code":"no_session"\|"bad_pattern"\|"unknown_event"\|"bad_request"\|"too_many_sessions"\|"too_many_patterns"}` |

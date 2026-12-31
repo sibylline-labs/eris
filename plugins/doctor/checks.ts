@@ -4,13 +4,15 @@
  *     thrash, and project scaffolding checks over local Claude transcripts.
  *   - `install.*` (scope: `"machine"`): env overrides and `~/.eris/yaks.json`
  *     permissions (quietly local-only when the user has never signed in).
- *   - `identity.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
+ *   - `loop.capacity` (scope: `"machine"`): this machine's loops against its cap, and each Rex host's.
+ *   - `identity.*`, `bus.*` & `repo.*` (scope: `"org"` | `"repo"`): run only when
  *     signed in or inside an `eris.yaml` repo.
  */
 
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { ErisError, fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema, type OrgId } from "@sibylline-labs/hera/core";
 import {
@@ -466,21 +468,111 @@ const identityToken: Check = {
     })(),
 };
 
+const BUS_STATUS_TIMEOUT_MS = 10_000;
+/** The part of `eris bus status --output json` this check reads; `hub_contested` is there only while two machines share an id. */
+const BusStatusJson = Schema.Struct({ hub_contested: Schema.optionalKey(Schema.Struct({ since: Schema.String })) });
+const decodeBusStatus = HeraSchema.decodeResult(Schema.fromJsonString(BusStatusJson));
+
+const busMachineId: Check = {
+  id: "bus.machine-id",
+  surface: "bus",
+  scope: "org",
+  run: (c) =>
+    Effect.promise(async (): Promise<Finding> => {
+      const org = c.org!;
+      const res = await c.deps.runVerb(["bus", "status", "--output", "json"], {
+        env: { ...c.deps.env, ERIS_ORG: org.id },
+        timeoutMs: BUS_STATUS_TIMEOUT_MS,
+        cwd: c.deps.cwd,
+      });
+      if (res.kind !== "ok") return pass(`no running bus daemon answered for org ${org.id}, so its machine id was not checked`);
+      const status = decodeBusStatus(res.stdout.toString("utf8"));
+      if (Result.isFailure(status)) return pass(`the bus daemon for org ${org.id} gave a status doctor does not read, so its machine id was not checked`);
+      const contested = status.success.hub_contested;
+      if (contested === undefined) return pass(`no other machine uses this machine's bus id in org ${org.id}`);
+      return {
+        status: "fail",
+        summary: `another machine connects to the bus with this machine's id in org ${org.id}, so both miss events`,
+        evidence: [`each has been replacing the other's connection since ${contested.since}`, "usual cause: one was restored from a backup of the other, or cloned from its disk"],
+        fix: `On the copy, run: ${org.isDefault ? "" : `ERIS_ORG=${org.id} `}eris bus run --new-machine-id --detach`,
+      };
+    }),
+};
+
+/** Longer than `loop capacity` gives a host that does not answer. */
+const CAPACITY_TIMEOUT_MS = 60_000;
+/** The part of `eris loop capacity --output json` this check reads. */
+const CapacityJson = Schema.Struct({
+  hosts: Schema.Array(
+    Schema.Struct({
+      host: Schema.String,
+      loops: Schema.optionalKey(Schema.Number),
+      max_loops: Schema.optionalKey(Schema.Number),
+      memory: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      skipped: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+const decodeCapacity = HeraSchema.decodeResult(Schema.fromJsonString(CapacityJson));
+
+const loopCapacity: Check = {
+  id: "loop.capacity",
+  surface: "loop",
+  scope: "machine",
+  run: (c) =>
+    Effect.promise(async (): Promise<Finding> => {
+      const res = await c.deps.runVerb(["loop", "capacity", "--host", "all", "--output", "json"], { env: { ...c.deps.env }, timeoutMs: CAPACITY_TIMEOUT_MS, cwd: c.deps.cwd });
+      if (res.kind === "exit" && res.stderr.toString("utf8").includes("\nslug: loop-hosts-invalid\n")) {
+        return { status: "fail", summary: "~/.eris/hosts.json cannot be used, so no loop can be placed with --host auto", evidence: [res.stderr.toString("utf8").split("\n")[0]!.replace(/^ERROR /, "")], fix: "Correct ~/.eris/hosts.json (docs/LOOP.md#capacity shows its shape), or remove it." };
+      }
+      const reply = res.kind === "ok" ? decodeCapacity(res.stdout.toString("utf8")) : null;
+      if (reply === null || Result.isFailure(reply)) return pass("'eris loop capacity' did not answer, so no machine's loops were counted");
+      // A sleeping or full host is ordinary, so it is told and never a warning.
+      return pass(
+        "loops running on this machine and each Rex host",
+        reply.success.hosts.map((h) => (h.skipped !== undefined ? `${h.host}: not measured: ${h.skipped}` : `${h.host}: ${h.loops} of ${h.max_loops} loops${h.memory ? `, memory ${h.memory}` : ""}`)),
+      );
+    }),
+};
+
 const identityRepoOrg: Check = {
   id: "identity.repo-org",
   surface: "identity",
   scope: "repo",
   run: (c) =>
     fn("Doctor.repoOrg")(function* (): Generator<never, Finding> {
-      const sel = resolveOrgSelectionSync({ ...c.deps.env }, c.deps.cwd, c.deps.home);
+      const envCopy = { ...c.deps.env };
+      const sel = resolveOrgSelectionSync(envCopy, c.deps.cwd, c.deps.home);
       if ("reason" in sel) {
         return { status: "fail", summary: `this directory's org selector is unusable (${sel.slug})`, evidence: [sel.reason], fix: `${sel.fix}.` };
       }
+      const trackerSel = resolveOrgSelectionSync(envCopy, c.deps.cwd, c.deps.home, { surface: "tracker" });
+      if ("reason" in trackerSel) {
+        return { status: "fail", summary: `this directory's tracker org selector is unusable (${trackerSel.slug})`, evidence: [trackerSel.reason], fix: `${trackerSel.fix}.` };
+      }
       const signed = signedInOrgs(c.deps);
       const s = sel.value;
+      const t = trackerSel.value;
+      const trackerClause = (() => {
+        if (t.source !== "eris.yaml" || t.field !== "repo.tracker_org") return { ok: true as const, note: "" };
+        const tWhy = `repo.tracker_org in ${t.path}`;
+        if (!signed.some((o) => o.id === t.org)) {
+          return {
+            ok: false as const,
+            finding: {
+              status: "fail" as const,
+              summary: `tracker verbs act as org ${t.org} (from ${tWhy}), which this machine is not signed in to`,
+              evidence: [`signed in: ${signed.length === 0 ? "none" : signed.map((o) => o.id).join(", ")}`],
+              needsInput: { action: `sign in as a member of org ${t.org}: \`eris login\``, link: SIGN_IN_URL },
+            },
+          };
+        }
+        return { ok: true as const, note: t.org === s.org ? "" : `; tracker verbs act as org ${t.org} (from ${tWhy})` };
+      })();
       if (s.org === null) {
+        if (!trackerClause.ok) return trackerClause.finding;
         const def = signed.find((o) => o.isDefault);
-        return pass(`acts as the default org${def !== undefined ? ` ${def.id}` : ""} (no ERIS_ORG, no repo.org)`);
+        return pass(`acts as the default org${def !== undefined ? ` ${def.id}` : ""} (no ERIS_ORG, no repo.org)${trackerClause.note}`);
       }
       const why = s.source === "env" ? "ERIS_ORG" : `repo.org in ${s.path}`;
       if (!signed.some((o) => o.id === s.org)) {
@@ -491,7 +583,8 @@ const identityRepoOrg: Check = {
           needsInput: { action: `sign in as a member of org ${s.org}: \`eris login\``, link: SIGN_IN_URL },
         };
       }
-      return pass(`acts as org ${s.org} (from ${why})`);
+      if (!trackerClause.ok) return trackerClause.finding;
+      return pass(`acts as org ${s.org} (from ${why})${trackerClause.note}`);
     })(),
 };
 
@@ -502,16 +595,16 @@ const repoErisYaml: Check = {
   run: (c) =>
     Effect.promise(async (): Promise<Finding> => {
       const found = await nearestErisYaml(c.deps.cwd);
-      if (found === undefined) return pass("no eris.yaml governs this directory");
+      if (found === undefined) return pass("no eris manifest governs this directory");
       if (!found.ok) {
         return {
           status: "fail",
           summary: `${found.path} could not be read or parsed`,
           evidence: [found.error],
-          fix: `Fix the YAML syntax in ${found.path}.`,
+          fix: `Fix ${found.path} (docs/CONFIG.md): one manifest per directory, and one that parses.`,
         };
       }
-      return pass(`eris.yaml parses cleanly (${found.path})`);
+      return pass(`${basename(found.path)} parses cleanly (${found.path})`);
     }),
 };
 
@@ -528,7 +621,9 @@ export const INFRA_CHECKS: readonly Check[] = [
   installUpdateAvailable,
   installEnvOverrides,
   installTokenFileMode,
+  loopCapacity,
   identityToken,
+  busMachineId,
   identityRepoOrg,
   repoErisYaml,
 ];

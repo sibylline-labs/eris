@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { type ContractFailure, fail, type Outcome, succeed } from "./failure";
 import { type DoctrineRead, type Posture, readDoctrine } from "./file";
-import { type AskDigest, type DoctrinePolicy, SESSION_BUDGET_DEFAULT, twoWayTimeoutHours } from "./policy";
+import { type AskDigest, type AskMode, type DoctrinePolicy, SESSION_BUDGET_DEFAULT, twoWayTimeoutHours } from "./policy";
 
 export type Mode = NonNullable<DoctrinePolicy["gates"]>[string];
 
@@ -64,8 +64,10 @@ export function citePosture(p: Pick<Posture, "slug" | "name" | "policy_sha256">)
   return hash !== null ? `${display} (${p.slug}@${hash})` : `${display} (${p.slug})`;
 }
 
-/** A posture's ask volume controls with the defaults filled in. */
+/** A posture's ask controls with the defaults filled in. */
 export interface EffectiveAsk {
+  /** Whether a loop may put its questions to the operator as asks. */
+  readonly mode: AskMode;
   /** Hours a two-way ask with a recommendation waits before the doctrine answers it; null is no timeout. */
   readonly two_way_timeout_hours: number | null;
   readonly digest: AskDigest;
@@ -73,13 +75,14 @@ export interface EffectiveAsk {
 }
 
 /**
- * The posture's `ask` block with defaults applied: no timeout, no digest, the default session
- * budget. Total, unlike `effectiveRemediate`: the budget applies whether or not a block (or a
- * doctrine file) exists.
+ * The posture's `ask` block with defaults applied: active mode, no timeout, no digest, the default
+ * session budget. Total, unlike `effectiveRemediate`: the budget applies whether or not a block (or
+ * a doctrine file) exists.
  */
 export function effectiveAsk(policy: DoctrinePolicy | null | undefined): EffectiveAsk {
   const a = policy?.ask;
   return {
+    mode: a?.mode ?? "active",
     two_way_timeout_hours: a?.two_way_timeout === undefined ? null : (twoWayTimeoutHours(a.two_way_timeout) ?? null),
     digest: a?.digest ?? "off",
     session_budget: a?.session_budget ?? SESSION_BUDGET_DEFAULT,
@@ -90,6 +93,7 @@ export function effectiveAsk(policy: DoctrinePolicy | null | undefined): Effecti
 export function askRows(policy: DoctrinePolicy | null | undefined): [string, string][] {
   const a = effectiveAsk(policy);
   return [
+    ["mode", a.mode],
     ["two_way_timeout", a.two_way_timeout_hours === null ? "none" : `${a.two_way_timeout_hours}h`],
     ["digest", a.digest],
     ["session_budget", String(a.session_budget)],

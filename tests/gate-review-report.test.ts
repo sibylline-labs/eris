@@ -54,6 +54,7 @@ import { knownActors } from "../plugins/gate/record";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { checkUnlock, humanSignoff } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
 
@@ -578,11 +579,14 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
   let bundle: GatesOrgBundle;
   let settings: GatesSettings;
   let mandateActive: boolean | undefined;
+  let gh: FakeGh;
+  let invalidByIssue: Record<string, number> = {};
   let asks: Array<Record<string, unknown>> = [];
 
   beforeAll(() => {
     mkdirSync(join(REPO, ".scratch"), { recursive: true });
     sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-review-")));
+    gh = fakeGh(sandbox);
     server = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -598,7 +602,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
           return Response.json({
             issue,
             receipts: store[issue] ?? [],
-            invalid: 0,
+            invalid: invalidByIssue[issue] ?? 0,
             ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
             contract_version: "gates-contract/v1",
           });
@@ -640,6 +644,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     seen = [];
     clock = 0;
     mandateActive = undefined;
+    invalidByIssue = {};
     asks = [];
     bundle = {
       active: "ci",
@@ -686,7 +691,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     let err = "";
     const ctx = {
       erisDir: REPO,
-      env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ...opts.env },
+      env: { HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox, ...opts.env },
       stdout: { write: (s: string) => ((out += s), true) },
       stderr: { write: (s: string) => ((err += s), true) },
       format: "text" as const,
@@ -720,16 +725,33 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       expect(deriveReviewPass(rep)).toMatchObject({ pass: false, status: "blocking", reason: "not-independent" });
       expect(reviewReceiptBindingFailure(rep, { actor: sub })).toContain("not-independent");
     }
-    for (const machine of [`doctrine:rapid@${"a".repeat(12)}`, "Doctrine:ci", "repo:no-eris-yaml", "session:", "session:   "]) {
-      expect(isNonReviewerActor(machine)).toBe(true);
+    for (const machine of [
+      `doctrine:rapid@${"a".repeat(12)}`,
+      "Doctrine:ci",
+      "repo:no-eris-yaml",
+      "session:doctrine:fast",
+      "session:repo:no-eris-yaml",
+      "-doctrine:fast",
+      "-repo:no-eris-yaml",
+      "---",
+      ".",
+      "-session:reviewer-1",
+      ":session:reviewer-1",
+      "session:-session:reviewer-1",
+      "session:---",
+      "session:",
+      "session:   ",
+    ]) {
+      expect(isNonReviewerActor(machine), machine).toBe(true);
       const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: machine } });
-      expect(independenceFailure(rep)).toMatchObject({ reason: "not-independent" });
-      expect(reviewReceiptBindingFailure(rep, { actor: machine })).toContain("not-independent");
+      expect(independenceFailure(rep), machine).toMatchObject({ reason: "not-independent" });
+      expect(reviewReceiptBindingFailure(rep, { actor: machine }), machine).toContain("not-independent");
     }
     expect(isSubagentActor("session:reviewer-1")).toBe(false);
     expect(isSessionActor("session:reviewer-1")).toBe(true);
-    expect(isSessionActor("session:   ")).toBe(false);
-    expect(isSessionActor("reviewer@example.com")).toBe(false);
+    for (const nonSession of ["session:   ", "session:-session:", "session:-session:alice", "session:---", "session:subagent:1", "session:doctrine:fast", "session:repo:foo", "reviewer@example.com"]) {
+      expect(isSessionActor(nonSession), nonSession).toBe(false);
+    }
 
     const rep = makeReport({ reviewer: { ...makeReport().reviewer, actor: "session:rev-1" }, author: { actor: "session:author-1" } });
     // Matching session actor_info passes; kind mismatch or author launch fails closed.
@@ -1250,6 +1272,16 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect(badPrior.err).toContain("slug: gate-contract-mismatch");
     expect(badPrior.err).toContain("unsupported schema gate-receipt@v4");
     expect(seen.filter((s) => s.method === "POST")).toEqual([]);
+
+    // priorReceipts() in gate record --review-report also fails closed on listing.invalid > 0 with 0 POSTs.
+    store = { [ISSUE]: [] };
+    invalidByIssue[ISSUE] = 2;
+    seen = [];
+    const invalidPrior = await runGate(["record", "adversarial-review", "--issue", ISSUE, "--review-report", reportPath], { cwd: dir, env: { CLAUDE_CODE_SESSION_ID: "reviewer-1" } });
+    expect(invalidPrior.code).toBe(3);
+    expect(invalidPrior.err).toContain("slug: gate-contract-mismatch");
+    expect(invalidPrior.err).toContain(`${ISSUE}: 2 comment(s) carry a gate-receipt marker that does not decode`);
+    expect(seen.filter((s) => s.method === "POST")).toEqual([]);
   });
 
   // admits: boundary-io: real git checkout target head/diff resolution must keep thoughts/-only post-review commits bound, honour recorded merged-PR base, and fail closed as drift when explicit --head-sha cannot be diffed.
@@ -1475,6 +1507,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     });
 
     const eventPath = join(sandbox, "event.json");
+    gh.list([[9, headSha, [headSha]]]);
     writeFileSync(
       eventPath,
       JSON.stringify({
@@ -1533,7 +1566,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       headSha,
       registry: ".claude/surfaces.yml",
       cwd: dir,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
       reviews: distReviews,
       now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1565,7 +1598,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1624,7 +1657,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1663,7 +1696,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
       headSha,
       registry: ".claude/surfaces.yml",
       cwd: dir,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
       reviews: distReviews,
       now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1676,7 +1709,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     // humanSignoff must also thread mandate_active: a door-signoff carrying an un-stamped human-endorsed review-report fails under mandate_active=true and passes under mandate_active=false.
     const signoffInput = {
       ep: ep.value,
-      g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+      g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
       cwd: dir,
       readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
       reviews: distReviews,
@@ -1690,6 +1723,19 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     expect((await humanSignoff(signoffInput, ISSUE, "door-signoff")).why).toBe("blocking");
     mandateActive = false;
     expect((await humanSignoff(signoffInput, ISSUE, "door-signoff")).why).toBeNull();
+    // humanSignoff fails closed (gate-contract-mismatch, exit 3) when the issue listing carries invalid markers.
+    invalidByIssue[ISSUE] = 1;
+    let signoffInvalidErr: GateFailure | undefined;
+    try {
+      await humanSignoff(signoffInput, ISSUE, "door-signoff");
+    } catch (e) {
+      if (e instanceof GateFailure) signoffInvalidErr = e;
+      else throw e;
+    }
+    expect(signoffInvalidErr?.failure.slug).toBe("gate-contract-mismatch");
+    expect(signoffInvalidErr?.failure.exit).toBe(3);
+    expect(signoffInvalidErr?.failure.what).toContain(`${ISSUE}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    invalidByIssue[ISSUE] = 0;
     store[ISSUE] = store[ISSUE]!.filter((r) => (r.payload as { gate: string }).gate !== "door-signoff");
 
     // Ledger audit-surfaces must also thread mandate_active: an un-stamped human-endorsed review-report on LEDGER's audit-surfaces blocks checkUnlock under mandate_active=true and unlocks under mandate_active=false.
@@ -1712,7 +1758,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1736,7 +1782,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         headSha,
         registry: ".claude/surfaces.yml",
         cwd: dir,
-        g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+        g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
         doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
         reviews: distReviews,
         now: new Date("2026-11-20T10:00:00.000Z"),
@@ -1829,6 +1875,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
     const runUnlock = async (base: string, reviews = freshReviews()) => {
       const out: string[] = [];
       let err: GateFailure | undefined;
+      gh.list([[1, headSha, [headSha]]]);
       try {
         await checkUnlock({
           ep: ep.value,
@@ -1838,7 +1885,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
           headSha,
           registry: ".claude/surfaces.yml",
           cwd: dir,
-          g: memoReads(liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox })),
+          g: memoReads(liveGit({ HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox })),
           doctrine: { file: "doctrine.md", read: readDoctrine("active: auto\n\n## auto\n\nAuto posture.\n\n```yaml\npolicy:\n  signoff:\n    unlock: on\n```\n") },
           reviews,
           now: new Date("2026-11-20T10:00:00.000Z"),

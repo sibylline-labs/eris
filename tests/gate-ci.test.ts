@@ -19,6 +19,7 @@ import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/m
 import { validateSurfacesYaml } from "../plugins/gate/registry";
 import { CliExit } from "../src/cli/ts-verb";
 
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
 
 setDefaultTimeout(60_000);
@@ -48,6 +49,7 @@ interface StoredRow {
 
 let sandbox: string;
 let home: string;
+let gh: FakeGh;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
 let seen: { method: string; path: string; search: string }[];
@@ -86,6 +88,7 @@ async function route(method: string, url: URL): Promise<Response> {
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
   sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-ci-")));
+  gh = fakeGh(sandbox);
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -151,6 +154,7 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
   git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
   git(d, "add", "-A");
   git(d, "commit", "-q", "-m", "base");
+  git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
   git(d, "checkout", "-q", "-b", "feat");
   change(d);
   write(d, "review.md", NOTE);
@@ -225,12 +229,15 @@ interface Ran {
   err: string;
 }
 
-async function gateCi(cwd: string, ev: string, extraDefaults: Partial<GateDefaults> = {}): Promise<Ran> {
+async function gateCi(cwd: string, ev: string, extraDefaults: Partial<GateDefaults> = {}, openPrs?: Parameters<FakeGh["list"]>[0]): Promise<Ran> {
   let out = "";
   let err = "";
+  // The judged pull request is the only open one unless the test says otherwise; an event that is not one lists none.
+  const pr = (JSON.parse(readFileSync(ev, "utf8")) as { pull_request?: { number?: number; head?: { sha?: string } } } | null)?.pull_request;
+  gh.list(openPrs !== undefined ? openPrs : pr?.head?.sha === undefined ? [] : [[pr.number ?? 1, pr.head.sha, [pr.head.sha]]]);
   const ctx = {
     erisDir: REPO,
-    env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") },
+    env: { HOME: home, PATH: gh.path, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") },
     stdout: { write: (s: string) => ((out += s), true) },
     stderr: { write: (s: string) => ((err += s), true) },
     format: "text" as const,
@@ -332,6 +339,29 @@ describe("eris gate ci: a ticketed PR", () => {
   });
 
   // admits: integration: proves GET /v1/gates/policy -> fetchOrgPolicy -> postureFromBundle -> checkUnlock prints @unlock\tunlocked\tmerge with zero door-signoff receipt and strictly GET-only wire traffic when the hosted bundle sets signoff.unlock: on.
+  it("prints the simulation-test obligations a build reads, whatever the legs decided, and fails when it cannot read them", async () => {
+    /** When the rows are dropped on a failing leg, or an unreadable declaration reads as no obligation, a change merges with a property nobody was told to prove: observed at stdout and the exit for each. */
+    const { d, head, base } = shop();
+    const id = "a".repeat(64);
+    const obligations = async () => [{ obligationId: id, kind: "value-conservation", service: "shop", subject: "SpendHold", minSeedsCi: 250 }];
+    const row = `@obligation\t${id}\tvalue-conservation\tshop\tSpendHold\t250`;
+    const legFailed = await gateCi(d, event(head, base), { obligations });
+    expect(legFailed.code).not.toBe(0);
+    expect(legFailed.out.trimEnd().split("\n").at(-1)).toBe(row);
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" }));
+    put("ABC-1", bound("posture-check", head));
+    put("ABC-1", signoff(head));
+    ledger(head);
+    const passed = await gateCi(d, event(head, base), { obligations });
+    expect({ code: passed.code, last: passed.out.trimEnd().split("\n").at(-1) }).toEqual({ code: 0, last: row });
+    const unread = await gateCi(d, event(head, base), {
+      obligations: async () => { throw new GateFailure({ slug: "gate-entrypoints-unreadable", what: "pragma.ts:3", fix: "fix it", docs: "docs/ERRORS.md#gate-entrypoints-unreadable", exit: 3 }); },
+    });
+    expect(unread.code).toBe(3);
+    expect(unread.err).toContain("pragma.ts:3");
+  });
+
   it("unlocks a one-way surface merge without door-signoff when the hosted bundle sets signoff.unlock: on (GET-only)", async () => {
     /** When the hosted bundle decoder drops signoff.unlock, gate ci fails gate-contract-mismatch or falls back to human-signed even when every bar gate, baseline, budget and announcement holds: observed on stdout, exit code and the loopback method log. */
     const { d, head, base } = shop();
@@ -397,6 +427,38 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(passed.out).toContain("audit-surfaces:clean\tpass\tPASS\n");
     expect(passed.out).toContain("@unlock\tunlocked\tmerge\n@ci\tunlock\tpass\n");
     expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+  });
+
+  // admits: integration: a runner with no GitHub login, or a stacked PR retargeted to main, passed the required check on its own two-way receipts; seen on the leg row through the real subprocess path.
+  it("fails the unlock leg when the diff carries another open pull request, or gh has no login", async () => {
+    settings = ci({ check_profile_in_ci: "off" });
+    const { d, head, base } = shop();
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { user_impact: "U1" }));
+    const ev = event(head, base);
+    expect((await gateCi(d, ev)).out).toEndWith("@unlock\tnot-needed\tmerge\n@ci\tunlock\tpass\n");
+    const carried = await gateCi(d, ev, {}, [[1, head, [head]], [2, head, [head]]]);
+    expect(carried.out).toContain(`@contains\t#2\t${head.slice(0, 12)}\n`);
+    expect(carried.out).toEndWith("@unlock\thuman\tmerge\n@ci\tunlock\tfail\n");
+    const noLogin = await gateCi(d, ev, {}, null);
+    expect(noLogin.out).toEndWith("@unlock\thuman\tmerge\n@ci\tunlock\tfail\n");
+    expect(noLogin.err).toContain("GH_TOKEN in CI");
+  });
+
+  // admits: integration: once a stack's parent is squash-merged and deleted, only the event's head ref tells the child from the branch whose final-gates it would pass on; seen on the profile leg.
+  it("fails the profile leg on a final-gates receipt recorded for another branch", async () => {
+    bundle = { ...BUNDLE, profiles: { ci: ["final-gates"] } };
+    const { d, head: recorded, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+    write(d, "src/next.ts", "n\n");
+    git(d, "add", "-A");
+    git(d, "commit", "-qm", "next");
+    const head = git(d, "rev-parse", "HEAD");
+    const row = async (branch: string) => {
+      store = {};
+      put("ABC-1", { ...fileReceipt("final-gates", "ABC-1"), user_impact: "U0", evidence: [text(`recorded-at: repo=acme/shop head=${recorded} branch=${branch}`)] });
+      return (await gateCi(d, event(head, base, { ref: "alice/abc-1-child", repo: "acme/shop" }))).out.split("\n").find((l) => l.startsWith("final-gates\t"));
+    };
+    expect(await row("alice/abc-1-parent")).toBe("final-gates\tother-branch\tPASS");
+    expect(await row("alice/abc-1-child")).toBe("final-gates\tpass\tPASS");
   });
 
   // admits: integration: a surface diff with no human sign-off must fail the unlock leg (never pass a one-way merge unsigned); observed at the leg row and the slug.

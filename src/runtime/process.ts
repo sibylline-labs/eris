@@ -87,7 +87,7 @@ const FORCE_CLOSE_MS = 1000;
 export function childEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (v !== undefined && !STRIPPED_ENV.includes(k)) out[k] = v;
+    if (v !== undefined && !STRIPPED_ENV.includes(k.toUpperCase())) out[k] = v;
   }
   return out;
 }

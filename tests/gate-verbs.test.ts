@@ -7,7 +7,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { formatReviewReport, type GateReceipt, type GateReviewReport, RUNGS, sha256Hex } from "eris/gates-contract";
@@ -187,6 +187,8 @@ const artifactFile = () => {
 };
 
 const posts = () => seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts").map((s) => JSON.parse(s.body) as { comment_id: string; receipt: Record<string, unknown>; prose: string });
+/** A final-gates receipt's text evidence bar the `recorded-at:` line naming whatever commit the suite runs at. */
+const declared = (evidence: unknown) => (evidence as { content: string }[]).map((e) => e.content).filter((c) => !c.startsWith("recorded-at: "));
 
 const report: GateReviewReport = {
   schema: "review-report@1",
@@ -1245,6 +1247,155 @@ describe("burden", () => {
     expect(r.err).toContain("slug: gate-burden-unresolved");
     expect(seen).toEqual([]);
   });
+
+  // admits: boundary-io: gate check --burden with explicit 40-hex --head-sha must diff committed merge-base..headSha (ignoring checkout working-tree/untracked edits), refuse non-40-hex or unknown commits, refuse symlinked eris.yaml or leaf manifests on either side, and union merge-base claims so head cannot drop or shadow a surface.
+  it("honours explicit 40-hex --head-sha in --burden crossings and fails closed on invalid shas, symlinks, leaf manifests, or dropped claims", async () => {
+    const dir = checkout("o/r", {
+      "eris.yaml": "service: api\ndiscover:\n  language: typescript\n  paths: [src]\n",
+      "src/a.ts": "1\n",
+      "README.md": "base\n",
+    });
+
+    // Commit 1 (apiHead): touches src/a.ts (crosses `api`).
+    git(dir, "checkout", "-q", "-b", "api-branch");
+    writeFileSync(join(dir, "src", "a.ts"), "2\n");
+    git(dir, "add", "src/a.ts");
+    git(dir, "commit", "-q", "-m", "touch api");
+    const apiHead = git(dir, "rev-parse", "HEAD");
+
+    // Commit 2 (docsHead): touches only README.md (crosses nothing).
+    git(dir, "checkout", "-q", "-b", "docs-branch", "main");
+    writeFileSync(join(dir, "README.md"), "updated\n");
+    git(dir, "add", "README.md");
+    git(dir, "commit", "-q", "-m", "touch readme");
+    const docsHead = git(dir, "rev-parse", "HEAD");
+
+    // Commit 3 (droppedHead): modifies src/a.ts AND drops discover.paths in eris.yaml — merge-base claim must still catch `api`.
+    git(dir, "checkout", "-q", "-b", "drop-branch", "main");
+    writeFileSync(join(dir, "src", "a.ts"), "3\n");
+    writeFileSync(join(dir, "eris.yaml"), "service: api\n");
+    git(dir, "add", "src/a.ts", "eris.yaml");
+    git(dir, "commit", "-q", "-m", "drop discover");
+    const droppedHead = git(dir, "rev-parse", "HEAD");
+
+    // Commit 4 (symlinkHead): replaces eris.yaml with a symlink — must fail closed.
+    git(dir, "checkout", "-q", "-b", "sym-branch", "main");
+    unlinkSync(join(dir, "eris.yaml"));
+    symlinkSync("README.md", join(dir, "eris.yaml"));
+    git(dir, "add", "eris.yaml");
+    git(dir, "commit", "-q", "-m", "symlink manifest");
+    const symlinkHead = git(dir, "rev-parse", "HEAD");
+
+    // Commit 5 (leafHead): introduces a leaf svc/eris.yaml — must fail closed.
+    git(dir, "checkout", "-q", "-b", "leaf-branch", "main");
+    mkdirSync(join(dir, "svc"), { recursive: true });
+    writeFileSync(join(dir, "svc", "eris.yaml"), "service: svc\n");
+    git(dir, "add", "svc/eris.yaml");
+    git(dir, "commit", "-q", "-m", "add leaf manifest");
+    const leafHead = git(dir, "rev-parse", "HEAD");
+
+    // Check out `main` (clean working tree): `--head-sha <apiHead>` still sees `src/a.ts` -> crosses `api` -> burden unmet.
+    git(dir, "checkout", "-q", "main");
+    const crossApi = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", apiHead.toUpperCase()], { cwd: dir });
+    expect({ code: crossApi.code, out: crossApi.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\nburden\tunmet\ttest-run\n" });
+
+    // Dirty the working tree under `src/` + add untracked `src/new.ts`: `--head-sha <docsHead>` ignores working tree -> burden pass `-`.
+    writeFileSync(join(dir, "src", "a.ts"), "dirty-working-tree\n");
+    writeFileSync(join(dir, "src", "untracked.ts"), "dirty-untracked\n");
+    const docsOnly = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", docsHead], { cwd: dir });
+    expect(docsOnly.out).toContain("burden\tpass\t-\n");
+
+    // Head commit that drops `discover.paths` still inherits merge-base `api` claim.
+    const dropped = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", droppedHead], { cwd: dir });
+    expect(dropped.out).toContain("burden\tunmet\ttest-run\n");
+
+    // Non-40-hex and unknown 40-hex `--head-sha` fail closed with zero HTTP calls.
+    seen = [];
+    for (const badSha of ["deadbeef", "HEAD", "z".repeat(40), "f".repeat(40)]) {
+      const bad = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", badSha], { cwd: dir });
+      expect(bad.code, badSha).toBe(3);
+      expect(bad.err, badSha).toContain("slug: gate-burden-unresolved");
+    }
+    expect(seen).toEqual([]);
+
+    // Symlinked `eris.yaml` and leaf manifests at `--head-sha` fail closed with zero HTTP calls.
+    for (const badHead of [symlinkHead, leafHead]) {
+      const bad = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", badHead], { cwd: dir });
+      expect(bad.code).toBe(3);
+      expect(bad.err).toContain("slug: gate-burden-unresolved");
+    }
+
+    // Malformed `discover.paths` or missing `discover.language` on `head` fails closed even when `merge-base` has valid claims.
+    for (const [label, manifest] of [
+      ["missing-language", "service: api\ndiscover:\n  paths: [src]\n"],
+      ["scalar-paths", "service: api\ndiscover:\n  language: typescript\n  paths: src\n"],
+      ["map-paths", "service: api\ndiscover:\n  language: typescript\n  paths:\n    dir: src\n"],
+      ["escaping-path", "service: api\ndiscover:\n  language: typescript\n  paths: [../outside]\n"],
+    ] as const) {
+      git(dir, "checkout", "-q", "-f", "-B", `bad-${label}`, "main");
+      writeFileSync(join(dir, "eris.yaml"), manifest);
+      git(dir, "add", "eris.yaml");
+      git(dir, "commit", "-q", "-m", `bad ${label}`);
+      const badManifestSha = git(dir, "rev-parse", "HEAD");
+      const res = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", badManifestSha], { cwd: dir });
+      expect(res.code, label).toBe(3);
+      expect(res.err, label).toContain("slug: gate-burden-unresolved");
+    }
+
+    // 40-hex branch ref pointing to a different commit must not spoof an un-fetched `--head-sha`.
+    const fakeHex = "1".repeat(40);
+    git(dir, "checkout", "-q", "-f", "main");
+    git(dir, "branch", fakeHex, "main");
+    const spoofed = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--burden", rubric(), "--base", "main", "--head-sha", fakeHex], { cwd: dir });
+    expect(spoofed.code).toBe(3);
+    expect(spoofed.err).toContain("slug: gate-burden-unresolved");
+    expect(seen).toEqual([]);
+  });
+
+  // admits: integration: recording a passing define-future over a non-empty delta without --screenshot must warn on stderr immediately (matching check's burden warning) while staying silent when satisfied, empty, or BLOCKING; stderr is runtime CLI output.
+  it("warns at record time when a passing define-future delta lacks a screenshot, and stays silent otherwise", async () => {
+    const delta = `${JSON.stringify({
+      kind: "eris.graph-target",
+      version: 1,
+      baseline: { file: "baseline.json" },
+      edges: { add: [{ id: "calls:srn:service:a->srn:service:b", type: "calls", from: "srn:service:a", to: "srn:service:b" }] },
+    })}\n`;
+    const empty = `${JSON.stringify({ kind: "eris.graph-target", version: 1, baseline: { file: "baseline.json" } })}\n`;
+    const deltaPath = join(home, "target.delta.json");
+    const emptyPath = join(home, "empty.delta.json");
+    const pngPath = join(home, "diff.png");
+    writeFileSync(deltaPath, delta);
+    writeFileSync(emptyPath, empty);
+    writeFileSync(pngPath, "png");
+
+    override["POST /v1/gates/assets"] = (s) =>
+      Response.json(
+        { assetUrl: `https://${ASSET_HOST}/diff.png`, sha256: sha256Hex(s.body), bytes: Buffer.byteLength(s.body), contract_version: "gates-contract/v1.1" },
+        { status: 201 },
+      );
+
+    const bare = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(bare.code).toBe(0);
+    expect(bare.out.trim()).not.toContain("WARN");
+    expect(bare.err).toContain("WARN burden: define-future's artifact is a non-empty target delta; its receipt carries no screenshot");
+    expect(bare.err).toContain("eris graph diff <baseline.json> <target.delta.json> --image <png>");
+
+    const amended = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "AMENDED", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(amended.code).toBe(0);
+    expect(amended.err).toContain("WARN burden: define-future's artifact is a non-empty target delta; its receipt carries no screenshot");
+
+    const met = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", deltaPath, "--screenshot", pngPath, "--actor", "a@example.com"]);
+    expect(met.code).toBe(0);
+    expect(met.err).not.toContain("WARN burden:");
+
+    const none = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "PASS", "--artifact", emptyPath, "--actor", "a@example.com"]);
+    expect(none.code).toBe(0);
+    expect(none.err).not.toContain("WARN burden:");
+
+    const blocking = await gate(["record", "define-future", "--issue", ISSUE, "--verdict", "BLOCKING", "--artifact", deltaPath, "--actor", "a@example.com"]);
+    expect(blocking.code).toBe(0);
+    expect(blocking.err).not.toContain("WARN burden:");
+  });
 });
 
 describe("the pulled tree", () => {
@@ -1385,7 +1536,7 @@ describe("a build that computes the change's impact", () => {
     expect(undeclared.out).toContain("@impact\tundeclared\tU0\n");
 
     expect((await record("final-gates", adds, "--impact", "U0")).code).toBe(0);
-    expect(posts()[0]!.receipt.evidence).toEqual([expect.objectContaining({ kind: "text", content: `ingress: ${DOOR}` })]);
+    expect(declared(posts()[0]!.receipt.evidence)).toEqual([`ingress: ${DOOR}`]);
     const before = await check("final-gates", adds);
     expect(before.code).toBe(0);
     expect(before.out).toContain("first-contact\tdeferred\t-\n@impact\tpass\tU0\n");
@@ -1415,7 +1566,7 @@ describe("a build that computes the change's impact", () => {
       const rec = await record("final-gates", adds, "--impact", "U0", "--evidence", line);
       expect(rec.code, label).toBe(0);
       // Already declared via normalized evidenceLines, so ingressEvidence suppresses duplicate attachment.
-      expect(posts()[0]!.receipt.evidence, label).toEqual([expect.objectContaining({ kind: "text", content: line })]);
+      expect(declared(posts()[0]!.receipt.evidence), label).toEqual([line]);
 
       const before = await check("final-gates", adds);
       expect(before.code, label).toBe(0);
@@ -1588,8 +1739,10 @@ describe("a build that computes the change's impact", () => {
     expect(undeclared.out).toContain(`@parity\tundeclared\t${TARGET}\n`);
     expect(undeclared.err).toContain(`@parity undeclared: the change replaces target(s) no receipt declares: ${TARGET}`);
 
-    // Recording final-gates auto-appends `replaces: <ref>` when not yet declared.
-    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    // Recording final-gates auto-appends `replaces: <ref>` when not yet declared and warns on stderr.
+    const recorded = await record("final-gates", replacing, "--impact", "U0");
+    expect(recorded.code).toBe(0);
+    expect(recorded.err).toContain(`WARN gate record: appended replaces: ${TARGET} (parity receipt now owed)`);
     expect(posts().at(-1)!.receipt.evidence).toContainEqual(expect.objectContaining({ kind: "text", content: `replaces: ${TARGET}` }));
 
     // Now declared, so @parity undeclared clears, and parity is required on the pre-merge floor.
@@ -1627,7 +1780,9 @@ describe("a build that computes the change's impact", () => {
     // False-positive escape: an earlier receipt declaring `replaces: none <reason>` suppresses auto-append and clears @parity undeclared.
     store[ISSUE] = [];
     expect((await record("understand-scope", replacing, "--impact", "U0", "--evidence", "replaces: none (renamed local helper only)")).code).toBe(0);
-    expect((await record("final-gates", replacing, "--impact", "U0")).code).toBe(0);
+    const clearedRecord = await record("final-gates", replacing, "--impact", "U0");
+    expect(clearedRecord.code).toBe(0);
+    expect(clearedRecord.err).not.toContain("WARN gate record: appended");
     const finalEv = posts().at(-1)!.receipt.evidence as Array<{ content?: string }>;
     expect(finalEv.some((e) => e.content === `replaces: ${TARGET}`)).toBe(false);
     const cleared = await check("final-gates", replacing);
@@ -1646,6 +1801,16 @@ describe("a build that computes the change's impact", () => {
     expect(supersededCheck.code).toBe(0);
     expect(supersededCheck.out).not.toContain("@parity");
     expect(supersededCheck.out).not.toContain("parity\t");
+
+    // Prior-replaces lookup on `gate record` fails closed (gate-contract-mismatch, exit 3, 0 POSTs) when issue listing carries invalid markers.
+    seen = [];
+    override["GET /v1/gates/receipts"] = () =>
+      Response.json({ issue: ISSUE, receipts: [], invalid: 1, contract_version: "gates-contract/v1" });
+    const invalidReplaces = await record("final-gates", replacing, "--impact", "U0");
+    expect(invalidReplaces.code).toBe(3);
+    expect(invalidReplaces.err).toContain("slug: gate-contract-mismatch");
+    expect(invalidReplaces.err).toContain(`${ISSUE}: 1 comment(s) carry a gate-receipt marker that does not decode`);
+    expect(posts()).toEqual([]);
   });
 });
 

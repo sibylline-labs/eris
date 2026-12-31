@@ -25,6 +25,8 @@ import bus from "../plugins/bus";
 import acp from "../plugins/acp";
 import demeter from "../plugins/demeter";
 import doctor from "../plugins/doctor";
+import settings from "../plugins/settings";
+import checks from "../plugins/checks";
 import tpm from "../plugins/tpm";
 import workbench from "../plugins/workbench";
 import doctrine from "../plugins/doctrine";
@@ -89,11 +91,14 @@ describe("the package's exports", () => {
       "BUILD_ID",
       "CliExit",
       "DEFAULT_YAKS_URL",
+      "ERIS_CONFIG_TS",
+      "ERIS_YAML",
       "GATE_SUBCOMMAND_ROWS",
       "GateFailure",
       "GlobalFlagError",
       "HANDLERS",
       "LoopFailure",
+      "MANIFEST_FILES",
       "NO_ENTITLEMENTS",
       "PLUGINS",
       "PluginCompositionError",
@@ -101,6 +106,7 @@ describe("the package's exports", () => {
       "RELEASE_UPDATE",
       "RESOLVER_OWN_HEADING_SLUGS",
       "SKILL_KINDS",
+      "TWO_MANIFESTS",
       "VERSION",
       "YAK_CLUSTERS",
       "YAK_FILING",
@@ -115,6 +121,7 @@ describe("the package's exports", () => {
       "build",
       "childEnv",
       "composeCli",
+      "configValue",
       "definePlugin",
       "doctrineHandler",
       "doctrinePlugin",
@@ -145,15 +152,18 @@ describe("the package's exports", () => {
       "loopPlugin",
       "main",
       "mandateClient",
+      "manifestSyntax",
       "nearestErisYaml",
       "nodeRunner",
       "ok",
       "onPath",
       "parityHandler",
       "parseGlobal",
+      "parseManifestText",
       "pulledTree",
       "readArgs",
       "readEnv",
+      "readErisConfig",
       "readGateLadder",
       "readSkillKind",
       "readVerbArgs",
@@ -191,6 +201,7 @@ describe("the package's exports", () => {
       "tpmPlugin",
       "usageLine",
       "warn",
+      "withCheckRun",
       "workbenchPlugin",
       "writeYaksFileConfig",
       "yakPlugin",
@@ -203,7 +214,7 @@ describe("the package's exports", () => {
     const scan = await import("@sibylline-labs/eris/outbound-scan");
     expect(sdk.secretRules).toBe(scan.secretRules);
     expect(sdk.scanStrings).toBe(scan.scanStrings);
-    expect(sdk.PLUGINS.map((p) => p.name)).toEqual(["yak", "socrates", "doctor", "advisor", "doctrine", "org-skills", "gates", "gate", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm"]);
+    expect(sdk.PLUGINS.map((p) => p.name)).toEqual(["yak", "socrates", "doctor", "advisor", "doctrine", "org-skills", "gates", "gate", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm", "settings", "checks"]);
     // Through a variable: the type checker refuses the literal the same way.
     const deepPath = "@sibylline-labs/eris/src/cli/compose";
     const deep = await import(deepPath).then(
@@ -284,19 +295,19 @@ describe("the package's exports", () => {
       const j = JSON.parse(readFileSync(join(REPO, m), "utf8")) as Record<string, Record<string, string> | undefined>;
       return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.entries(j[k] ?? {}).map(([name, spec]) => ({ at: m, name, spec })));
     });
-    // Scoped packages anyone can install from npm, by exact name: a third one is a decision, not a scope match.
-    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera"]);
+    // Scoped packages anyone can install from npm, by exact name: another one is a decision, not a scope match.
+    const PUBLIC_SCOPED = new Set(["@modelcontextprotocol/sdk", "@sibylline-labs/hera", "@sibylline-labs/pragma"]);
     // Positive control: the walk reads the contract package's own dependencies.
-    expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.0.6" });
-    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+$/.test(d.spec));
+    expect(deps).toContainEqual({ at: "packages/gates-contract/package.json", name: "effect", spec: "4.2.1" });
+    const offRegistry = deps.filter((d) => (d.name.startsWith("@") && !d.name.startsWith("@types/") && !PUBLIC_SCOPED.has(d.name)) || !/^[\^~]?\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\d*)?$/.test(d.spec));
     expect(offRegistry).toEqual([]);
   });
 });
 
 describe("this build's composition", () => {
-  it("is core's rows plus its sixteen plugins', exactly", () => {
+  it("is core's rows plus its eighteen plugins', exactly", () => {
     /** When a distribution's plugin or the example plugins leak into this build's list, the public binary ships verbs it neither documents nor tests: observed at the composed registry and at the top-level help of the program under test. */
-    expect(Object.keys(defaultCli().registry).sort()).toEqual([...new Set([...Object.keys(REGISTRY), ...Object.keys(yak.rows), ...Object.keys(socrates.rows), ...Object.keys(doctor.rows), ...Object.keys(advisor.rows), ...Object.keys(doctrine.rows), ...Object.keys(gate.rows), ...Object.keys(loop.rows), ...[orgSkills, gates, mandate, bus, demeter, acp, workbench, tpm].flatMap((p) => Object.keys(p.rows)), ...Object.keys(ASK_ROWS), ...Object.keys(GATE_SUBCOMMAND_ROWS)])].sort());
+    expect(Object.keys(defaultCli().registry).sort()).toEqual([...new Set([...Object.keys(REGISTRY), ...Object.keys(yak.rows), ...Object.keys(socrates.rows), ...Object.keys(doctor.rows), ...Object.keys(advisor.rows), ...Object.keys(doctrine.rows), ...Object.keys(gate.rows), ...Object.keys(loop.rows), ...[orgSkills, gates, mandate, bus, demeter, acp, workbench, tpm, settings, checks].flatMap((p) => Object.keys(p.rows)), ...Object.keys(ASK_ROWS), ...Object.keys(GATE_SUBCOMMAND_ROWS)])].sort());
     expect(defaultCli().groups.map((g) => [g.group, g.plugin])).toEqual([
       ["yak", "yak"],
       ["login", "yak"],
@@ -322,11 +333,13 @@ describe("this build's composition", () => {
       ["acp", "acp"],
       ["workbench", "workbench"],
       ["tpm", "tpm"],
+      ["settings", "settings"],
+      ["checks", "checks"],
     ]);
     const help = spawnSync(ERIS, ["--help"], { env: { ...process.env, ...oracleEnv() }, encoding: "utf8" });
     expect(help.status).toBe(0);
     const commands = help.stdout.split("\nCommands:\n")[1]!.split("\n\n")[0]!.split("\n").map((l) => l.trim().split(/\s+/)[0]);
-    expect(commands).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctor", "advisor", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm"]);
+    expect(commands).toEqual(["completion", "update", "docs", "skills", "yak", "login", "logout", "org", "slack", "events", "whoami", "tokens", "socrates", "doctor", "advisor", "doctrine", "org-skills", "gates", "gate", "surface", "loop", "ask", "mandate", "bus", "demeter", "acp", "workbench", "tpm", "settings", "checks"]);
     // The public program has no menu, so it promises no interactive mode (the example distribution's usage does).
     expect(help.stdout).toContain("\nRun 'eris <command> --help' for command-specific usage.\n");
     expect(help.stdout).not.toContain("interactive mode");
@@ -336,7 +349,7 @@ describe("this build's composition", () => {
 describe("the example distribution, composed", () => {
   it("routes core, this build's plugins and its own, and owns the bare program", async () => {
     /** When a distribution's composition drops a layer (core, this build's plugins, its own) or its menu, a private build silently loses verbs or its launcher: observed through `main` with the fixture's composition. */
-    expect(await run([])).toEqual({ rc: 0, stdout: "example distribution: yak, login, logout, org, slack, events, whoami, tokens, socrates, doctor, advisor, doctrine, org-skills, gates, ask, mandate, bus, demeter, acp, workbench, tpm, gate, surface, loop, demo (eris --help for usage)\n", stderr: "" });
+    expect(await run([])).toEqual({ rc: 0, stdout: "example distribution: yak, login, logout, org, slack, events, whoami, tokens, socrates, doctor, advisor, doctrine, org-skills, gates, ask, mandate, bus, demeter, acp, workbench, tpm, settings, checks, gate, surface, loop, demo (eris --help for usage)\n", stderr: "" });
     const help = await run(["--help"]);
     for (const line of ["\n  completion ", "\n  yak ", "\n  demo ", "\nRun 'eris' without arguments for interactive mode.\n"]) expect(help.stdout).toContain(line);
     expect((await run(["completion", "--help"])).stdout).toContain("never touches the network.\nAlso completes the names 'eris demo hello' greets (see the demo plugin).\nSee docs/COMPLETION.md.\n");
@@ -519,7 +532,7 @@ describe.skipIf(checkoutOnly("builds its own binary from this checkout's source"
 
   it("runs its own verbs, this build's plugins and its menu, from its own entry", async () => {
     /** When build() compiles core's entry instead of the distribution's, or the bundle cannot resolve `eris/sdk`, the private binary is the public one or does not start: observed at the compiled fixture's output. */
-    expect(await sb.run([], { program: outfile })).toMatchObject({ status: 0, stdout: "example distribution: yak, login, logout, org, slack, events, whoami, tokens, socrates, doctor, advisor, doctrine, org-skills, gates, ask, mandate, bus, demeter, acp, workbench, tpm, gate, surface, loop, demo (eris --help for usage)\n", stderr: "" });
+    expect(await sb.run([], { program: outfile })).toMatchObject({ status: 0, stdout: "example distribution: yak, login, logout, org, slack, events, whoami, tokens, socrates, doctor, advisor, doctrine, org-skills, gates, ask, mandate, bus, demeter, acp, workbench, tpm, settings, checks, gate, surface, loop, demo (eris --help for usage)\n", stderr: "" });
     expect(await sb.run(["demo", "hello", "quiet", "grace"], { program: outfile })).toMatchObject({ status: 0, stdout: "hello grace\n", stderr: "" });
     const yakHelp = await sb.run(["yak", "issue", "--help"], { program: outfile });
     expect({ status: yakHelp.status, head: yakHelp.stdout.split("\n")[0] }).toEqual({ status: 0, head: "usage: eris yak issue [flags]" });
@@ -536,6 +549,13 @@ describe.skipIf(checkoutOnly("builds its own binary from this checkout's source"
     // PAIRED: from the checkout, the same verbs report this repository and load the module (the asset read from source is the source run's, above).
     expect(await run(["demo", "release"])).toEqual({ rc: 0, stdout: "sibylline-labs/eris\n", stderr: "" });
     expect(await run(["demo", "heavy"])).toEqual({ rc: 0, stdout: "heavy module loaded\n", stderr: "" });
+  });
+
+  it("loads a module from the caller's disk", async () => {
+    /** When build() drops `codeFromDisk`, a binary compiled ahead of time refuses every file its bundle does not hold, so a verb that evaluates a repository's config works from source and fails once installed: observed at the compiled fixture's output. */
+    const file = join(sb.dir, "on-disk.ts");
+    writeFileSync(file, 'const from: string = "disk";\nexport default `loaded from ${from}`;\n');
+    expect(await sb.run(["demo", "load", file], { program: outfile })).toMatchObject({ status: 0, stdout: "loaded from disk\n", stderr: "" });
   });
 
   it("reports the identity it was built with, not the one its entry hands runProgram", async () => {
@@ -563,6 +583,6 @@ describe.skipIf(checkoutOnly("builds its own binary from this checkout's source"
     expect(press(script, ["eris", "demo", "hello", ""])).toEqual(["loud", "quiet"]);
     expect(press(script, ["eris", "demo", "hello", "loud", ""])).toEqual(["ADA", "GRACE"]);
     expect(press(script, ["eris", "demo", "hello", "quiet", ""])).toEqual(["ada", "grace"]);
-    expect(press(script, ["eris", ""])).toEqual(["--help", "--version", "acp", "advisor", "ask", "bus", "completion", "demeter", "demo", "docs", "doctor", "doctrine", "events", "gate", "gates", "login", "logout", "loop", "mandate", "org", "org-skills", "skills", "slack", "socrates", "surface", "tokens", "tpm", "update", "whoami", "workbench", "yak"]);
+    expect(press(script, ["eris", ""])).toEqual(["--help", "--version", "acp", "advisor", "ask", "bus", "checks", "completion", "demeter", "demo", "docs", "doctor", "doctrine", "events", "gate", "gates", "login", "logout", "loop", "mandate", "org", "org-skills", "settings", "skills", "slack", "socrates", "surface", "tokens", "tpm", "update", "whoami", "workbench", "yak"]);
   });
 });

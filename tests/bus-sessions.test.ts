@@ -182,6 +182,20 @@ describe("SessionTable keyed sessions", () => {
 
   // admits: a keyless verb (the Claude Code shim's) binds to a keyed session sharing its PID, or a
   // keyed verb falls back to the host's keyless session; resolution runs over runtime state
+  // admits: a harness whose shell is detached from the attached process (opencode-pty) gets
+  // bus-no-session for a session that is attached; resolve is the one place that decides it
+  it("falls back to the sole session under a key when the ancestry misses, never for several or keyless", () => {
+    const table = createSessionTable<Conn>();
+    table.attach(s(100, "ses_a"), conn("a"));
+    table.attach(s(200), conn("k"));
+    expect(table.resolve([900, 1], "ses_a")).toEqual(s(100, "ses_a"));
+    expect(table.resolve([900, 1], null)).toBeNull();
+    expect(table.resolve([900, 1], "ses_x")).toBeNull();
+    table.attach(s(101, "ses_a"), conn("a2"));
+    expect(table.resolve([900, 1], "ses_a")).toBeNull();
+    expect(table.resolve([101, 1], "ses_a")).toEqual(s(101, "ses_a"));
+  });
+
   it("resolves the key exactly: a keyless ancestry never lands on a keyed session, nor a keyed one on another key", () => {
     const table = createSessionTable<Conn>();
     table.attach(s(100, "ses_a"), conn("keyed"));

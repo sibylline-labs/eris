@@ -1,7 +1,7 @@
 /**
  * The socrates plugin's manifest: `eris socrates submit`, `classify`,
- * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy` and `evidence` as registry rows plus
- * a handler thunk (docs/dev/PLUGINS.md).
+ * `resolve`, `discover`, `consult`, `export-review`, `status`, `policy`, `evidence`, `enrol`,
+ * `scope` and `settings` as registry rows plus a handler thunk (docs/dev/PLUGINS.md).
  *
  * No `product`: every install has the verbs, and the endpoint answers an
  * unentitled workspace with a subscribe link, which the verb prints.
@@ -171,8 +171,84 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: "Edit a Done child from a JSON file before it is written";
         }];
     };
+    readonly "socrates harmonize": {
+        readonly summary: "Auto-apply clean single-project decisions and carry over exceptions (an org admin's)";
+        readonly json: true;
+        readonly usage: "[--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>]";
+        readonly flags: readonly [{
+            readonly name: "--epic";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "Sweep only this review Epic (identifier or id)";
+        }, {
+            readonly name: "--force";
+            readonly takesValue: false;
+            readonly summary: "Apply clean entries immediately without waiting for the veto window";
+        }, {
+            readonly name: "--filter-nfr-conflicts";
+            readonly takesValue: false;
+            readonly summary: "Dismiss compliance-only NFR conflict cards during the sweep";
+        }, {
+            readonly name: "--limit";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "Maximum open Epics to scan in an org-wide sweep (1-50)";
+        }];
+    };
+    readonly "socrates revert": {
+        readonly summary: "Supersede a previously applied living-doc entry and post a revert receipt (an org admin's)";
+        readonly json: true;
+        readonly usage: "(--candidate <id> | --entry <id>) [--reason <text>]";
+        readonly flags: readonly [{
+            readonly name: "--candidate";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "The candidate id to revert";
+        }, {
+            readonly name: "--entry";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "The living-doc entry id to revert (pass --candidate if ambiguous)";
+        }, {
+            readonly name: "--reason";
+            readonly takesValue: true;
+            readonly valueName: "text";
+            readonly summary: "Optional reason recorded on the superseded entry (<= 500 chars)";
+        }];
+    };
     readonly "socrates settings": {
-        readonly summary: "Read and change the org's Socrates settings (policy, enrolment, health, usage, Canon, team)";
+        readonly summary: "Read and change the org's Socrates settings (policy, harmonize, enrolment, assets, health, usage, Canon, team)";
+    };
+    readonly "socrates settings harmonize": {
+        readonly summary: "Show or change opt-in auto-harmonize and end-condition escalation settings (an org admin's)";
+        readonly json: true;
+        readonly usage: "[--auto on|off] [--veto-hours <n>] [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]";
+        readonly flags: readonly [{
+            readonly name: "--auto";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Turn nightly exception-only auto-harmonize on or off";
+        }, {
+            readonly name: "--veto-hours";
+            readonly takesValue: true;
+            readonly valueName: "n";
+            readonly summary: "Hours a review Epic waits before clean entries auto-apply (1-168)";
+        }, {
+            readonly name: "--source-comment";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Comment on the source issue on an end-condition rejection";
+        }, {
+            readonly name: "--exception-card";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "File a needs-input Exception sub-issue on an end-condition rejection";
+        }, {
+            readonly name: "--operator-ask";
+            readonly takesValue: true;
+            readonly valueName: "on|off";
+            readonly summary: "Raise an Operator Ask on an end-condition rejection";
+        }];
     };
     readonly "socrates settings team": {
         readonly summary: "Set or clear the Linear team a project's review Epics file on (an org admin's)";
@@ -248,6 +324,42 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     };
     readonly "socrates settings projects": {
         readonly summary: "List the Linear projects that can be enrolled, and which already are (an org admin's)";
+        readonly json: true;
+        readonly usage: "";
+    };
+    readonly "socrates settings assets": {
+        readonly summary: "Show the repos, packages, URLs and surfaces an enrolled project owns, or bind them (an org admin's)";
+        readonly json: true;
+        readonly pos: readonly ["project?"];
+        readonly usage: "<project> [--repo <owner/name>]... [--package <pkg>]... [--url <https://...>]... [--surface <kind>]...";
+        readonly flags: readonly [{
+            readonly name: "--repo";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "owner/name";
+            readonly summary: "A GitHub repo; those given replace the list";
+        }, {
+            readonly name: "--package";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "pkg";
+            readonly summary: "A published package; those given replace the list";
+        }, {
+            readonly name: "--url";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "https://...";
+            readonly summary: "A live https URL; those given replace the list";
+        }, {
+            readonly name: "--surface";
+            readonly takesValue: true;
+            readonly repeatable: true;
+            readonly valueName: "kind";
+            readonly summary: "A surface kind, such as docs or mcp; those given replace the list";
+        }];
+    };
+    readonly "socrates scope": {
+        readonly summary: "List the actively enrolled projects with their repos, packages, URLs and surfaces";
         readonly json: true;
         readonly usage: "";
     };
@@ -417,7 +529,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates export-review": {
         readonly summary: "Compile Canon and the project's decisions into review criteria";
         readonly json: true;
-        readonly usage: "[--project <name>] [--out <path> [--check]]";
+        readonly usage: "[--project <name>] [--out <path> [--check]] [--public]";
         readonly flags: readonly [{
             readonly name: "--project";
             readonly takesValue: true;
@@ -433,6 +545,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--check";
             readonly takesValue: false;
             readonly summary: "Write nothing; exit 1 when --out's block differs from the compiled one";
+        }, {
+            readonly name: "--public";
+            readonly takesValue: false;
+            readonly summary: "Export project decisions only (excluding org-wide Canon), omit hashes and scrub private references for public repos";
         }];
     };
     readonly "socrates status": {

@@ -22,22 +22,31 @@
  *  - every ledger directory is walked (the primary, then a build's legacy ones) and each file is its
  *    own record, so a stale legacy record beside a fresh primary one is reaped on its own merits;
  *  - a registered Linear Workbench session's checkout (its record's directory and the one the worker's
- *    `sessions checkout` names), a live interactive Claude session's cwd, and an unarchived OpenCode
- *    session's directory (busy, suspended, or updated within `OPENCODE_SESSION_IDLE_MS`) each protect
- *    their worktree like a working loop's, and expired Workbench records are pruned (workbench.ts);
+ *    `sessions checkout` names), a live interactive Claude session's cwd, an unarchived OpenCode
+ *    session's directory (busy, suspended, or updated within `OPENCODE_SESSION_IDLE_MS`), and every
+ *    still-held claim in the ledger (matching a worktree's relative path, branch or `<gitdir>/eris/<KEY>`)
+ *    each protect their worktree like a working loop's, and expired Workbench records are pruned (workbench.ts);
  *  - a `--repo` that is not an absolute directory refuses (`loop-usage`) before any child runs;
  *  - `--dry-run` runs no stop, close, release, remove or prune: it prints and counts what it would do.
  */
 import { type Run } from "./deps";
 /** A reservation older than this whose launch never bound a session is orphaned. */
 export declare const ORPHAN_RESERVATION_MS: number;
+/** What a finished loop's program reports in Rex. */
+export declare const REAPED_REX_PROGRAMS: ReadonlySet<string>;
 /** What a reap may do: `dryRun` changes nothing, `worktreesOnly` leaves every session and claim alone. */
-interface ReapMode {
+export interface ReapMode {
     readonly dryRun: boolean;
     readonly worktreesOnly: boolean;
 }
+/** When the ledger says the claim was taken: its `claimed_at`, else the file's mtime. */
+export declare function claimedAt(dir: string, issue: string, raw: string): number | null;
+/** Each ledger file, directory by directory (primary first), each its own record. */
+export declare function ledgerFiles(run: Run): ReadonlyArray<{
+    readonly dir: string;
+    readonly issue: string;
+}>;
 /** Reap sessions, claims and worktrees; the stdout lines, the `reap:` summary last. */
 export declare function reapLoops(run: Run, opts: ReapMode & {
     readonly repos: ReadonlyArray<string>;
 }): Promise<ReadonlyArray<string>>;
-export {};

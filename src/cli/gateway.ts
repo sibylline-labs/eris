@@ -21,13 +21,14 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { decodeResult, ErisError, fn, type HeraCliCtxInput, HeraHttp, RateLimitedError } from "@sibylline-labs/hera/cli";
 import type { ContractFailure } from "eris/gates-contract";
+import type { DemeterAdapterShape } from "../../plugins/demeter/service";
 import type { MandateClaimInput, MandateClaimOutcome, MandateRequestInput, MandateRequestOpened } from "../../plugins/mandate/service";
 import type { MandateRequestContext, MandateScope } from "../../plugins/mandate/wire";
 import { bearerUrlRefusal } from "../runtime/credentials";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
-import { type ArgSinks, groupArgs, type OrgSelection, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
+import { type ArgSinks, groupArgs, type OrgSelection, type OrgSurface, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
 export {
@@ -145,6 +146,27 @@ export const mandateRequestGateway = fn("Mandate.requestGateway")(function* (opt
   };
 });
 
+// --- cloud runs ------------------------------------------------------------------------------------
+
+export type { DemeterRun } from "../../plugins/demeter/contract";
+export type { DemeterModel, DemeterStartRunBody } from "../../plugins/demeter/service";
+
+/** Demeter's run calls and the bounds of a start, for a plugin that starts and tends runs. */
+export type DemeterRunsGateway = Pick<DemeterAdapterShape, "startRun" | "getRun" | "cancelRun">;
+
+/** The bounds of a run start (`plugins/demeter/run-start.ts`), read before any request or credential. */
+export const demeterRunRules = () => import("../../plugins/demeter/run-start");
+
+/** The live run calls of `plugins/demeter/gateway.ts`, loaded lazily: one client, with its bearer confinement and error mapping, for every plugin. */
+export const demeterRunsGateway = fn("Demeter.runsGateway")(function* (opts: {
+  readonly baseUrl: string;
+  readonly token: string;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+}): Effect.fn.Return<DemeterRunsGateway> {
+  const { gatewayShape } = yield* Effect.promise(() => import("../../plugins/demeter/gateway"));
+  return gatewayShape({ baseUrl: opts.baseUrl, auth: loginBearer(opts.token), fetch: opts.fetch });
+});
+
 const REX_BARE_ID = /^[A-Za-z0-9-]{1,64}$/;
 const HAS_BEARER_PREFIX = /(?:mnd|mct)_/i;
 
@@ -249,8 +271,13 @@ export interface LoginCredential {
 }
 
 /** The bearer and host for the org `cwd` acts as, or the resolver's own refusal. */
-export const loginCredential = fn("Login.credential")(function* (env: Env, home: string, cwd: string = process.cwd()) {
-  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: { ...env }, cwd }));
+export const loginCredential = fn("Login.credential")(function* (
+  env: Env,
+  home: string,
+  cwd: string = process.cwd(),
+  opts?: { readonly surface?: OrgSurface },
+) {
+  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: { ...env }, cwd, ...(opts?.surface === undefined ? {} : { surface: opts.surface }) }));
   if ("reason" in bearer) {
     if (RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug)) {
       return yield* ErisError.precondition(bearer.slug, { what: bearer.reason, fix: bearer.fix, docs: `docs/ERRORS.md#${bearer.slug}` });
@@ -265,8 +292,14 @@ export const loginCredential = fn("Login.credential")(function* (env: Env, home:
  * A layer built on the login credential, read when the verb's layer is built: a verb decodes and
  * refuses its arguments before any credential is read.
  */
-export function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd: string = process.cwd()): Layer.Layer<A, ErisError> {
-  return Layer.unwrap(Effect.map(loginCredential(env, home, cwd), build));
+export function loginLayer<A>(
+  env: Env,
+  home: string,
+  build: (login: LoginCredential) => Layer.Layer<A>,
+  cwd: string = process.cwd(),
+  opts?: { readonly surface?: OrgSurface },
+): Layer.Layer<A, ErisError> {
+  return Layer.unwrap(Effect.map(loginCredential(env, home, cwd, opts), build));
 }
 
 /** `rate-limited (retry after 30s)`, whole seconds rounded up; no window is invented when the server named none. */
@@ -335,6 +368,11 @@ export function jsonOf(text: string): unknown {
   }
 }
 
+// --- check runs ----------------------------------------------------------------------------------
+
+export * from "./checks-contract";
+export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck, sendCheckRun, withCheckRun } from "./check-run";
+
 // --- this program --------------------------------------------------------------------------------
 
 /** What `env` holds that can spend or approve something: a mandate handle, a policy approval, a bus lease. */
@@ -342,12 +380,18 @@ const CAPABILITY_ENV = new Set(["ERIS_MANDATE", "ERIS_GATES_APPROVAL", "ERIS_BUS
 
 /** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
 export function withoutCapabilities(env: Env): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !CAPABILITY_ENV.has(k)));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !CAPABILITY_ENV.has(k.toUpperCase())));
 }
 
-/** `env` without any eris or gateway bearer: what a program with credentials of its own (git, gh, opencode) runs with. */
+/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
 export function withoutBearers(env: Env): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(withoutCapabilities(env)).filter(([k]) => !/^(ERIS|OLYMPUS)_.*(TOKEN|SECRET|KEY)$/.test(k)));
+  return Object.fromEntries(
+    Object.entries(withoutCapabilities(env)).filter(
+      ([k]) =>
+        !/^(?:ERIS|OLYMPUS)_.*(?:TOKEN|SECRET|KEY|PASSWORD|PASS|BEARER|CREDENTIAL|LEASE|APPROVAL|MANDATE)$/i.test(k) &&
+        !/^OPENCODE_.*(?:PASSWORD|TOKEN|SECRET|KEY)$/i.test(k),
+    ),
+  );
 }
 
 const BROWSER_ENV_EXACT = new Set([

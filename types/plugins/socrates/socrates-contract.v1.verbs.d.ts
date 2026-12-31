@@ -96,6 +96,7 @@ export declare const SocratesEscalation: Schema.Literals<readonly ["off", "evide
 export declare const SocratesReporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
 export declare const SocratesResolveOutcome: Schema.Literals<readonly ["resolved", "queued"]>;
 export declare const IsoDatetime: Schema.String;
+export declare const ProjectHint: Schema.String;
 export declare const SocratesClassifyRequest: Schema.Struct<{
     readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
     readonly rubric_version: Schema.String;
@@ -846,6 +847,28 @@ export declare const SOCRATES_READ_ROUTES: {
         readonly path: "/v1/socrates/projects/{project_id}/teams";
     };
 };
+/** One open review Epic returned on `GET /v1/socrates/settings/detail` when the server supports auto-harmonize overview. */
+export declare const SocratesOpenEpicItem: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly identifier: Schema.String;
+    readonly url: Schema.NullOr<Schema.String>;
+    readonly project_id: Schema.String;
+    readonly project_name: Schema.NullOr<Schema.String>;
+    readonly day: Schema.NullOr<Schema.String>;
+    readonly open_children: Schema.Int;
+}>;
+export type SocratesOpenEpicItem = typeof SocratesOpenEpicItem.Type;
+/** One recently auto-harmonized entry returned on `GET /v1/socrates/settings/detail` for revert workflows. */
+export declare const SocratesRecentAutoHarmonized: Schema.Struct<{
+    readonly candidate_id: Schema.String;
+    readonly entry_id: Schema.String;
+    readonly title: Schema.String;
+    readonly doc_url: Schema.NullOr<Schema.String>;
+    readonly project_id: Schema.String;
+    readonly project_name: Schema.NullOr<Schema.String>;
+    readonly auto_harmonized_at: Schema.String;
+}>;
+export type SocratesRecentAutoHarmonized = typeof SocratesRecentAutoHarmonized.Type;
 /** `labels.missing` is each `<team id>/<slot>` the last label run could not create; `policy_reset` is
  *  set while the stored policy does not fit the current rubric and defaults apply in its place. */
 export declare const SocratesSettingsDetailResult: Schema.Struct<{
@@ -865,6 +888,24 @@ export declare const SocratesSettingsDetailResult: Schema.Struct<{
         readonly stored_rubric_version: Schema.String;
         readonly current_rubric_version: Schema.String;
     }>>;
+    readonly open_epic_items: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly identifier: Schema.String;
+        readonly url: Schema.NullOr<Schema.String>;
+        readonly project_id: Schema.String;
+        readonly project_name: Schema.NullOr<Schema.String>;
+        readonly day: Schema.NullOr<Schema.String>;
+        readonly open_children: Schema.Int;
+    }>>>;
+    readonly recent_auto_harmonized: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly candidate_id: Schema.String;
+        readonly entry_id: Schema.String;
+        readonly title: Schema.String;
+        readonly doc_url: Schema.NullOr<Schema.String>;
+        readonly project_id: Schema.String;
+        readonly project_name: Schema.NullOr<Schema.String>;
+        readonly auto_harmonized_at: Schema.String;
+    }>>>;
 }>;
 export type SocratesSettingsDetailResult = typeof SocratesSettingsDetailResult.Type;
 export declare const SocratesSettingsDetailResponse: Schema.Union<readonly [Schema.Struct<{
@@ -884,6 +925,24 @@ export declare const SocratesSettingsDetailResponse: Schema.Union<readonly [Sche
         readonly stored_rubric_version: Schema.String;
         readonly current_rubric_version: Schema.String;
     }>>;
+    readonly open_epic_items: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly identifier: Schema.String;
+        readonly url: Schema.NullOr<Schema.String>;
+        readonly project_id: Schema.String;
+        readonly project_name: Schema.NullOr<Schema.String>;
+        readonly day: Schema.NullOr<Schema.String>;
+        readonly open_children: Schema.Int;
+    }>>>;
+    readonly recent_auto_harmonized: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly candidate_id: Schema.String;
+        readonly entry_id: Schema.String;
+        readonly title: Schema.String;
+        readonly doc_url: Schema.NullOr<Schema.String>;
+        readonly project_id: Schema.String;
+        readonly project_name: Schema.NullOr<Schema.String>;
+        readonly auto_harmonized_at: Schema.String;
+    }>>>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -934,6 +993,363 @@ export declare const SocratesProjectTeamsResponse: Schema.Union<readonly [Schema
         readonly key: Schema.String;
         readonly source: Schema.Literals<readonly ["override", "lead", "first"]>;
     }>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** Two routes the gateway serves beside the v1 contract, so neither is in `SOCRATES_ROUTES` nor the golden file. */
+export declare const SOCRATES_SCOPE_ROUTES: {
+    readonly settings_assets: {
+        readonly method: "PUT";
+        readonly path: "/v1/socrates/settings/assets";
+    };
+    readonly scope: {
+        readonly method: "GET";
+        readonly path: "/v1/socrates/scope";
+    };
+};
+/** The most entries one asset list holds. */
+export declare const SOCRATES_ASSETS_MAX = 50;
+/** What an enrolled project owns outside Linear. */
+export declare const SocratesProjectAssets: Schema.Struct<{
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+}>;
+export type SocratesProjectAssets = typeof SocratesProjectAssets.Type;
+/** A list left out keeps its stored value; one sent replaces it. `optionalKey`, not `optional`, so a refusal names the entry at fault. */
+export declare const SocratesSettingsAssetsRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly project: Schema.String;
+    readonly repos: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly packages: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly urls: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly surfaces: Schema.optionalKey<Schema.$Array<Schema.String>>;
+}>;
+/** All four lists as stored after the write. */
+export declare const SocratesSettingsAssetsReceipt: Schema.Struct<{
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+    readonly project: Schema.String;
+}>;
+export type SocratesSettingsAssetsReceipt = typeof SocratesSettingsAssetsReceipt.Type;
+export declare const SocratesSettingsAssetsResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly repos: Schema.$Array<Schema.String>;
+    readonly packages: Schema.$Array<Schema.String>;
+    readonly urls: Schema.$Array<Schema.String>;
+    readonly surfaces: Schema.$Array<Schema.String>;
+    readonly project: Schema.String;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** Every actively enrolled project. `team_id` is absent until the server has read the project from Linear. */
+export declare const SocratesScopeResult: Schema.Struct<{
+    readonly canon_hash: Schema.optionalKey<Schema.String>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly canon_hash: Schema.optionalKey<Schema.String>;
+        readonly repos: Schema.$Array<Schema.String>;
+        readonly packages: Schema.$Array<Schema.String>;
+        readonly urls: Schema.$Array<Schema.String>;
+        readonly surfaces: Schema.$Array<Schema.String>;
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+        readonly team_id: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesScopeResult = typeof SocratesScopeResult.Type;
+export declare const SocratesScopeResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly canon_hash: Schema.optionalKey<Schema.String>;
+    readonly projects: Schema.$Array<Schema.Struct<{
+        readonly canon_hash: Schema.optionalKey<Schema.String>;
+        readonly repos: Schema.$Array<Schema.String>;
+        readonly packages: Schema.$Array<Schema.String>;
+        readonly urls: Schema.$Array<Schema.String>;
+        readonly surfaces: Schema.$Array<Schema.String>;
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+        readonly team_id: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/**
+ * Three routes the gateway serves beside the v1 contract for opt-in exception-only auto-harmonize
+ * and entry revert, so none is in `SOCRATES_ROUTES` nor the golden file. Owned by the hosted
+ * Socrates service contract; this vendored copy mirrors its wire shapes and bounds.
+ */
+export declare const SOCRATES_HARMONIZE_ROUTES: {
+    readonly settings_harmonize: {
+        readonly method: "PUT";
+        readonly path: "/v1/socrates/settings/harmonize";
+    };
+    readonly harmonize: {
+        readonly method: "POST";
+        readonly path: "/v1/socrates/harmonize";
+    };
+    readonly revert: {
+        readonly method: "POST";
+        readonly path: "/v1/socrates/revert";
+    };
+};
+export declare const HARMONIZE_VETO_HOURS_MIN = 1;
+export declare const HARMONIZE_VETO_HOURS_MAX = 168;
+export declare const HARMONIZE_VETO_HOURS_DEFAULT = 24;
+export declare const HARMONIZE_LIMIT_MAX = 50;
+export declare const HARMONIZE_EPIC_MAX_LENGTH = 128;
+export declare const HARMONIZE_ENTRY_ID_MAX_LENGTH = 64;
+export declare const HARMONIZE_REVERT_REASON_MAX_LENGTH = 500;
+/** Per-org switches for end-condition durability rejection escalation channels. */
+export declare const SocratesEndConditionEscalation: Schema.Struct<{
+    readonly source_comment: Schema.Boolean;
+    readonly exception_card: Schema.Boolean;
+    readonly operator_ask: Schema.Boolean;
+}>;
+export type SocratesEndConditionEscalation = typeof SocratesEndConditionEscalation.Type;
+/** Per-org auto-harmonize and end-condition escalation settings. */
+export declare const SocratesHarmonizeSettings: Schema.Struct<{
+    readonly auto_harmonize: Schema.Boolean;
+    readonly veto_window_hours: Schema.Int;
+    readonly end_condition_escalation: Schema.Struct<{
+        readonly source_comment: Schema.Boolean;
+        readonly exception_card: Schema.Boolean;
+        readonly operator_ask: Schema.Boolean;
+    }>;
+}>;
+export type SocratesHarmonizeSettings = typeof SocratesHarmonizeSettings.Type;
+/** `PUT /v1/socrates/settings/harmonize` partial patch request; omitted keys keep stored values. */
+export declare const SocratesSettingsHarmonizeRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly auto_harmonize: Schema.optionalKey<Schema.Boolean>;
+    readonly veto_window_hours: Schema.optionalKey<Schema.Int>;
+    readonly end_condition_escalation: Schema.optionalKey<Schema.Struct<{
+        readonly source_comment: Schema.optionalKey<Schema.Boolean>;
+        readonly exception_card: Schema.optionalKey<Schema.Boolean>;
+        readonly operator_ask: Schema.optionalKey<Schema.Boolean>;
+    }>>;
+}>;
+export type SocratesSettingsHarmonizeRequest = typeof SocratesSettingsHarmonizeRequest.Type;
+/** `PUT /v1/socrates/settings/harmonize` response receipt. */
+export declare const SocratesSettingsHarmonizeReceipt: Schema.Struct<{
+    readonly harmonize: Schema.Struct<{
+        readonly auto_harmonize: Schema.Boolean;
+        readonly veto_window_hours: Schema.Int;
+        readonly end_condition_escalation: Schema.Struct<{
+            readonly source_comment: Schema.Boolean;
+            readonly exception_card: Schema.Boolean;
+            readonly operator_ask: Schema.Boolean;
+        }>;
+    }>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesSettingsHarmonizeReceipt = typeof SocratesSettingsHarmonizeReceipt.Type;
+export declare const SocratesSettingsHarmonizeResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly harmonize: Schema.Struct<{
+        readonly auto_harmonize: Schema.Boolean;
+        readonly veto_window_hours: Schema.Int;
+        readonly end_condition_escalation: Schema.Struct<{
+            readonly source_comment: Schema.Boolean;
+            readonly exception_card: Schema.Boolean;
+            readonly operator_ask: Schema.Boolean;
+        }>;
+    }>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** `POST /v1/socrates/harmonize` request body. */
+export declare const SocratesHarmonizeRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly epic: Schema.optionalKey<Schema.String>;
+    readonly force: Schema.optionalKey<Schema.Boolean>;
+    readonly filter_nfr_conflicts: Schema.optionalKey<Schema.Boolean>;
+    readonly limit: Schema.optionalKey<Schema.Int>;
+}>;
+export type SocratesHarmonizeRequest = typeof SocratesHarmonizeRequest.Type;
+/** One entry auto-applied during a harmonize run. */
+export declare const SocratesHarmonizedEntry: Schema.Struct<{
+    readonly candidate_id: Schema.String;
+    readonly entry_id: Schema.String;
+    readonly issue_identifier: Schema.NullOr<Schema.String>;
+    readonly doc_url: Schema.NullOr<Schema.String>;
+}>;
+export type SocratesHarmonizedEntry = typeof SocratesHarmonizedEntry.Type;
+/** `POST /v1/socrates/harmonize` response body. */
+export declare const SocratesHarmonizeResult: Schema.Struct<{
+    readonly epics_scanned: Schema.Int;
+    readonly epics_closed: Schema.Int;
+    readonly zombie_epics_reconciled: Schema.Int;
+    readonly auto_applied: Schema.Int;
+    readonly human_applied: Schema.Int;
+    readonly human_rejected: Schema.Int;
+    readonly exceptions_carried: Schema.Int;
+    readonly judgements_queued: Schema.Int;
+    readonly nfr_checks_queued: Schema.Int;
+    readonly entries: Schema.$Array<Schema.Struct<{
+        readonly candidate_id: Schema.String;
+        readonly entry_id: Schema.String;
+        readonly issue_identifier: Schema.NullOr<Schema.String>;
+        readonly doc_url: Schema.NullOr<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesHarmonizeResult = typeof SocratesHarmonizeResult.Type;
+export declare const SocratesHarmonizeResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly epics_scanned: Schema.Int;
+    readonly epics_closed: Schema.Int;
+    readonly zombie_epics_reconciled: Schema.Int;
+    readonly auto_applied: Schema.Int;
+    readonly human_applied: Schema.Int;
+    readonly human_rejected: Schema.Int;
+    readonly exceptions_carried: Schema.Int;
+    readonly judgements_queued: Schema.Int;
+    readonly nfr_checks_queued: Schema.Int;
+    readonly entries: Schema.$Array<Schema.Struct<{
+        readonly candidate_id: Schema.String;
+        readonly entry_id: Schema.String;
+        readonly issue_identifier: Schema.NullOr<Schema.String>;
+        readonly doc_url: Schema.NullOr<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** `POST /v1/socrates/revert` request body: requires either `candidate_id` or `entry_id`. */
+export declare const SocratesRevertRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly candidate_id: Schema.optionalKey<Schema.String>;
+    readonly entry_id: Schema.optionalKey<Schema.String>;
+    readonly reason: Schema.optionalKey<Schema.String>;
+}>;
+export type SocratesRevertRequest = typeof SocratesRevertRequest.Type;
+export declare const SocratesRevertStatus: Schema.Literals<readonly ["reverted", "already_reverted"]>;
+/** `POST /v1/socrates/revert` response body. */
+export declare const SocratesRevertResult: Schema.Struct<{
+    readonly candidate_id: Schema.String;
+    readonly entry_id: Schema.String;
+    readonly doc_id: Schema.String;
+    readonly doc_url: Schema.NullOr<Schema.String>;
+    readonly status: Schema.Literals<readonly ["reverted", "already_reverted"]>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesRevertResult = typeof SocratesRevertResult.Type;
+export declare const SocratesRevertResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly candidate_id: Schema.String;
+    readonly entry_id: Schema.String;
+    readonly doc_id: Schema.String;
+    readonly doc_url: Schema.NullOr<Schema.String>;
+    readonly status: Schema.Literals<readonly ["reverted", "already_reverted"]>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;
     readonly title: Schema.String;
@@ -1041,6 +1457,15 @@ export declare const SocratesSettingsResult: Schema.Struct<{
             readonly overrides: Schema.Int;
         }>;
     }>;
+    readonly harmonize: Schema.optionalKey<Schema.Struct<{
+        readonly auto_harmonize: Schema.Boolean;
+        readonly veto_window_hours: Schema.Int;
+        readonly end_condition_escalation: Schema.Struct<{
+            readonly source_comment: Schema.Boolean;
+            readonly exception_card: Schema.Boolean;
+            readonly operator_ask: Schema.Boolean;
+        }>;
+    }>>;
     readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
 export type SocratesSettingsResult = typeof SocratesSettingsResult.Type;
@@ -1127,6 +1552,15 @@ export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Str
             readonly overrides: Schema.Int;
         }>;
     }>;
+    readonly harmonize: Schema.optionalKey<Schema.Struct<{
+        readonly auto_harmonize: Schema.Boolean;
+        readonly veto_window_hours: Schema.Int;
+        readonly end_condition_escalation: Schema.Struct<{
+            readonly source_comment: Schema.Boolean;
+            readonly exception_card: Schema.Boolean;
+            readonly operator_ask: Schema.Boolean;
+        }>;
+    }>>;
     readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;

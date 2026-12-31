@@ -34,6 +34,7 @@ import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
 import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
+import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
 
@@ -65,6 +66,7 @@ interface Seen {
 
 let sandbox: string;
 let home: string;
+let gh: FakeGh;
 let workdir: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
@@ -111,6 +113,7 @@ function handlePost(body: { comment_id: string; issue: string; receipt: Record<s
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
   sandbox = realpathSync(mkdtempSync(join(REPO, ".scratch", "gate-prose-cutover-")));
+  gh = fakeGh(sandbox);
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -157,7 +160,7 @@ beforeEach(() => {
   refuseProse = false;
 });
 
-const baseEnv = () => ({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") });
+const baseEnv = () => ({ PATH: gh.path, HOME: home, GIT_CEILING_DIRECTORIES: sandbox, ERIS_CLONES_FILE: join(home, "none.json") });
 
 async function run(args: string[]): Promise<{ rc: number; stdout: string; stderr: string }> {
   let stdout = "";
@@ -395,6 +398,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -417,6 +421,7 @@ describe("check --unlock merge after the cutover", () => {
     const unlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, head, [head]]]);
         await checkUnlock({
           ep: ep.value,
           issue: ISSUE,
@@ -550,6 +555,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -570,6 +576,7 @@ describe("check --unlock merge after the cutover", () => {
     const runUnlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, head, [head]]]);
         const decision = await checkUnlock({
           ep: ep.value,
           issue: ISSUE,
@@ -813,6 +820,7 @@ describe("check --unlock merge after the cutover", () => {
     git(d, "remote", "add", "origin", "git@github.com:acme/shop.git");
     git(d, "add", "-A");
     git(d, "commit", "-q", "-m", "base");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(d, "checkout", "-q", "-b", "feat");
     write(d, "src/auth/login.ts", "export const a = 2;\n");
     git(d, "add", "-A");
@@ -835,6 +843,7 @@ describe("check --unlock merge after the cutover", () => {
     const runUnlock = async () => {
       let stdout = "";
       try {
+        gh.list([[1, c3, [c3]]]);
         await checkUnlock({
           ep: epRes.value,
           issue: ISSUE,
@@ -843,7 +852,7 @@ describe("check --unlock merge after the cutover", () => {
           headSha: c3,
           registry: ".claude/surfaces.yml",
           cwd: d,
-          g: memoReads(liveGit(process.env)),
+          g: memoReads(liveGit({ ...process.env, PATH: gh.path })),
           doctrine: { file: "doctrine.md", read: doc },
           now: NOW,
           readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },

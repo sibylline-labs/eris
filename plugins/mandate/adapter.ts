@@ -30,6 +30,7 @@ export {
   type MandateClaimInput,
   type MandateClaimOutcome,
   type MandateInspectInput,
+  type MandateListInput,
   type MandateMintInput,
   type MandateMintedChild,
   type MandateRequestInput,

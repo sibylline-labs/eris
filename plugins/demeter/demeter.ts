@@ -14,7 +14,6 @@ import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { heraCtx, sanitizeDisplay } from "../../src/cli/gateway";
 import {
   DEMETER_ACTIONS_MAX,
-  DEMETER_API_BODY_MAX_BYTES,
   DEMETER_COOLDOWN_DEFAULT_S,
   DEMETER_LABELS_MAX,
   DEMETER_SUBJECT_MAX,
@@ -23,7 +22,6 @@ import {
   DEMETER_COOLDOWN_MIN_S,
   DEMETER_IDEMPOTENCY_KEY_MAX,
   DEMETER_PROMPT_MAX,
-  DEMETER_RUN_BUDGET_MAX_USD,
   DEMETER_RUN_STATUSES,
   DEMETER_RUNS_LIMIT_MAX,
   DEMETER_TRIGGER_EVENT_TYPES,
@@ -45,6 +43,7 @@ import { parseSubjectPattern } from "eris/bus-contract";
 import { call, type DemeterDeps, IntText, layerOf, present, Repeated, Repo, rows, Text, Ulid, usageError } from "./call";
 import { runConnectors } from "./connectors";
 import { changeRow, type DryRun } from "./edit";
+import { BUDGET_EXPECTED, budgetMicroUsd, START_CAPS, startTooLarge } from "./run-start";
 import { LABEL_ID, updateTrigger, UpdateTriggerArgs } from "./trigger-edit";
 import { groupArgs, readVerbArgs, usageLine, type SubOf, type VerbPath } from "./verbs";
 import type { VerbContext } from "../../src/cli/gateway";
@@ -73,6 +72,7 @@ const usage = () =>
     "demeter connectors list",
     "demeter connectors get",
     "demeter connectors create",
+    "demeter connectors update",
     "demeter connectors rotate-secret",
     "demeter connectors test",
     "demeter connectors delete",
@@ -85,11 +85,7 @@ const usage = () =>
 
 // --- argument schemas ------------------------------------------------------------------
 
-const BudgetUsd = Schema.String.check(
-  Schema.makeFilter((s: string) => /^[0-9]{1,3}(\.[0-9]{1,6})?$/.test(s) && Number(s) > 0 && Number(s) <= DEMETER_RUN_BUDGET_MAX_USD, {
-    expected: `--budget-usd as dollars above 0 and at most ${DEMETER_RUN_BUDGET_MAX_USD}`,
-  }),
-);
+const BudgetUsd = Schema.String.check(Schema.makeFilter((s: string) => budgetMicroUsd(s) !== null, { expected: BUDGET_EXPECTED }));
 
 const lowered = (s: string | undefined): string | undefined => s?.toLowerCase();
 
@@ -447,13 +443,10 @@ async function runStart(args: string[], ctx: VerbContext, deps: DemeterDeps): Pr
       const body = {
         repo: p.repo,
         prompt: composePrompt(p),
-        ...(p.budgetUsd === undefined ? {} : { budget_micro_usd: Math.round(Number(p.budgetUsd) * 1_000_000) }),
+        ...(p.budgetUsd === undefined ? {} : { budget_micro_usd: budgetMicroUsd(p.budgetUsd)! }),
         ...(p.idempotencyKey === undefined ? {} : { idempotency_key: p.idempotencyKey }),
       };
-      if (body.prompt.length > DEMETER_PROMPT_MAX || Buffer.byteLength(JSON.stringify(body)) > DEMETER_API_BODY_MAX_BYTES) {
-        const what = `the prompt, with --issue and --profile, exceeds ${DEMETER_PROMPT_MAX} characters or a ${DEMETER_API_BODY_MAX_BYTES}-byte request`;
-        return Effect.fail(usageError(what, "demeter run"));
-      }
+      if (startTooLarge(body)) return Effect.fail(usageError(`the prompt, with --issue and --profile, exceeds ${START_CAPS}`, "demeter run"));
       return api.startRun(body);
     },
     text: (run) => rows([runRow(run)]),
@@ -566,6 +559,7 @@ const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
     "demeter connectors list",
     "demeter connectors get",
     "demeter connectors create",
+    "demeter connectors update",
     "demeter connectors rotate-secret",
     "demeter connectors test",
     "demeter connectors delete",

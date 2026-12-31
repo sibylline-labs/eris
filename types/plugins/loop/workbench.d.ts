@@ -29,4 +29,4 @@ export interface WorkbenchOpened {
     readonly rex: RexCoords;
 }
 /** Open a Rex window at `ref`'s session's checkout and focus it. */
-export declare function openWorkbench(run: Run, ref: string, matches: ReadonlyArray<WorkbenchSession>): Promise<WorkbenchOpened>;
+export declare function openWorkbench(run: Run, ref: string, matches: ReadonlyArray<WorkbenchSession>, app?: string): Promise<WorkbenchOpened>;

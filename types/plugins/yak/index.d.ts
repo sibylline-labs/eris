@@ -405,7 +405,7 @@ export declare function yakPlugin(opts?: YakPluginOptions): import("../../src/sd
     };
     readonly logout: {
         readonly impl: "ts";
-        readonly summary: "Remove this directory's org's token from ~/.eris/yaks.json";
+        readonly summary: "Revoke this directory's org's token and remove it from ~/.eris/yaks.json";
     };
     readonly org: {
         readonly impl: "ts";
@@ -1005,7 +1005,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     };
     readonly logout: {
         readonly impl: "ts";
-        readonly summary: "Remove this directory's org's token from ~/.eris/yaks.json";
+        readonly summary: "Revoke this directory's org's token and remove it from ~/.eris/yaks.json";
     };
     readonly org: {
         readonly impl: "ts";

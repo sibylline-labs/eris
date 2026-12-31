@@ -22,9 +22,10 @@
  *  - every ledger directory is walked (the primary, then a build's legacy ones) and each file is its
  *    own record, so a stale legacy record beside a fresh primary one is reaped on its own merits;
  *  - a registered Linear Workbench session's checkout (its record's directory and the one the worker's
- *    `sessions checkout` names), a live interactive Claude session's cwd, and an unarchived OpenCode
- *    session's directory (busy, suspended, or updated within `OPENCODE_SESSION_IDLE_MS`) each protect
- *    their worktree like a working loop's, and expired Workbench records are pruned (workbench.ts);
+ *    `sessions checkout` names), a live interactive Claude session's cwd, an unarchived OpenCode
+ *    session's directory (busy, suspended, or updated within `OPENCODE_SESSION_IDLE_MS`), and every
+ *    still-held claim in the ledger (matching a worktree's relative path, branch or `<gitdir>/eris/<KEY>`)
+ *    each protect their worktree like a working loop's, and expired Workbench records are pruned (workbench.ts);
  *  - a `--repo` that is not an absolute directory refuses (`loop-usage`) before any child runs;
  *  - `--dry-run` runs no stop, close, release, remove or prune: it prints and counts what it would do.
  */
@@ -46,10 +47,11 @@ import { COMMAND_BUDGET_MS, inFlightCalls } from "./status";
 /** A reservation older than this whose launch never bound a session is orphaned. */
 export const ORPHAN_RESERVATION_MS = 15 * 60 * 1000;
 const REAPED_AGENT_STATES: ReadonlySet<string> = new Set(["done", "blocked"]);
-const REAPED_REX_PROGRAMS: ReadonlySet<string> = new Set(["done", "idle"]);
+/** What a finished loop's program reports in Rex. */
+export const REAPED_REX_PROGRAMS: ReadonlySet<string> = new Set(["done", "idle"]);
 
 /** What a reap may do: `dryRun` changes nothing, `worktreesOnly` leaves every session and claim alone. */
-interface ReapMode {
+export interface ReapMode {
   readonly dryRun: boolean;
   readonly worktreesOnly: boolean;
 }
@@ -162,7 +164,7 @@ async function reapSessions(run: Run, rexRecords: ReadonlyArray<RexRecord>, mode
 const agentRowFor = (session: string, rows: ReadonlyArray<AgentRow>): AgentRow | undefined => rows.find((row) => session === row.id || session === (row.sessionId ?? ""));
 
 /** When the ledger says the claim was taken: its `claimed_at`, else the file's mtime. */
-function claimedAt(dir: string, issue: string, raw: string): number | null {
+export function claimedAt(dir: string, issue: string, raw: string): number | null {
   const at = Date.parse(raw);
   if (!Number.isNaN(at)) return at;
   try {
@@ -173,7 +175,7 @@ function claimedAt(dir: string, issue: string, raw: string): number | null {
 }
 
 /** Each ledger file, directory by directory (primary first), each its own record. */
-function ledgerFiles(run: Run): ReadonlyArray<{ readonly dir: string; readonly issue: string }> {
+export function ledgerFiles(run: Run): ReadonlyArray<{ readonly dir: string; readonly issue: string }> {
   return run.ledger.dirs.flatMap((dir) => {
     try {
       return readdirSync(dir)
@@ -186,26 +188,58 @@ function ledgerFiles(run: Run): ReadonlyArray<{ readonly dir: string; readonly i
   });
 }
 
-async function reapClaims(run: Run, sess: SessionReap, dryRun: boolean, out: string[]): Promise<[number, number]> {
+/** Every valid claimed issue (upper-case) currently held across the ledger directories. */
+function allClaimedIssues(run: Run): ReadonlySet<string> {
+  const issues = new Set<string>();
+  for (const { dir, issue } of ledgerFiles(run)) {
+    const record = readClaimIn(dir, issue);
+    if (record !== null) issues.add(record.issue.toUpperCase());
+  }
+  return issues;
+}
+
+async function reapClaims(
+  run: Run,
+  sess: SessionReap,
+  dryRun: boolean,
+  out: string[],
+): Promise<{ readonly released: number; readonly failed: number; readonly activeIssues: ReadonlySet<string> }> {
   let [released, failed] = [0, 0];
+  const activeIssues = new Set<string>();
   let ep: GatesEndpoint | undefined;
   for (const { dir, issue } of ledgerFiles(run)) {
     const record = readClaimIn(dir, issue);
-    if (record === null || record.runtime !== RUNTIME) continue;
+    if (record === null) continue;
+    if (record.runtime !== RUNTIME) {
+      activeIssues.add(record.issue.toUpperCase());
+      continue;
+    }
     let why: string;
     if (record.session_id === null || record.session_id === "") {
       const at = claimedAt(dir, issue, record.claimed_at);
-      if (at === null || run.now() - at < ORPHAN_RESERVATION_MS) continue;
+      if (at === null || run.now() - at < ORPHAN_RESERVATION_MS) {
+        activeIssues.add(record.issue.toUpperCase());
+        continue;
+      }
       why = "its launch never bound a session";
     } else if (record.rex !== undefined || record.multiplexer === "rex") {
       const state = sess.rexStates.get(record.session_id) ?? (record.rex !== undefined ? await rexBlockState(run, record.rex) : undefined);
-      if (state === undefined || (state.kind !== "exited" && state.kind !== "closed")) continue;
+      if (state === undefined || (state.kind !== "exited" && state.kind !== "closed")) {
+        activeIssues.add(record.issue.toUpperCase());
+        continue;
+      }
       why = `its Rex session ${record.session_id} is ${rexStateWord(state)}`;
     } else {
-      if (!sess.listed) continue;
+      if (!sess.listed) {
+        activeIssues.add(record.issue.toUpperCase());
+        continue;
+      }
       const row = agentRowFor(record.session_id, sess.rows);
       const state = trimmed(row?.state);
-      if (row !== undefined && (!REAPED_AGENT_STATES.has(state) || record.loop === TPM_SLUG)) continue;
+      if (row !== undefined && (!REAPED_AGENT_STATES.has(state) || record.loop === TPM_SLUG)) {
+        activeIssues.add(record.issue.toUpperCase());
+        continue;
+      }
       why = `its session ${record.session_id} is ${state || "gone"}`;
     }
     const short = record.claim_id.slice(0, 8);
@@ -218,9 +252,12 @@ async function reapClaims(run: Run, sess: SessionReap, dryRun: boolean, out: str
     if (await releaseClaim(ep, { ledger: run.ledger, issue, claimId: record.claim_id, outcome: "aborted", body: `eris loop reap released this claim: ${why}.`, warn: run.warn })) {
       out.push(`released claim ${short} on ${issue} (${why})`);
       released += 1;
-    } else failed += 1;
+    } else {
+      activeIssues.add(record.issue.toUpperCase());
+      failed += 1;
+    }
   }
-  return [released, failed];
+  return { released, failed, activeIssues };
 }
 
 /** Reap sessions, claims and worktrees; the stdout lines, the `reap:` summary last. */
@@ -229,13 +266,21 @@ export async function reapLoops(run: Run, opts: ReapMode & { readonly repos: Rea
   const out: string[] = [];
   const rexRecords = listRexRecords(run.home);
   const sess = await reapSessions(run, rexRecords, opts, out);
-  const [claimsReleased, claimsFailed] = opts.worktreesOnly ? [0, 0] : await reapClaims(run, sess, opts.dryRun, out);
+  const claims = opts.worktreesOnly ? { released: 0, failed: 0, activeIssues: allClaimedIssues(run) } : await reapClaims(run, sess, opts.dryRun, out);
+  const [claimsReleased, claimsFailed] = [claims.released, claims.failed];
   if (!opts.dryRun && !opts.worktreesOnly) pruneWorkbenchSessions(run.home, run.now());
   const workbench = await workbenchCheckouts(run);
   const opencode = openCodeSessionCwds(run);
   const roots = discoverRepoRoots(run, repos, sess.rows, [...rexRecords.map((r) => r.cwd), ...workbench]);
   const busy = await busyProcessCwds(run);
-  const w = await reapWorktrees(run, { roots, busy, working: [...sess.working_cwds, ...workbench.map(realpathOr), ...opencode], dryRun: opts.dryRun, out });
+  const w = await reapWorktrees(run, {
+    roots,
+    busy,
+    working: [...sess.working_cwds, ...workbench.map(realpathOr), ...opencode],
+    claimedIssues: claims.activeIssues,
+    dryRun: opts.dryRun,
+    out,
+  });
   out.push(
     `reap: sessions stopped=${sess.stopped} failed=${sess.failed} kept_working=${sess.kept_working}` +
       ` · worktrees removed=${w.removed} failed=${w.failed} pruned_missing=${w.pruned_missing} kept_dirty=${w.kept_dirty} kept_open_pr=${w.kept_open_pr}` +

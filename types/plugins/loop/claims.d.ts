@@ -43,6 +43,8 @@ export declare const ClaimRecord: Schema.Struct<{
     readonly runtime: Schema.String;
     readonly session_id: Schema.NullOr<Schema.String>;
     readonly claimed_at: Schema.String;
+    /** Where the session runs when it is not this machine: `demeter`, for a cloud run. */
+    readonly host: Schema.optionalKey<Schema.String>;
     readonly multiplexer: Schema.optionalKey<Schema.Literals<readonly ["rex", "legacy"]>>;
     readonly rex: Schema.optionalKey<Schema.Struct<{
         readonly server: Schema.String;
@@ -99,7 +101,8 @@ export interface Reserved {
  * `linear-issue-claimed` (exit 3): nothing is written. Any other claim failure (a mid-reserve 503
  * after the gateway wrote the reserved row) and a ledger that cannot be written each best-effort
  * release the reservation by its claim id (`aborted`, which deletes only a row naming that id) and
- * stop with the original failure, so no claim is left that this machine cannot name.
+ * stop with the original failure, so no claim is left that this machine cannot name. `claimId` names the
+ * reservation when the caller must know its id beforehand (a cloud start repeated under one id).
  */
 export declare function reserveClaim(ep: GatesEndpoint, input: {
     ledger: Ledger;
@@ -107,6 +110,8 @@ export declare function reserveClaim(ep: GatesEndpoint, input: {
     slug: string;
     runtime: string;
     now: number;
+    claimId?: string | undefined;
+    host?: string | undefined;
 }): Promise<Reserved>;
 /**
  * Bind the reservation to the spawned session. The ledger learns the session first, in the primary

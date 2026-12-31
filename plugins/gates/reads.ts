@@ -54,7 +54,7 @@ function stop(ctx: VerbContext, f: ContractFailure): never {
 }
 
 async function endpoint(ctx: VerbContext, deps: ReadsDeps): Promise<GatesEndpoint> {
-  const bearer = await resolveOrgBearer({ home: deps.home ?? ctx.env.HOME ?? "", env: ctx.env, cwd: deps.cwd ?? process.cwd() });
+  const bearer = await resolveOrgBearer({ home: deps.home ?? ctx.env.HOME ?? "", env: ctx.env, cwd: deps.cwd ?? process.cwd(), surface: "tracker" });
   if ("reason" in bearer) {
     const slug = RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug) ? bearer.slug : "eris-login-required";
     const fix = slug === "eris-login-required" ? "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run." : bearer.fix;

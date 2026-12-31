@@ -12,14 +12,14 @@
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { LOOP_DEFAULTS } from "../plugins/index";
 import { claimPath, readClaim, writeClaim } from "../plugins/loop/claims";
 import { runOf } from "../plugins/loop/deps";
-import { busyProcessCwds, OPENCODE_SESSION_IDLE_MS } from "../plugins/loop/reap-worktrees";
+import { busyProcessCwds, FRESH_WORKTREE_GRACE_MS, OPENCODE_SESSION_IDLE_MS } from "../plugins/loop/reap-worktrees";
 import { listRexRecords } from "../plugins/loop/rex";
-import { BUNDLE, loop, LOOP_BODY, loopWorld, type LoopWorld, REPO, slugOf, stopServer } from "./helpers/loop-fixture";
+import { ageWorktree, BUNDLE, loop, LOOP_BODY, loopWorld, type LoopWorld, REPO, slugOf, stopServer } from "./helpers/loop-fixture";
 
 setDefaultTimeout(60_000);
 
@@ -43,13 +43,17 @@ beforeEach(async () => {
   git(w.repo, "add", "a.txt");
   git(w.repo, "commit", "-qm", "init");
   git(w.repo, "worktree", "add", "-q", wt("wt-merged"), "-b", "merged");
+  ageWorktree(wt("wt-merged"));
   git(w.repo, "worktree", "add", "-q", wt("wt-dirty"), "-b", "dirty");
+  ageWorktree(wt("wt-dirty"));
   writeFileSync(join(wt("wt-dirty"), "scratch.txt"), "uncommitted\n");
   git(w.repo, "worktree", "add", "-q", wt("wt-unmerged"), "-b", "unmerged");
+  ageWorktree(wt("wt-unmerged"));
   writeFileSync(join(wt("wt-unmerged"), "b.txt"), "b\n");
   git(wt("wt-unmerged"), "add", "b.txt");
   git(wt("wt-unmerged"), "commit", "-qm", "work");
   git(w.repo, "worktree", "add", "-q", wt("wt-busy"), "-b", "busy");
+  ageWorktree(wt("wt-busy"));
   git(w.repo, "worktree", "add", "-q", wt("wt-gone"), "-b", "gone");
   rmSync(wt("wt-gone"), { recursive: true, force: true });
   w.issues.set("ABC-7", { state: { name: "Todo", type: "unstarted" } });
@@ -135,6 +139,7 @@ describe("eris loop reap", () => {
     /** When a merged worktree left half-deleted by a killed `git worktree remove` stays `kept_dirty` forever, reap never frees it; when a deletion plus an untracked file is treated as interrupted, reap destroys work: observed on the worktree list and the directories. */
     for (const name of ["wt-half", "wt-half-untracked"]) {
       git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      ageWorktree(wt(name));
       rmSync(join(wt(name), "a.txt"));
     }
     writeFileSync(join(wt("wt-half-untracked"), "scratch.txt"), "uncommitted\n");
@@ -151,6 +156,7 @@ describe("eris loop reap", () => {
     /** When reap removes a tree holding `.claude/hb-1.md` without archiving it, an uncommitted loop note is lost; when `src/foo.ts`, a tracked edit or a nested exhaust path reads as exhaust, reap destroys work: observed on the archive folder, the worktree list and the directories. */
     const exhaust = (name: string) => {
       git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      ageWorktree(wt(name));
       mkdirSync(join(wt(name), ".claude"), { recursive: true });
       mkdirSync(join(wt(name), "data", "scratch"), { recursive: true });
       writeFileSync(join(wt(name), ".claude", "hb-1.md"), "note\n");
@@ -185,6 +191,7 @@ describe("eris loop reap", () => {
   it("keeps the tree and every file when the archive cannot be written", async () => {
     /** When a failed archive still lets the tree be removed, the notes are gone with no copy: observed on the directory, its files and the failed count. */
     git(w.repo, "worktree", "add", "-q", wt("wt-exhaust"), "-b", "wt-exhaust");
+    ageWorktree(wt("wt-exhaust"));
     mkdirSync(join(wt("wt-exhaust"), ".claude"));
     writeFileSync(join(wt("wt-exhaust"), ".claude", "hb-1.md"), "note\n");
     mkdirSync(join(w.repo, ".git", "eris"), { recursive: true });
@@ -236,6 +243,7 @@ describe("eris loop reap", () => {
     const now = Date.parse("2026-11-17T12:00:00Z");
     for (const name of ["wt-oc-busy", "wt-oc-suspended", "wt-oc-paused", "wt-oc-archived", "wt-oc-stale"]) {
       git(w.repo, "worktree", "add", "-q", wt(name), "-b", name);
+      ageWorktree(wt(name));
     }
     const dbDir = join(w.home, ".local", "share", "opencode");
     mkdirSync(dbDir, { recursive: true });
@@ -358,5 +366,123 @@ describe("eris loop reap", () => {
     expect((await loop(w, ["reap", "--repo", w.repo])).rc).toBe(0);
     expect(rex.state().blocks[done.rex.block_id]!.closed).toBe(true);
     expect(existsSync(wt("wt-merged"))).toBe(false);
+  });
+
+  // admits: boundary-io: exercises real git worktree `.git` admin file mtimes, `gh` PR lookup, and `git worktree remove`; no type or lint can express OS mtime grace window vs PR state.
+  it("keeps a freshly created on-main worktree with no PR, removes it once past the grace window, and removes a fresh worktree immediately when its PR is merged", async () => {
+    /** When reap deletes a fresh worktree whose HEAD is still on main before its first commit, an active loop loses its checkout and gate notes; when a merged PR also waits out the grace window, finished trees linger unnecessarily: observed on worktree existence and reap output. */
+    const now = Date.parse("2026-11-17T12:00:00Z");
+    git(w.repo, "remote", "add", "origin", "git@github.com:acme/widgets.git");
+    writeFileSync(
+      join(w.dir, "bin", "gh"),
+      '#!/bin/sh\ncase "$*" in *"--head fresh-merged-pr"*) echo \'[{"state":"MERGED"}]\';; *) echo \'[]\';; esac\n',
+      { mode: 0o755 },
+    );
+
+    git(w.repo, "worktree", "add", "-q", wt("wt-fresh"), "-b", "fresh-no-pr");
+    ageWorktree(wt("wt-fresh"), now - FRESH_WORKTREE_GRACE_MS + 60_000);
+    git(w.repo, "worktree", "add", "-q", wt("wt-aged"), "-b", "aged-no-pr");
+    ageWorktree(wt("wt-aged"), now - FRESH_WORKTREE_GRACE_MS);
+    git(w.repo, "worktree", "add", "-q", wt("wt-fresh-pr"), "-b", "fresh-merged-pr");
+    ageWorktree(wt("wt-fresh-pr"), now - 60_000);
+
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(existsSync(wt("wt-fresh"))).toBe(true);
+    expect(existsSync(wt("wt-aged"))).toBe(false);
+    expect(existsSync(wt("wt-fresh-pr"))).toBe(false);
+    expect(r.stdout).toContain(`removed worktree ${wt("wt-aged")} (aged-no-pr, on-main)\n`);
+    expect(r.stdout).toContain(`removed worktree ${wt("wt-fresh-pr")} (fresh-merged-pr, pr:MERGED)\n`);
+    expect(r.stdout.trimEnd().split("\n").at(-1)).toContain("kept_unmerged=2");
+  });
+
+  // admits: boundary-io: pins that real `git status --porcelain` updating `<gitdir>` dir mtime via `index.lock` does not prevent aging, whereas writing `<gitdir>/eris/<KEY>/scope.md` refreshes the grace window.
+  it("refreshes the grace window when gate notes are written under <gitdir>/eris/, while repeated git status runs do not keep an aged worktree alive", async () => {
+    /** When reap stats `<gitdir>` itself, `git status` refreshing `index.lock` keeps every aged worktree alive forever; when reap ignores `<gitdir>/eris/` notes, an active public-repo loop recording gate notes before its first commit loses its tree: observed across real git worktrees and repeated reaps. */
+    const now = Date.parse("2026-11-17T12:00:00Z");
+    const gitdirOf = (p: string) => {
+      const raw = (readFileSync(join(p, ".git"), "utf8").split(/\r?\n/)[0] ?? "").trim().replace(/^gitdir:\s*/, "");
+      return raw.startsWith("/") ? raw : resolve(p, raw);
+    };
+
+    git(w.repo, "worktree", "add", "-q", wt("wt-notes"), "-b", "public-topic");
+    ageWorktree(wt("wt-notes"), now - FRESH_WORKTREE_GRACE_MS - 60_000);
+    const notesDir = join(gitdirOf(wt("wt-notes")), "eris", "ABC-30");
+    mkdirSync(notesDir, { recursive: true });
+    const noteFile = join(notesDir, "scope.md");
+    writeFileSync(noteFile, "# scope\n");
+    const recent = new Date(now - 5 * 60_000);
+    utimesSync(noteFile, recent, recent);
+    utimesSync(notesDir, recent, recent);
+    utimesSync(join(gitdirOf(wt("wt-notes")), "eris"), recent, recent);
+
+    git(w.repo, "worktree", "add", "-q", wt("wt-status"), "-b", "aged-status");
+    ageWorktree(wt("wt-status"), now - FRESH_WORKTREE_GRACE_MS - 60_000);
+    // Run `git status` twice before reap: git touches `<gitdir>/index.lock`, updating `<gitdir>` dir mtime.
+    git(wt("wt-status"), "status", "--porcelain", "--untracked-files=all");
+    git(wt("wt-status"), "status", "--porcelain", "--untracked-files=all");
+
+    const r = await loop(w, ["reap", "--repo", w.repo]);
+    expect(r.rc).toBe(0);
+    expect(existsSync(wt("wt-notes"))).toBe(true);
+    expect(existsSync(wt("wt-status"))).toBe(false);
+  });
+
+  // admits: integration: spans multi-dir claim ledger decoding, `reapClaims` dry-run vs real release, gitdir `eris/` scanning, and `reapWorktrees` removal.
+  it("keeps worktrees matching an active claim by path, branch, or <gitdir>/eris/<KEY> (including non-claude runtimes and --worktrees-only), respects issue-key boundaries, and reaps once released", async () => {
+    /** When reap ignores active claims for worktrees created outside the launch cwd, a live loop's aged worktree (including public-repo worktrees identified only by `<gitdir>/eris/<KEY>`) is deleted mid-run; when prefix matching lacks token boundaries, `ABC-20` leaks protection to `ABC-200`: observed across claim ledger, dry-run, --worktrees-only, and post-release reap. */
+    const now = Date.parse("2026-11-17T12:00:00Z");
+    const gitdirOf = (p: string) => {
+      const raw = (readFileSync(join(p, ".git"), "utf8").split(/\r?\n/)[0] ?? "").trim().replace(/^gitdir:\s*/, "");
+      return raw.startsWith("/") ? raw : resolve(p, raw);
+    };
+
+    const wtByPath = join(w.repo, ".claude", "worktrees", "ABC-20");
+    mkdirSync(join(w.repo, ".claude", "worktrees"), { recursive: true });
+    git(w.repo, "worktree", "add", "-q", wtByPath, "-b", "path-only");
+    git(w.repo, "worktree", "add", "-q", wt("wt-by-branch"), "-b", "fix/abc-21-reap");
+    git(w.repo, "worktree", "add", "-q", wt("wt-by-notes"), "-b", "fix/public-slug");
+    git(w.repo, "worktree", "add", "-q", wt("wt-boundary"), "-b", "fix/abc-200-other");
+    git(w.repo, "worktree", "add", "-q", wt("wt-done-claim"), "-b", "fix/abc-23-done");
+
+    for (const p of [wtByPath, wt("wt-by-branch"), wt("wt-by-notes"), wt("wt-boundary"), wt("wt-done-claim")]) {
+      ageWorktree(p, now - FRESH_WORKTREE_GRACE_MS - 60_000);
+    }
+    const notesDir = join(gitdirOf(wt("wt-by-notes")), "eris", "ABC-22");
+    mkdirSync(notesDir, { recursive: true });
+    const oldTime = new Date(now - FRESH_WORKTREE_GRACE_MS - 60_000);
+    utimesSync(notesDir, oldTime, oldTime);
+    utimesSync(join(gitdirOf(wt("wt-by-notes")), "eris"), oldTime, oldTime);
+
+    // Active claims: fresh unbound reservation (ABC-20), non-claude runtime (ABC-21, ABC-22), and a done claude loop (ABC-23).
+    writeClaim(w.home, { issue: "ABC-20", claim_id: "active-res-0020", loop: "one-shot", runtime: "claude", session_id: null, claimed_at: "2026-11-17T11:55:00+00:00" });
+    writeClaim(w.home, { issue: "ABC-21", claim_id: "active-oc-00021", loop: "one-shot", runtime: "opencode", session_id: "ses_21", claimed_at: "2026-11-17T09:00:00+00:00" });
+    writeClaim(w.home, { issue: "ABC-22", claim_id: "active-oc-00022", loop: "one-shot", runtime: "opencode", session_id: "ses_22", claimed_at: "2026-11-17T09:00:00+00:00" });
+    w.issues.set("ABC-23", { state: { name: "Todo", type: "unstarted" } });
+    expect((await loop(w, ["launch", "one-shot", "ABC-23", "--cwd", w.repo, "--model", "sonnet"])).rc).toBe(0);
+    w.setJob("job00001", { state: "done" });
+
+    // Under --worktrees-only, even ABC-23's claim stays held, so all four claimed trees stay while wt-boundary (ABC-200) is removed.
+    const wtOnly = await loop(w, ["reap", "--worktrees-only", "--dry-run", "--repo", w.repo]);
+    expect(wtOnly.rc).toBe(0);
+    expect(wtOnly.stdout).toContain(`dry-run: remove worktree ${wt("wt-boundary")}`);
+    for (const kept of [wtByPath, wt("wt-by-branch"), wt("wt-by-notes"), wt("wt-done-claim")]) {
+      expect(wtOnly.stdout).not.toContain(`remove worktree ${kept}`);
+    }
+
+    // Under full reap --dry-run, ABC-23's claim would be released, so wt-done-claim is previewed for removal while ABC-20..22 stay.
+    const dry = await loop(w, ["reap", "--dry-run", "--repo", w.repo]);
+    expect(dry.rc).toBe(0);
+    expect(dry.stdout).toContain(`dry-run: remove worktree ${wt("wt-done-claim")}`);
+    for (const kept of [wtByPath, wt("wt-by-branch"), wt("wt-by-notes")]) {
+      expect(dry.stdout).not.toContain(`remove worktree ${kept}`);
+    }
+
+    // Real reap removes wt-boundary and wt-done-claim (after releasing ABC-23) and keeps ABC-20..22.
+    const real = await loop(w, ["reap", "--repo", w.repo]);
+    expect(real.rc).toBe(0);
+    for (const kept of [wtByPath, wt("wt-by-branch"), wt("wt-by-notes")]) expect([kept, existsSync(kept)]).toEqual([kept, true]);
+    for (const gone of [wt("wt-boundary"), wt("wt-done-claim")]) expect([gone, existsSync(gone)]).toEqual([gone, false]);
+    expect(real.stdout.trimEnd().split("\n").at(-1)).toContain("kept_working_loop=3");
   });
 });
