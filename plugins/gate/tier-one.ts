@@ -11,10 +11,11 @@
  *    registry cannot say what is tier-1, so its changes are held, all but gate notes and the registry itself.
  *    A repo that is no estate is not.
  *  - What cannot be read is held: no checkout, no base, a git failure, a registry that does not decode, a
- *    registry named in place of the default that no side has.
+ *    registry the caller names that no side has.
  *  - Without an explicit head both the commits and the working tree count, so neither hides the other.
- *  - No change at all is not held (a merged branch, a run that edits no file), but it is `empty`, never clear:
- *    it proves nothing about a branch checked from somewhere else, and the caller says so.
+ *  - A registry the caller names is read beside the default one, never in its place.
+ *  - No committed change is not held (a merged branch, a run that edits no file), but it is `empty`, never
+ *    clear: it proves nothing about a branch checked from somewhere else, and the caller says so.
  */
 
 import { posix } from "node:path";
@@ -55,6 +56,26 @@ async function estateFileAt(g: Git, top: string, rev: string): Promise<string | 
   return r.stdout.toString("utf8").split("\n").find((l) => l !== "") ?? null;
 }
 
+interface RegistryRead {
+  readonly path: string;
+  readonly file: SurfacesFile;
+}
+
+/** Every registry `paths` name at `revs`; one that is there and does not decode throws. */
+async function registriesAt(g: Git, top: string, revs: ReadonlyArray<string>, paths: ReadonlyArray<string>): Promise<RegistryRead[]> {
+  const reads = [...new Set(revs)].flatMap((rev) => paths.map(async (path) => ({ path, file: await registryAt(g, top, rev, path) })));
+  return (await Promise.all(reads)).filter((r): r is RegistryRead => r.file !== null);
+}
+
+/** The registered surfaces `changed` touches under `registries`, or null for none. */
+function crossing(registries: ReadonlyArray<RegistryRead>, changed: ReadonlyArray<string>): TierOneHold | null {
+  const hits = registries.flatMap((r) => matchSurfaces(r.file, changed));
+  if (hits.length === 0) return null;
+  const names = [...new Set(hits.map((h) => h.name))].sort();
+  const files = [...new Set(hits.flatMap((h) => h.matched_files))].sort();
+  return { kind: "crossed", why: `the change touches registered surface(s) ${names.join(", ")} (${files.slice(0, SHOWN).map(shown).join(", ")}${files.length > SHOWN ? ", ..." : ""})` };
+}
+
 async function readHold(input: Pick<CheckInput, "g" | "cwd" | "head" | "registry">): Promise<TierOneHold | null> {
   const { g, cwd, head } = input;
   const registry = posix.normalize(input.registry ?? DEFAULT_REGISTRY);
@@ -67,22 +88,25 @@ async function readHold(input: Pick<CheckInput, "g" | "cwd" | "head" | "registry
   const fork = await mergeBase(g, top, tip, at);
   if (fork === null) return held(`the base and ${at.slice(0, 12)} share no history in this checkout`);
 
-  const lists = await Promise.all([changedBetween(g, top, fork, at), ...(head?.headSha !== undefined ? [] : [changedPaths(g, top, fork), untrackedFiles(g, top)])]);
-  if (lists.some((l) => l === null)) return held("git could not list what the change touches");
-  const changed = [...new Set(lists.flatMap((l) => l ?? []))];
+  const [committed, ...uncommitted] = await Promise.all([changedBetween(g, top, fork, at), ...(head?.headSha !== undefined ? [] : [changedPaths(g, top, fork), untrackedFiles(g, top)])]);
+  if (committed === undefined || committed === null || uncommitted.some((l) => l === null)) return held("git could not list what the change touches");
+  const changed = [...new Set([...committed, ...uncommitted.flatMap((l) => l ?? [])])];
 
-  const [forkReg, tipReg, headReg] = await Promise.all([registryAt(g, top, fork, registry), registryAt(g, top, tip, registry), registryAt(g, top, at, registry)]);
-  const hits = [forkReg, tipReg, headReg].filter((r): r is SurfacesFile => r !== null).flatMap((r) => matchSurfaces(r, changed));
-  if (hits.length > 0) {
-    const names = [...new Set(hits.map((h) => h.name))].sort();
-    const files = [...new Set(hits.flatMap((h) => h.matched_files))].sort();
-    return { kind: "crossed", why: `the change touches registered surface(s) ${names.join(", ")} (${files.slice(0, SHOWN).map(shown).join(", ")}${files.length > SHOWN ? ", ..." : ""})` };
-  }
-  if (registry !== DEFAULT_REGISTRY && forkReg === null && tipReg === null && headReg === null) return held(`--registry ${shown(registry)} names no file on the base or the head`);
-  if (changed.length === 0) return { kind: "empty", why: `no change from the base is seen at ${at.slice(0, 12)}; check from the change's own branch, or pass --head-sha` };
-  if (forkReg !== null || tipReg !== null || changed.every((p) => p === registry || p.startsWith(NOTE_PREFIX))) return null;
+  // The base's registries first: a head copy that does not decode must not mask a crossing they prove.
+  const paths = [...new Set([DEFAULT_REGISTRY, registry])];
+  const base = await registriesAt(g, top, [fork, tip], paths);
+  const crossed = crossing(base, changed);
+  if (crossed !== null) return crossed;
+  const added = await registriesAt(g, top, [at], paths);
+  const crossedAtHead = crossing(added, changed);
+  if (crossedAtHead !== null) return crossedAtHead;
+  if (registry !== DEFAULT_REGISTRY && ![...base, ...added].some((r) => r.path === registry)) return held(`--registry ${shown(registry)} names no file on the base or the head`);
+
+  const unseen: TierOneHold | null =
+    committed.length > 0 ? null : { kind: "empty", why: `no committed change from the base is seen at ${at.slice(0, 12)}; check from the change's own branch, or pass --head-sha` };
+  if (base.length > 0 || changed.every((p) => paths.includes(p) || p.startsWith(NOTE_PREFIX))) return unseen;
   const manifest = (await Promise.all([fork, tip, at].map((rev) => estateFileAt(g, top, rev)))).find((f) => f !== null);
-  if (manifest === undefined) return null;
+  if (manifest === undefined) return unseen;
   return { kind: "unregistered", why: `the repo has a root ${manifest} and no ${registry} on its base, so nothing says whether the change is tier-1 ('eris gates init' writes a starter)` };
 }
 

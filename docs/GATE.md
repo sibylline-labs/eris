@@ -317,15 +317,15 @@ the row reads `missing`, and a doctrine skip recorded earlier reads `doctrine-st
 
 | The change | A posture's `off` |
 |---|---|
-| touches a path registered in `.claude/surfaces.yml` (`--registry`), read at the merge-base, the base's tip and the head, so a branch cannot unregister the surface it changes | refused |
+| touches a path registered in `.claude/surfaces.yml` (and in a `--registry` you name, read beside it), read at the merge-base, the base's tip and the head, so a branch cannot unregister the surface it changes | refused |
 | is in a repo with a root `eris.config.ts`, `eris.yaml` or `pragma.ts` and no registry on its base, and changes anything but `thoughts/` and the registry itself | refused |
 | cannot be read: no checkout, no base, a git failure, a registry that does not decode, a `--registry` that names no file | refused |
 | anything else | holds |
 
 The change is `--base` (else origin's default branch) to `--head-sha`; with no `--head-sha`, to `HEAD` and to the
-working tree with its untracked files, together. When that holds no change at all (a merged branch, or a check run from
+working tree with its untracked files, together. When no commit is part of it (a merged branch, or a check run from
 the default branch while the work is on another), the `off` holds and a `WARN` says nothing was judged: name the work with
-`--head-sha`. `gate ci` always judges the pull request's own commits. A `once-at-end` review still reads `deferred` until
+`--head-sha`. `gate ci` judges the pull request's head against its base. A `once-at-end` review still reads `deferred` until
 `final-gates` is checked. To clear the row, run the review and record it. A human can still skip it: with `eris gate skip --mandate`, or
 with an `--authorized` grant recorded before the org's [prose cutover](#cutover-off-prose-skip-authority).
 

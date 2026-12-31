@@ -803,6 +803,10 @@ describe("profiles and doctrine", () => {
     const elsewhere = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" }));
     expect({ code: elsewhere.code, out: elsewhere.out }).toEqual({ code: 0, out: "plan-review\tskipped\tSKIPPED\n" });
 
+    // A registry named on the command line is read beside the default one, not in its place.
+    const swapped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n", "own.yml": SURFACES.replace("src/auth", "elsewhere") }), { args: ["--dry-run", "--registry", "own.yml"] });
+    expect(swapped.code).toBe(3);
+
     // A branch cannot unregister the surface it changes.
     const dropped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { ".claude/surfaces.yml": null, "src/auth/login.ts": "2\n" }));
     expect({ code: dropped.code, out: dropped.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
@@ -838,9 +842,10 @@ describe("profiles and doctrine", () => {
     const undone = await quick(tierOne, { args: ["--dry-run"] });
     expect({ code: undone.code, out: undone.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n" });
     git(tierOne, "checkout", "-q", "-f", "main");
+    writeFileSync(join(tierOne, "scratch.txt"), "x\n");
     const elsewhere = await quick(tierOne, { args: ["--dry-run"] });
     expect(elsewhere.code).toBe(0);
-    expect(elsewhere.err).toContain("WARN plan-review: whether the change is tier-1 is not checked: no change from the base is seen");
+    expect(elsewhere.err).toContain("WARN plan-review: whether the change is tier-1 is not checked: no committed change from the base is seen");
     const named = await quick(tierOne, { args: ["--dry-run", "--head-sha", git(tierOne, "rev-parse", "feat")] });
     expect(named.code).toBe(3);
   });
@@ -884,6 +889,9 @@ describe("profiles and doctrine", () => {
     const lean = { gates: "final-gates", off: "sdk-check" };
     const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" });
     expect((await quick(tierOne, lean)).out).toStartWith("final-gates\tmissing\t-\nplan-review\tmissing\t-\n");
+    // Breaking its own registry does not hide the crossing the base's proves.
+    const broken = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { ".claude/surfaces.yml": "surfaces: []\n", "src/auth/login.ts": "2\n" }), lean);
+    expect(broken.out).toStartWith("final-gates\tmissing\t-\nplan-review\tmissing\t-\n");
     put(receipt({ artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
     expect((await quick(tierOne, lean)).out).toStartWith("final-gates\tmissing\t-\nplan-review\tpass\tPASS\n");
     const elsewhere = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" }), lean);

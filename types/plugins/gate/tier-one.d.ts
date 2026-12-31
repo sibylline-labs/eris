@@ -11,10 +11,11 @@
  *    registry cannot say what is tier-1, so its changes are held, all but gate notes and the registry itself.
  *    A repo that is no estate is not.
  *  - What cannot be read is held: no checkout, no base, a git failure, a registry that does not decode, a
- *    registry named in place of the default that no side has.
+ *    registry the caller names that no side has.
  *  - Without an explicit head both the commits and the working tree count, so neither hides the other.
- *  - No change at all is not held (a merged branch, a run that edits no file), but it is `empty`, never clear:
- *    it proves nothing about a branch checked from somewhere else, and the caller says so.
+ *  - A registry the caller names is read beside the default one, never in its place.
+ *  - No committed change is not held (a merged branch, a run that edits no file), but it is `empty`, never
+ *    clear: it proves nothing about a branch checked from somewhere else, and the caller says so.
  */
 import * as Effect from "effect/Effect";
 import type { CheckInput } from "./check";
