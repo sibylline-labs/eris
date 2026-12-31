@@ -825,6 +825,15 @@ describe("understand-scope surface count", () => {
     const bare = checkout("o/r", { "README.md": "x\n" });
     expect((await scope(bare, `surfaces: ${FOUR.join(", ")}`)).code).toBe(0);
 
+    // A repo with no commit yet: no HEAD to read, and the working tree's registry still holds the names.
+    const fresh = realpathSync(mkdtempSync(join(sandbox, "fresh-")));
+    git(fresh, "init", "-q", "-b", "main");
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    mkdirSync(join(fresh, ".claude"));
+    writeFileSync(join(fresh, ".claude/surfaces.yml"), registry(...FOUR));
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    expect((await scope(fresh, `surfaces: ${FOUR.join(", ")}`)).err).toContain("slug: gate-mega-slice-uncarved");
+
     // Nothing to measure the branch from: the declared names still hold, and the gap is said.
     git(dir, "update-ref", "-d", "refs/remotes/origin/main");
     const unmeasured = await scope(dir, "surfaces: auth");

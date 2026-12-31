@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { matchSurfaces, type SurfacesFile } from "eris/gates-contract";
 import { precondition, usage } from "./failure";
-import { changedPaths, type Git, mergeBase, repoRoot, untrackedFiles } from "./git";
+import { changedPaths, type Git, mergeBase, repoRoot, revParse, untrackedFiles } from "./git";
 import { changedBetween } from "./monotone";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
 import { evidenceLines } from "./shape";
@@ -76,7 +76,9 @@ export async function crossedSurfaces(input: SliceInput): Promise<string[]> {
   if (top === null) return [];
   const fork = await mergeBase(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
   if (fork === null && input.base !== undefined) usage(`--base ${input.base}: names no commit this branch shares history with`, "Name the branch this change forked from, fetched first in a shallow clone.");
-  const revs = fork === null ? ["HEAD"] : [fork, input.base ?? DEFAULT_BASE, "HEAD"];
+  // A repo with no commit yet has no HEAD to read: its working tree is the only side.
+  const head = await revParse(input.g, "HEAD", top);
+  const revs = [...(fork === null ? [] : [fork, input.base ?? DEFAULT_BASE]), ...(head === null ? [] : [head])];
   const committedRegistries = await Promise.all(revs.map((rev) => registryAt(input.g, top, rev, REGISTRY)));
   const registries = [worktreeRegistry(top), ...committedRegistries].filter((r) => r !== null);
   if (registries.length === 0) return [];
