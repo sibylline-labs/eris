@@ -6,6 +6,7 @@
  *
  *   eris ask "<q>" --issue <KEY> [...]   create; stdout: the id
  *   eris ask wait <id> [--timeout]        block until answered; stdout: the answer
+ *   eris ask show <id>                    one ask, with its hold reason
  *   eris ask list [--open] [--issue]      one tab-separated row per ask
  *   eris ask withdraw <id> [--note <t>]   withdraw an open ask; stdout: the id
  *
@@ -15,7 +16,8 @@
  *
  * Exit status: 0 done (wait: answered); 2 `ask-usage`, nothing sent; 3 a
  * precondition (no login, not found, closed, unreachable, contract mismatch,
- * rate limited); 124 `ask-wait-timeout`, the ask still open.
+ * rate limited); 4 `ask-held` (wait: the operator held the ask); 124
+ * `ask-wait-timeout`, the ask still open.
  */
 
 import { homedir } from "node:os";
@@ -25,13 +27,14 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { ErisError, HeraCli, fn } from "@sibylline-labs/hera/cli";
-import { fromOutcome, heraCtx, info, loginLayer, nodeRunner, ok, parseDuration, remoteSlug, type Runner, type VerbContext } from "../../src/cli/gateway";
+import { fromOutcome, heraCtx, info, loginLayer, nodeRunner, ok, parseDuration, readEnv, remoteSlug, renderFailureBlock, runErisVerb, sanitizeDisplay, warn, type RunResult, type Runner, type VerbContext } from "../../src/cli/gateway";
 import * as Result from "effect/Result";
 import {
   AskCreate,
   GH_REPO,
   AsksAdapter,
   askClosed,
+  askHeld,
   gatewayAsks,
   loginBearer,
   toErisError,
@@ -56,6 +59,8 @@ export interface AskDeps {
   pollMs?: number;
   /** A doctrine file to read instead of the org's pulled tree (tests). */
   doctrineFile?: string;
+  /** Runs another `eris` verb (the bus auto-subscribe); tests inject. */
+  eris?: (argv: readonly string[]) => Promise<RunResult>;
 }
 
 const cwdOf = (deps: AskDeps): string => deps.cwd ?? process.cwd();
@@ -78,10 +83,11 @@ Commands:
                           Create the ask; print its id
   wait <id> [--timeout <n>s|<n>m|<n>h]
                           Block until answered; print the answer
+  show <id>               Print one ask, with its answer or hold reason
   list [--open] [--issue <KEY>]
                           One tab-separated row per ask
   withdraw <id> [--note <text>]
-                          Withdraw an open ask
+                          Withdraw an open or held ask
   stats [--since <n>d|<n>h]
                           One tab-separated row per issue and a total row
 
@@ -111,7 +117,8 @@ Flags (wait):
   --timeout    Stop waiting after <n>s, <n>m or <n>h (exit 124, the ask stays
                open). Without it, wait blocks until the ask is answered
                or withdrawn. A read that fails transiently is retried
-               on the next poll, up to 12 in a row
+               on the next poll, up to 12 in a row. A held ask exits 4,
+               its reason (if any) on stdout
 
 Flags (list):
   --open       Only open asks
@@ -127,15 +134,16 @@ Flags (stats):
 
 Exit status: 0 done (wait: answered, the option id or text on stdout); 2 the
 arguments were refused, nothing sent; 3 not signed in, not found, withdrawn,
-over the session budget, unreachable or refused by the asks API; 124
-wait --timeout elapsed.
+over the session budget, unreachable or refused by the asks API; 4 wait:
+the ask is held; 124 wait --timeout elapsed.
 See docs/ASK.md.
 `;
 
 const CREATE_HELP = `Usage: ${usageLine("ask")}\n\n${USAGE.slice(USAGE.indexOf("Flags (create):"), USAGE.indexOf("Flags (wait):"))}`;
 const WAIT_HELP = `Usage: ${usageLine("ask wait")}\n\n${USAGE.slice(USAGE.indexOf("Flags (wait):"), USAGE.indexOf("Flags (list):"))}`;
+const SHOW_HELP = `Usage: ${usageLine("ask show")}\n\nPrint one ask: state, question, options, answer or hold reason. --output json prints the ask@1 record.\n`;
 const LIST_HELP = `Usage: ${usageLine("ask list")}\n\n${USAGE.slice(USAGE.indexOf("Flags (list):"), USAGE.indexOf("Flags (stats):"))}`;
-const WITHDRAW_HELP = `Usage: ${usageLine("ask withdraw")}\n\nWithdraw an open ask. An answered or withdrawn ask is ask-closed (exit 3).\n\n${USAGE.slice(USAGE.indexOf("Flags (withdraw):"), USAGE.indexOf("Flags (stats):"))}`;
+const WITHDRAW_HELP = `Usage: ${usageLine("ask withdraw")}\n\nWithdraw an open or held ask. An answered or withdrawn ask is ask-closed (exit 3).\n\n${USAGE.slice(USAGE.indexOf("Flags (withdraw):"), USAGE.indexOf("Flags (stats):"))}`;
 const STATS_HELP = `Usage: ${usageLine("ask stats")}\n\n${USAGE.slice(USAGE.indexOf("Flags (stats):"), USAGE.indexOf("Exit status:"))}`;
 
 const nonBlank = (expected: string) => Schema.String.check(Schema.isPattern(/\S/, { expected }));
@@ -202,7 +210,7 @@ export function formatWaitMs(ms: number | null | undefined): string {
   return `${Math.round(ms / 1000)}s`;
 }
 
-/** One `stats` row: issue (or `total`), asked, +duplicates, open, answered, withdrawn, p50, p90, timeouts. */
+/** One `stats` row: issue (or `total`), asked, +duplicates, open, answered, withdrawn, p50, p90, timeouts, held. */
 export function statsRow(label: string, c: AskCounters): string {
   return [
     label,
@@ -214,6 +222,7 @@ export function statsRow(label: string, c: AskCounters): string {
     formatWaitMs(c.answer_ms?.p50),
     formatWaitMs(c.answer_ms?.p90),
     String(c.via.timeout),
+    String(c.held ?? 0),
   ].join("\t");
 }
 
@@ -231,6 +240,25 @@ export function listRow(a: Ask): string {
   return [a.id, a.state, a.blocking ? "blocking" : "-", a.door, bind, tsv(answer) || "-", tsv(a.question)].join("\t");
 }
 
+/** `show`'s text rendering: one `key<TAB>value` line per fact. */
+export function showLines(a: Ask): string[] {
+  const rows: Array<readonly [string, string | undefined]> = [
+    ["id", a.id],
+    ["state", a.state],
+    ["blocking", a.blocking ? "yes" : "no"],
+    ["door", a.door],
+    ["issue", a.binds.pr !== undefined ? `${a.binds.issue}#${a.binds.pr}` : a.binds.issue],
+    ["question", a.question],
+    ...a.options.map((o) => ["option", `${o.id}=${o.label}`] as const),
+    ["recommend", a.recommend ?? undefined],
+    ["answer", a.answer === null ? undefined : answerText(a)],
+    ["held_by", a.hold ? `${a.hold.by} via ${a.hold.via} at ${a.hold.at}` : undefined],
+    ["hold_reason", a.hold?.reason],
+    ...a.context_links.map((l) => ["link", l] as const),
+  ];
+  return rows.flatMap(([k, v]) => (v === undefined ? [] : [`${k}\t${sanitizeDisplay(tsv(v))}`]));
+}
+
 const edge = <A>(eff: Effect.Effect<A, AsksError>): Effect.Effect<A, ErisError> => Effect.mapError(eff, toErisError);
 
 /** The asks API on the `eris login` credential, read when the verb's layer is built (after argument decode). */
@@ -241,6 +269,7 @@ function liveLayer(ctx: VerbContext, deps: AskDeps): Layer.Layer<AsksAdapter, Er
     ctx.env.HOME ?? homedir(),
     (login) => gatewayAsks({ baseUrl: login.url, auth: loginBearer(login.token), fetch: deps.fetchImpl }),
     deps.cwd ?? process.cwd(),
+    { surface: "tracker" },
   );
 }
 
@@ -269,12 +298,36 @@ const activePolicy = fn("AskCli.activePolicy")(function* (ctx: VerbContext, deps
   return activePosture(yield* fromOutcome(invalid === null ? succeed(read) : fail(invalid)))?.policy;
 });
 
+const SESSION_ENVS = ["ERIS_SESSION_ID", "OPENCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"] as const;
+const BUS_TIMEOUT_MS = 15_000;
+
+/**
+ * Wake the asking session on its ask: subscribe it to the issue's events when a bus daemon runs.
+ * `bus status` is asked first because `bus subscribe` would start a daemon. No `--type`: that filter
+ * covers the whole session and drops every other event it subscribes to. Never fails the create.
+ */
+async function autoSubscribe(ctx: VerbContext, deps: AskDeps, issue: string): Promise<void> {
+  if (!SESSION_ENVS.some((name) => (readEnv(ctx.env, name) ?? "").trim() !== "")) return;
+  const run = deps.eris ?? ((argv: readonly string[]) => runErisVerb(argv, { env: ctx.env, timeoutMs: BUS_TIMEOUT_MS, cwd: cwdOf(deps) }));
+  const subscribe = ["bus", "subscribe", "--from-now", `linear:issue:${issue}`];
+  const failed = async (argv: readonly string[]): Promise<string | null> => {
+    const r = await run(argv);
+    if (r.kind === "ok") return null;
+    return /^slug: ([a-z0-9-]+)$/m.exec("stderr" in r ? r.stderr.toString() : "")?.[1] ?? r.kind;
+  };
+  const why = (await failed(["bus", "status"])) ?? (await failed(subscribe));
+  if (why === null) return;
+  const key = (readEnv(ctx.env, "OPENCODE_SESSION_ID") ?? "").trim() !== "" ? [...subscribe.slice(0, 3), '--session-key "$OPENCODE_SESSION_ID"', ...subscribe.slice(3)] : subscribe;
+  warn(`this session will not wake on the ask (${why}): run 'eris bus run --detach', then 'eris ${key.join(" ")}'`, ctx.stderr);
+}
+
 async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaults: AskDefaults): Promise<number> {
   const a = readVerbArgs("ask", args, ctx, { help: CREATE_HELP });
   if (a === null) return 0;
   const f = a.flags;
   const [question = ""] = a.pos;
   const layer = liveLayer(ctx, deps);
+  let createdOn: string | undefined;
   const actor = await defaults.resolveActor(ctx, { flag: f["--actor"], cwd: cwdOf(deps) });
   const verb = HeraCli.verb({
     name: "eris ask",
@@ -299,6 +352,7 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaul
             session: { key: sessionKey, budget: effAsk.session_budget },
           }),
         );
+        createdOn = created.binds.issue;
         hctx.stdout(`${created.id}\n`);
         if ((created.duplicates ?? 0) > 0) {
           ok(`joined open ask ${created.id} on ${created.binds.issue} (+${created.duplicates})`, ctx.stderr);
@@ -310,7 +364,7 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaul
   const options = (f["--option"] ?? []).map(optionOf);
   const rawPr = f["--pr"];
   const repo = rawPr === undefined ? undefined : await originRepo(deps, ctx);
-  return verb.run(
+  const code = await verb.run(
     {
       question,
       options,
@@ -329,6 +383,8 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaul
     },
     heraCtx(ctx, deps.cwd),
   );
+  if (createdOn !== undefined) await autoSubscribe(ctx, deps, createdOn);
+  return code;
 }
 
 async function runWait(args: string[], ctx: VerbContext, deps: AskDeps): Promise<number> {
@@ -338,6 +394,8 @@ async function runWait(args: string[], ctx: VerbContext, deps: AskDeps): Promise
   const layer = liveLayer(ctx, deps);
   const pollMs = deps.pollMs ?? POLL_MS;
   const now = deps.now ?? (() => new Date());
+  // Exit 4 is outside `ErisError`'s codes, so the handler hands the held ask out and the block is written here.
+  let held: Ask | undefined;
   const verb = HeraCli.verb({
     name: "eris ask wait",
     slug: "ask-usage",
@@ -365,6 +423,11 @@ async function runWait(args: string[], ctx: VerbContext, deps: AskDeps): Promise
             ok(`ask ${cur.id} answered${label !== undefined ? ` "${label}"` : ""} by ${cur.answer?.by ?? "?"} via ${cur.answer?.via ?? "?"}`, ctx.stderr);
             return;
           }
+          if (cur.state === "held") {
+            held = cur;
+            if (cur.hold?.reason !== undefined) hctx.stdout(`${cur.hold.reason}\n`);
+            return;
+          }
           if (cur.state !== "open") return yield* askClosed(cur.id, cur.state);
           if (deadline !== null && now().getTime() >= deadline) {
             return yield* ErisError.timeout("ask-wait-timeout", {
@@ -377,7 +440,35 @@ async function runWait(args: string[], ctx: VerbContext, deps: AskDeps): Promise
         }
       })(),
   });
-  return verb.run({ id, ...(a.flags["--timeout"] !== undefined ? { timeout: a.flags["--timeout"] } : {}) }, heraCtx(ctx, deps.cwd));
+  const code = await verb.run({ id, ...(a.flags["--timeout"] !== undefined ? { timeout: a.flags["--timeout"] } : {}) }, heraCtx(ctx, deps.cwd));
+  if (held === undefined) return code;
+  const block = askHeld(held.id, held.hold ?? null);
+  ctx.stderr.write(renderFailureBlock({ ...block, what: sanitizeDisplay(block.what) }, ctx.erisDir));
+  return 4;
+}
+
+async function runShow(args: string[], ctx: VerbContext, deps: AskDeps): Promise<number> {
+  const a = readVerbArgs("ask show", args, ctx, { help: SHOW_HELP });
+  if (a === null) return 0;
+  const [id = ""] = a.pos;
+  const layer = liveLayer(ctx, deps);
+  const verb = HeraCli.verb({
+    name: "eris ask show",
+    slug: "ask-usage",
+    args: Schema.Struct({ id: nonBlank("<id>") }),
+    layer,
+    handler: (args, hctx) =>
+      fn("AskCli.show")(function* () {
+        const asks = yield* AsksAdapter.current;
+        const ask = yield* edge(asks.get(args.id));
+        if (hctx.isJson) {
+          hctx.stdout(`${JSON.stringify(ask)}\n`);
+          return;
+        }
+        for (const line of showLines(ask)) hctx.stdout(`${line}\n`);
+      })(),
+  });
+  return verb.run({ id }, heraCtx(ctx, deps.cwd));
 }
 
 async function runList(args: string[], ctx: VerbContext, deps: AskDeps): Promise<number> {
@@ -452,7 +543,7 @@ export async function runAsk(args: string[], ctx: VerbContext, defaults: AskDefa
   const g = groupArgs("ask", args);
   switch (g.kind) {
     case "sub":
-      return (g.sub === "wait" ? runWait : g.sub === "list" ? runList : g.sub === "stats" ? runStats : runWithdraw)(g.rest, ctx, deps);
+      return (g.sub === "wait" ? runWait : g.sub === "show" ? runShow : g.sub === "list" ? runList : g.sub === "stats" ? runStats : runWithdraw)(g.rest, ctx, deps);
     case "bare":
       // `eris ask ""` is a blank question (refused at decode), not the usage page.
       if (args.length > 0) return runCreate(args, ctx, deps, defaults);

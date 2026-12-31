@@ -59,6 +59,9 @@
  * - A session has one owner. A `session_attach` from another socket acting for the same member takes
  * it over, and the previous owner gets `session_handover`: it stops acting for the session and does
  * not attach it again unless its user brings the session back.
+ * - A `publish` with `ack: true` is answered by `published` or by `error` naming its id. Without `ack`
+ * success is silent, so a client that cannot decode `published` never receives it. A hub that does
+ * not know `ack` refuses the frame as `bad_frame`.
  * - New frames are appended to the unions: a reader may index `BusServerFrameV3.members`.
  */
 
@@ -131,6 +134,9 @@ export const BUS_LEASE_ID_HEADER = "x-bus-lease-id";
 export const BUS_SERVICE_TOKEN_HEADER = "x-bus-service-token";
 /** Set to `1` on a forwarded upgrade the gateway admitted with `ephemeral=1`; absent otherwise. */
 export const BUS_EPHEMERAL_HEADER = "x-bus-ephemeral";
+/** Set to `1` on a forwarded upgrade whose member's token `verify` admits at `bus:write`; absent
+ * otherwise, and the hub then refuses that socket's `publish` frames `scope_denied`. */
+export const BUS_WRITE_HEADER = "x-bus-write";
 
 /** The largest client frame, in UTF-8 bytes. An ack is about thirty. */
 export const BUS_FRAME_MAX_BYTES = 1024;
@@ -258,6 +264,8 @@ const PublishFrame = Schema.Struct({
   session: Schema.optionalKey(BusSessionId),
   message: BusChannelMessage,
   active_within_seconds: Schema.optionalKey(BusActiveWithinSeconds),
+  /** Ask the hub to confirm an admitted publish with a `published` frame. */
+  ack: Schema.optionalKey(Schema.Literal(true)),
 });
 const ChannelAckFrame = Schema.Struct({
   t: Schema.Literal("channel_ack"),
@@ -352,6 +360,7 @@ const RosterEntry = Schema.Struct({
   attached_at: Timestamp,
   last_active_at: Schema.optionalKey(Timestamp),
 });
+export type BusRosterSession = typeof RosterEntry.Type;
 const RosterFrame = Schema.Struct({
   t: Schema.Literal("roster"),
   sessions: Schema.Array(RosterEntry).check(Schema.isMaxLength(BUS_ROSTER_MAX)),
@@ -376,6 +385,15 @@ const SessionHandoverFrame = Schema.Struct({
   new_owner_machine: BusMachineId,
 });
 
+/** The answer to a `publish` that set `ack`: its position in the channel log and how many sessions
+ * took it, both 0 for a repeat `(sender, id)`. */
+const PublishedFrame = Schema.Struct({
+  t: Schema.Literal("published"),
+  id: BusPublishId,
+  c_seq: Schema.Union([Seq, Schema.Literal(0)]),
+  delivered: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+
 /** Every `bus-wire@3` server frame: the `@2` frames, an error with the widened codes, and the channel frames. */
 export const BusServerFrameV3 = Schema.Union([
   HelloFrame,
@@ -387,6 +405,7 @@ export const BusServerFrameV3 = Schema.Union([
   RosterFrame,
   SessionEventFrame,
   SessionHandoverFrame,
+  PublishedFrame,
 ]);
 export type BusServerFrameV3 = typeof BusServerFrameV3.Type;
 

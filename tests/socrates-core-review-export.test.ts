@@ -173,4 +173,70 @@ describe("public-repo mode", () => {
     expect(emptyPub.section).toContain("### Load-bearing decisions\n\n(none)\n");
     expect(reviewCriteria({ canon: [privateCanonEntry], decisions: [] }, { public: true })).toEqual([]);
   });
+
+  // admits: algorithmic: regex boundary matching across alphanumeric single- and multi-segment entry prefixes and multi-segment rule IDs cannot be verified by tsc or ast-grep; fails when \b matches after '-' and leaves a trailing prefix stub (such as backticked or bracketed project key + '-') or skips 3+-digit prefixed IDs.
+  it("scrubs alphanumeric single- and multi-segment entry and rule prefixes without leaving trailing stubs", async () => {
+    const reg = (prefix: string, kind: string, num: string) => `${prefix}-${kind}${num}`;
+    const sv1First = reg("SV1", "D", "1");
+    const sv1Second = reg("SV1", "D", "2");
+    const sv1Hundred = reg("SV1", "D", "100");
+    const singleChar = reg("A", "D", "1");
+    const longPrefix = reg("SOCRATES", "D", "12");
+    const multiSegReg = reg("V2-API", "R", "14");
+    const findingSuffix = reg("S2B", "F", "7q");
+    const milestoneZero = reg("X9", "M", "03");
+    const multiSegRule = ["SV1", "AUTHZ", "1"].join("-");
+
+    // Backticked, bracketed, bare, 1-char, long, multi-segment, and 3+-digit prefixes scrub with zero stub.
+    expect(scrubReviewText(`\`${sv1Second}\` Team-homed Epics report on the Epic`)).toBe("Team-homed Epics report on the Epic");
+    expect(scrubReviewText(`[${sv1Second}] Team-homed Epics report on the Epic`)).toBe("Team-homed Epics report on the Epic");
+    expect(scrubReviewText(`\`${sv1First}\` Canon decisions keep \`CANON-D<n>\` IDs`)).toBe("Canon decisions keep `CANON-D<n>` IDs");
+    expect(scrubReviewText(`\`${sv1Hundred}\` High-water entry number`)).toBe("High-water entry number");
+    expect(scrubReviewText(`\`${singleChar}\` Single-letter project prefix`)).toBe("Single-letter project prefix");
+    expect(scrubReviewText(`\`${longPrefix}\` Long project prefix`)).toBe("Long project prefix");
+    expect(scrubReviewText(`\`${multiSegReg}\` Multi-segment register entry`)).toBe("Multi-segment register entry");
+    expect(scrubReviewText(`\`${findingSuffix}\` Letter-suffixed finding`)).toBe("Letter-suffixed finding");
+    expect(scrubReviewText(`${milestoneZero}: Zero-padded milestone`)).toBe("Zero-padded milestone");
+    expect(scrubReviewText(`Follow the rule (${multiSegReg}, ${findingSuffix}, ${milestoneZero}).`)).toBe("Follow the rule.");
+    expect(scrubReviewText(`\`${multiSegRule}\` Multi-segment alphanumeric rule`)).toBe("Multi-segment alphanumeric rule");
+    expect(scrubReviewText(`${multiSegRule}: Multi-segment bare rule`)).toBe("Multi-segment bare rule");
+
+    // End-to-end compileReviewSection + reviewCriteria over realistic Living Doc markdown with alphanumeric IDs.
+    const doc = [
+      "## Current",
+      "",
+      `- \`${sv1Second}\` Team-homed Epics report on the Epic`,
+      `  - Refuses project reroutes (see \`${sv1First}\` and \`${multiSegRule}\`).`,
+      "  - superseded-by: -",
+      `- \`${sv1First}\` Canon decisions file with \`CANON-D<n>\` IDs`,
+      `  - Appends with \`CANON-D<n>\` IDs instead of \`${sv1Hundred}\` or \`${longPrefix}\`.`,
+      "  - superseded-by: -",
+    ].join("\n");
+    const parsed = activeEntries(doc)!;
+    const pub = compileReviewSection({ canon: [], decisions: parsed }, { public: true });
+    expect(pub.section).toContain("- **Team-homed Epics report on the Epic**\n");
+    expect(pub.section).toContain("- **Canon decisions file with `CANON-D<n>` IDs**\n");
+    expect(pub.section).not.toContain("SV1-");
+    expect(pub.section).not.toContain("SOCRATES-");
+    expect(pub.section).not.toContain(sv1First);
+    expect(pub.section).not.toContain(sv1Second);
+    expect(pub.section).not.toContain(sv1Hundred);
+    expect(pub.section).not.toContain(multiSegRule);
+
+    const { scan } = await import("../scripts/scrub-check");
+    expect(scan("REVIEW.md", pub.section)).toEqual([]);
+    const criteria = reviewCriteria({ canon: [], decisions: parsed }, { public: true });
+    expect(criteria).toHaveLength(1);
+    expect(criteria[0]!.instructions).not.toContain("SV1-");
+    expect(scan("REVIEW.md", criteria[0]!.instructions)).toEqual([]);
+  });
+
+  // admits: algorithmic: overly broad alphanumeric prefix or kind regexes silently corrupt public standards, regex character classes, range tokens, and placeholder templates in review prose; runtime regex precision is invisible to static checkers.
+  it("preserves public standards, character classes, ranges, and placeholder templates while scrubbing alphanumeric entry IDs", () => {
+    const sv1Id = ["SV1", ["D", "2"].join("")].join("-");
+    const prose = `\`${sv1Id}\` Validate UTF-8, SHA-256, SHA3-256, RFC-7807, ISO-8601, [A-Z0-9], U0-U3, P0-P3, TLS1-2, and \`CANON-D<n>\`.`;
+    expect(scrubReviewText(prose)).toBe(
+      "Validate UTF-8, SHA-256, SHA3-256, RFC-7807, ISO-8601, [A-Z0-9], U0-U3, P0-P3, TLS1-2, and `CANON-D<n>`.",
+    );
+  });
 });

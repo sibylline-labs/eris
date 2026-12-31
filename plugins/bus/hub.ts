@@ -176,6 +176,9 @@ export interface HubHandlers {
   readonly onError?: (code: BusWireV3ErrorCode, ref?: string) => void;
   readonly onChannelEvent?: (frame: ChannelEventFrame) => void;
   readonly onRoster?: (frame: RosterFrame) => void;
+  readonly onPublished?: (frame: PublishedFrame) => void;
+  /** The current socket is gone (closed, silent past the liveness bound, or released); may run twice for one socket. */
+  readonly onDisconnect?: () => void;
   readonly onSessionEvent?: (frame: SessionEventFrame) => void;
   readonly onSessionHandover?: (frame: SessionHandoverFrame) => void;
 }
@@ -186,6 +189,8 @@ export type ChannelEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "ch
 export type SessionEventFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_event" }>, "t">;
 /** A `session_handover` frame without its tag. */
 export type SessionHandoverFrame = Omit<Extract<BusServerFrameV3, { readonly t: "session_handover" }>, "t">;
+/** A `published` frame without its tag. */
+export type PublishedFrame = Omit<Extract<BusServerFrameV3, { readonly t: "published" }>, "t">;
 /** A `roster` frame without its tag. */
 export type RosterFrame = Omit<Extract<BusServerFrameV3, { readonly t: "roster" }>, "t">;
 
@@ -375,6 +380,11 @@ export function connectHub(options: ConnectHubOptions): HubLink {
         options.onChannelEvent?.(rest);
         return;
       }
+      case "published": {
+        const { t: _t, ...rest } = frame;
+        options.onPublished?.(rest);
+        return;
+      }
       case "roster": {
         const { t: _t, ...rest } = frame;
         options.onRoster?.(rest);
@@ -422,6 +432,7 @@ export function connectHub(options: ConnectHubOptions): HubLink {
         clearTimeout(livenessTimer);
         livenessTimer = null;
       }
+      options.onDisconnect?.();
     };
     clearSocketTimers = stopTimers;
 

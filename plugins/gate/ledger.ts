@@ -286,7 +286,7 @@ export interface AnnounceInput {
   readonly surfaces: ReadonlyArray<AnnouncedSurface>;
   /** Additional surfaces with ledgers (e.g. reach-only or governed surfaces) whose locks must be re-read before writing and before returning `recorded`, without spending their budget. */
   readonly lockSurfaces?: ReadonlyArray<LockCheckSurface> | undefined;
-  /** Every bar gate that passed, with the latest receipt that passed it. */
+  /** Every bar gate that passed, with the latest receipt that passed it, and each earlier review it carried. */
   readonly bar: ReadonlyArray<{ readonly gate: string; readonly id: string | undefined; readonly receipt: GateReceipt | undefined }>;
   readonly posture: string;
   /** The PR's registry, the artifact every announcement binds. */

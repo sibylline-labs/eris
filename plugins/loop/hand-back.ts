@@ -5,7 +5,8 @@
  *
  * Invariants:
  *  - the body is refused before anything is sent: blank, over `HAND_BACK_MAX` characters, or holding a
- *    secret the outbound scan matches (`loop-secret-detected`, the same scan `gate record` runs);
+ *    secret the outbound scan matches, a build's own rules (`LoopDefaults.extraSecretRules`) included
+ *    (`loop-secret-detected`, the same scan `gate record` runs); a scan that throws refuses it too;
  *  - a release that answered (released or not) drops the ledger entry while it still names the claim,
  *    in whichever ledger directory holds it;
  *    a stale claim (`superseded`, `not_claimed`) or a failed release falls back to the comment;
@@ -42,6 +43,15 @@ export interface HandBackResult {
   readonly failed: ReadonlyArray<string>;
 }
 
+/** The secret rules that match `body`, once each. A scan that cannot run stops the verb, quoting neither the body nor the error. */
+function secretRulesIn(run: Run, body: string): string[] {
+  try {
+    return [...new Set(scanStrings(body, "", run.defaults.extraSecretRules).map((h) => h.rule))];
+  } catch {
+    return stop(block("loop-secret-detected", "the secret scan could not run, so the hand-back was not checked; nothing was sent", "Fix the extra secret rules this eris build supplies, or update eris, and re-run; this check cannot be overridden.", 2));
+  }
+}
+
 /** Post the hand-back; the receipt lines and the targets that got nothing. */
 export async function handBack(run: Run, input: HandBackInput): Promise<HandBackResult> {
   if (input.issue === undefined) usage("hand-back requires <ISSUE>");
@@ -55,7 +65,7 @@ export async function handBack(run: Run, input: HandBackInput): Promise<HandBack
   if (body.trim() === "") usage("hand-back reads the hand-back on stdin, and stdin was empty", "Pipe the hand-back body on stdin: eris loop hand-back <ISSUE> < <file>.");
   const chars = [...body].length;
   if (chars > HAND_BACK_MAX) usage(`the hand-back is ${chars} characters; the tracker takes at most ${HAND_BACK_MAX}`, "Shorten the hand-back and re-run.");
-  const leaked = [...new Set(scanStrings(body).map((h) => h.rule))];
+  const leaked = secretRulesIn(run, body);
   if (leaked.length > 0) {
     stop(block("loop-secret-detected", `the hand-back holds a secret (${leaked.join(", ")}); nothing was sent`, "Remove the secret from the hand-back and re-run; this check cannot be overridden.", 2));
   }

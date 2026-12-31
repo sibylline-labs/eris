@@ -14,6 +14,8 @@
  *        live pushes from that socket while `more`. A replay moves no cursor. `beforeReplay` runs
  *        first, so a push it makes reaches the socket ahead of the page, as on the real hub.
  *
+ * `POST /v1/bus/publish` records its body in `httpPublishes` and answers `httpAnswer`.
+ *
  * A lease connect (`authorization: Bearer obl_…`) is the sandbox door, written from the hub's
  * `apps/bus/src/tenant.ts` (the "lease socket" paragraph): the socket gets no `hello`, no cursor row,
  * no envelope push and no roster. It records every client frame in `leaseFrames`, remembers a
@@ -91,6 +93,10 @@ export interface BusHub {
   readonly replays: number[];
   /** Every ack seq received, refused ones included, in order. */
   readonly acks: number[];
+  /** Every `POST /v1/bus/publish` body, parsed, in order. */
+  readonly httpPublishes: Array<Record<string, unknown>>;
+  /** The answer to each of them; `200 { c_seq: 7, delivered: 1 }` until replaced. */
+  httpAnswer: () => Response;
   /** Every `bus-wire@3` channel frame a member socket sent (`session_attach`, `subscribe`, `channel_ack`, …), parsed, in order. */
   readonly memberFrames: Array<Record<string, unknown>>;
   /** The sessions the hub holds for `machine` (the only machine when omitted), sorted. */
@@ -225,6 +231,12 @@ export function startBusHub(): BusHub {
     port: 0,
     fetch(req, srv) {
       const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/v1/bus/publish") {
+        return req.json().then((body) => {
+          hub.httpPublishes.push(body as Record<string, unknown>);
+          return hub.httpAnswer();
+        });
+      }
       const machine = url.searchParams.get("machine");
       hub.upgrades.push({ path: url.pathname, authorization: req.headers.get("authorization"), machine });
       if (url.pathname !== "/v1/bus/connect" || machine === null) return new Response("not found", { status: 404 });
@@ -416,6 +428,8 @@ export function startBusHub(): BusHub {
     replays: [],
     acks: [],
     memberFrames: [],
+    httpPublishes: [],
+    httpAnswer: () => Response.json({ c_seq: 7, delivered: 1 }),
     leaseFrames: [],
     sendRawToLeases(text) {
       for (const ws of leaseLive) ws.send(text);

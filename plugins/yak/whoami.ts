@@ -15,13 +15,14 @@
  *     with the same slug and fix, and exits 1.
  */
 
-import { exitForSlug, readArgs, readYaksFileConfig, renderFailureBlock, resolveOrgBearer, tokenOrg, yaksConfigPath, type OrgSelection, type VerbContext } from "../../src/cli/plugin";
+import { exitForSlug, readArgs, readYaksFileConfig, renderFailureBlock, resolveOrgBearer, resolveOrgSelection, tokenOrg, yaksConfigPath, type OrgSelection, type VerbContext } from "../../src/cli/plugin";
 import plugin from "./index";
 
 export const WHOAMI_USAGE = `Usage: eris whoami
 
 Print the org this directory acts as and why (ERIS_ORG, a repo's eris.yaml
-repo.org, or this machine's default org), where its token comes from and the
+repo.org, or this machine's default org — plus repo.tracker_org when set for
+tracker and governance verbs), where its token comes from and the
 url it goes to, every org this machine is signed in to, and what the org
 itself reports for you: your role, its tier, its Linear connection and its
 entitlements. --output json prints that report as the server sent it. Never prints a token. Exits 1, with the fix, when the
@@ -37,7 +38,7 @@ export interface WhoamiDeps {
 
 function why(selection: OrgSelection): string {
   if (selection.source === "env") return "ERIS_ORG";
-  if (selection.source === "eris.yaml") return `repo.org in ${selection.path}`;
+  if (selection.source === "eris.yaml") return `${selection.field ?? "repo.org"} in ${selection.path}`;
   return "this machine's default org";
 }
 
@@ -76,6 +77,11 @@ export async function runWhoami(args: string[], ctx: VerbContext, deps: WhoamiDe
     ctx.stderr.write(renderFailureBlock({ slug: bearer.slug, what: bearer.reason, fix: bearer.fix }, ctx.erisDir));
     return exitForSlug(bearer.slug);
   }
+  const trackerSelection = await resolveOrgSelection(ctx.env, cwd, home, { surface: "tracker" });
+  if ("reason" in trackerSelection) {
+    ctx.stderr.write(renderFailureBlock({ slug: trackerSelection.slug, what: trackerSelection.reason, fix: trackerSelection.fix }, ctx.erisDir));
+    return exitForSlug(trackerSelection.slug);
+  }
   const b = bearer.value;
   const { readOrgMe } = await import("./yak-admin");
   const me = await readOrgMe(b.url, b.token, { ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}) });
@@ -93,9 +99,18 @@ export async function runWhoami(args: string[], ctx: VerbContext, deps: WhoamiDe
     ctx.stdout.write(`${JSON.stringify(me.value)}\n`);
     return 0;
   }
+  const trackerLine =
+    trackerSelection.value.source === "eris.yaml" &&
+    trackerSelection.value.field === "repo.tracker_org" &&
+    trackerSelection.value.org !== b.org
+      ? [
+          `tracker org: ${trackerSelection.value.org}${trackerSelection.value.org === defaultOrg ? " (default)" : ""}${signedIn.includes(trackerSelection.value.org) ? "" : " (not signed in)"} (repo.tracker_org in ${trackerSelection.value.path})`,
+        ]
+      : [];
   const lines = [
     `org: ${b.org ?? "unknown (the token carries no org id)"}${b.isDefault ? " (default)" : ""}`,
     `why: ${why(b.selection)}`,
+    ...trackerLine,
     `token: ${b.tokenSource === "env" ? "ERIS_YAKS_TOKEN" : tokenPath}`,
     `url: ${b.url}`,
     `signed in to: ${signedIn.length === 0 ? "no org with an id" : signedIn.map((o) => (o === defaultOrg ? `${o} (default)` : o)).join(", ")}`,

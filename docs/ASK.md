@@ -5,6 +5,9 @@ service instead of as prose in a session. The service delivers it to the operato
 connected it, and records the answer. The answer then reaches the asking session (`eris ask wait`) and the
 bound issue.
 
+The operator can also reject every option and **hold** the ask (with an optional reason): its state is `held`,
+its answer stays empty, and the asker parks its work.
+
 eris creates, reads and withdraws asks. There is no `eris ask answer`: a person answers where the service
 delivered the question, so an agent holding the same login can never answer its own ask.
 
@@ -60,6 +63,13 @@ A create is never retried. If it fails as `asks-store-unreachable`, it may still
 have landed: run `eris ask list --issue <KEY>` before asking again, so the
 operator is not asked twice.
 
+### Waking the asking session
+
+In a session (`ERIS_SESSION_ID`, `OPENCODE_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`), a create also runs
+`eris bus subscribe --from-now linear:issue:<KEY>` when a bus daemon is already running, so the session wakes
+when the ask changes. It never starts a daemon and never fails the create: otherwise a `WARN` on stderr names
+the commands to run. It adds no `--type` filter, which would apply to every subscription the session holds.
+
 ## wait
 
 ```bash
@@ -70,9 +80,19 @@ Blocks until the ask leaves `open`, reading the record every 5 s. Exit 0 prints
 the answer on stdout: the chosen option's id, or the free text (the label goes
 to stderr). A read that fails transiently (`asks-store-unreachable`,
 `asks-rate-limited`) is retried on the next poll, up to 12 in a row. A withdrawn
-ask exits 3 (`ask-closed`). `--timeout <n>s|<n>m|<n>h` stops waiting with exit
+ask exits 3 (`ask-closed`). A held ask exits 4 (`ask-held`), with the hold
+reason, if any, on stdout. `--timeout <n>s|<n>m|<n>h` stops waiting with exit
 124 (`ask-wait-timeout`); the ask stays open. Without `--timeout`, wait blocks
 until the ask closes.
+
+## show
+
+```bash
+eris ask show <id> [--output json]
+```
+
+One `key<TAB>value` line per fact: state, question, options, answer, and for a held ask who held it and
+`hold_reason`. `--output json` prints the `ask@1` record.
 
 ## list
 
@@ -94,7 +114,7 @@ One tab-separated row per ask, oldest first:
 eris ask withdraw <id> [--note <text>]
 ```
 
-Withdraws an open ask and prints its id. `--note` (at most 2000 characters) is
+Withdraws an open or held ask and prints its id (withdrawing releases a hold). `--note` (at most 2000 characters) is
 quoted in the withdrawal reply the service posts under the ask's question on its
 Linear issue, so an ask answered in chat still lands on the thread with the
 answer; without it the reply only names who withdrew. An ask already answered or
@@ -113,7 +133,7 @@ Reads `GET /v1/asks/metrics?since=<ISO>` (default `7d`, `<n>h` or `<n>d` up to
 and a `total` row:
 
 ```
-<issue|total>  <asked>  +<duplicates>  <open>  <answered>  <withdrawn>  <p50|->  <p90|->  <timeouts>
+<issue|total>  <asked>  +<duplicates>  <open>  <answered>  <withdrawn>  <p50|->  <p90|->  <timeouts>  <held>
 ```
 
 `--output json` prints the server's metrics body (`{ since, truncated, issues, totals }`).
@@ -124,6 +144,7 @@ and a `total` row:
 |---|---|
 | 0 | Done; for `wait`, answered |
 | 2 | `ask-usage`: the arguments were refused, nothing was sent |
+| 4 | `ask-held` (`wait`) |
 | 3 | `eris-login-required`, `login-url-refused`, `doctrine-policy-invalid`, `ask-not-found`, `ask-closed`, `ask-human-required`, `ask-budget-exceeded`, `asks-store-forbidden`, `asks-store-unreachable`, `asks-contract-mismatch`, `asks-rate-limited` |
 | 124 | `ask-wait-timeout` |
 

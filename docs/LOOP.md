@@ -54,8 +54,8 @@ this machine authors a loop:
 ## list
 
 `eris loop list` prints the slugs the org's tree carries, one per line, sorted. JSON:
-`{"loops": [...]}`. The org is the one the current directory acts as (`ERIS_ORG`, else `repo.org` in
-the nearest `eris.yaml`, else the default org).
+`{"loops": [...]}`. The org is the tracker org the current directory acts as (`ERIS_ORG`, else
+`repo.tracker_org` or `repo.org` in the nearest `eris.yaml`, else the default org).
 
 ## resolve
 
@@ -91,6 +91,8 @@ successor's entry survives its predecessor's late hand-back.
    supplied runtime offers no `attach` command), then a yak id resolved to its issue.
 3. Unless `--force`: refuse while a local loop session (legacy, Rex, or supplied runtime) on the
    issue is still at work. With `--unclaimed`, only a session of the same loop counts.
+   For the `adversarial-review` loop, with or without `--force`: refuse at the [review round
+   cap](#review-rounds).
    Then one `WARN` names each part of the [repo bootstrap](#repo-bootstrap) `--cwd` lacks, if any; the
    launch goes on.
 4. With `--force`: release this machine's prior claim on the issue (`aborted`).
@@ -115,6 +117,20 @@ successor's entry survives its predecessor's late hand-back.
 `--host` says which machine runs these steps, and `--runtime` which agent the session is; the two are
 independent. `--host local` is the default, `--host demeter` is a [cloud run](#cloud-runs), `--host auto`
 [picks a machine](#auto-placement), and any other label is [another host](#hosts).
+
+### Review rounds
+
+`eris loop launch adversarial-review` reads the issue's receipts first and refuses with
+[`gate-review-round-cap`](ERRORS.md#gate-review-round-cap) (exit 3) once they hold `max_rounds` `BLOCKING`
+`adversarial-review` receipts. `max_rounds` is the active posture's `policy.remediate.max_rounds`, or 2 when
+it sets none. The count restarts at a human clear: a passing `remediate` receipt with a direct-root
+`door:signoff` stamp for `door=remediate`, or a passing `door-signoff` stamped for `merge`, `deploy` or
+`effect`. In an org without Mandate, before its prose cutover, a human `--authorized` grant on either does the
+same. A passing review does not restart it. Receipts that cannot be listed or decoded refuse the launch. Once the issue
+holds a blocking review, the launch also reads the hosted policy, and pulls it first when this machine's copy is
+older; a hosted policy that cannot be read refuses too. The count is of recorded reviews, so launches that overlap below the cap can each start.
+
+With `--host <rex-host>` that host's eris applies the cap, as it runs every other step.
 
 ### Hosts
 
@@ -326,7 +342,9 @@ missing:
 | ratchet | a non-empty `ratchets:` list in `eris.yaml` ([GATE.md](GATE.md#ratchets)) |
 
 Only presence is read: whether a lint config turns on type-aware rules is not checked. The launch is
-never refused, since the loop that adds the missing parts is launched the same way.
+never refused, since the loop that adds the missing parts is launched the same way. A missing surface registry is
+held later instead: in a repo with a root manifest, `eris gate check` refuses a posture that turns `plan-review` off
+([GATE.md](GATE.md#reviews-a-posture-cannot-turn-off)).
 `eris tpm audit` reports the same list as `repo-bootstrap-incomplete` ([TPM.md](TPM.md#findings)).
 
 ## Rex
@@ -374,10 +392,12 @@ later verb (`open`, `status`, `resume`, `stop`, `reap`) addresses the block by t
 `-S <server>`, never by mutable label. When the Rex index is empty, no verb invokes `rex`.
 
 Because Rex's persistent `options.env` is stored with the terminal and is not for secrets, the child's
-scrubbed environment (plus any names `LoopDefaults.launchEnv` supplies) is written to an owner-only
+scrubbed environment (plus `ERIS_LOOP_REX_SESSION` set to the shared session label, and any names
+`LoopDefaults.launchEnv` supplies) is written to an owner-only
 file under `~/.eris/loop/rex/env/<random>.env`. The terminal starts `/bin/sh -c` with a wrapper that
 sources the file, removes it (`rm -f`), and `exec`s the command — never placing secrets in argv or
-Rex options, and explicitly `unset`ting scrubbed names so the Rex server's own environment cannot
+Rex options, and explicitly `unset`ting scrubbed names (including `ERIS_LOOP_REX_SESSION` on non-Rex
+children) so the Rex server's own environment cannot
 leak through. `REX_*`, `TERM*`, `COLORTERM`, `PWD`, `OLDPWD`, `SHLVL` and `_` are left to Rex.
 
 ## open (alias `attach`)
@@ -527,11 +547,15 @@ dir 0700, file 0600). The record ends when the host closes the session (`session
 - It removes each worktree of the repos (`--repo`, repeatable; default the clones in
   `~/.eris/clones.json` and every session's repo) that is a directory no process has its cwd in, no
   working loop runs in, `git status --porcelain` shows clean, has no open pull request, and is merged (a
-  closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main`).
+  closed or merged pull request on its branch, or `HEAD` an ancestor of `origin/main` or `main` whose
+  worktree gitdir metadata and `<git-dir>/eris/` entries are at least two hours old — so a freshly
+  created worktree with no pull request yet is kept as `kept_unmerged` until it ages out or a pull
+  request merges).
   Live interactive Claude Code sessions (`kind: "interactive"` in `claude agents --json`), registered
-  Workbench sessions, and unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
-  (`session_v2`, busy, suspended, or updated within seven days) protect their directories too,
-  counted in `kept_working_loop`.
+  Workbench sessions, unarchived OpenCode sessions in `~/.local/share/opencode/opencode.db`
+  (`session_v2`, busy, suspended, or updated within seven days), and any active claim still held in the
+  ledger (matching a worktree's repo-relative path, branch name, or `<git-dir>/eris/<ISSUE>`) protect
+  their worktrees too, counted in `kept_working_loop`.
   Removal is `git worktree remove` under a ten-minute deadline, never `--force`; a worktree whose
   directory is gone is pruned. A worktree whose status is only unstaged deletions (a removal an
   earlier deadline cut short; every file is still in `HEAD`) is treated as clean, and removal resumes
@@ -599,6 +623,7 @@ Report to: <KEY> — the hand-back command below also posts your hand-back on <K
 Caller: <name>                             (--caller)
 Model: <model>                             (--model)
 Host: demeter — you run in a cloud sandbox, ... push that branch with `git push origin HEAD` ... (--host demeter)
+Rex: this loop runs in window `<slug>-<ISSUE>` of the shared Rex session `<label>`. Do not run `rex session rename` ... (when launched in Rex)
 Repo: <--cwd> — this session starts in <root> (repo.session_root); do the issue's work in the repo.
 Stack on: #<n> <url> — branch from origin/<head>, open your PR with `gh pr create --base <head>`, ... (--stack-on)
 Context: <one line>                        (--context)
@@ -638,6 +663,7 @@ supplies none behaves exactly as this one.
 | `claimless` | Loop slugs that launch and resume as if `--unclaimed`: no claim, no status write, and only a session of the same loop counts in the live check. |
 | `scrubEnv` | Env names no loop child inherits, beside the built-in ones. An entry ending `*` drops every name it prefixes. It applies to every `claude` child and to the env a supplied runtime is handed. |
 | `launchEnv` | Names a launch or a resume adds to the session's env, told the issue, slug, cwd and runtime. They are added after the scrub, so a name `scrubEnv` drops from the launcher's env can still be set here for the child. Not called for a cloud run, which takes no environment. A failed outcome stops the verb with its failure block and releases the claim it reserved, before anything is spawned. |
+| `extraSecretRules` | Rules of the distribution's own, added to the built-in secret scan of a `hand-back` body: given the text, the ids of the rules that match. It can only refuse more: a match is [`loop-secret-detected`](ERRORS.md#loop-secret-detected), and so is a function that throws or answers no list. A rule id is printed, so it must not quote the text. |
 | `afterHandBack` | Runs once a hand-back reached every target. A failure prints a `WARN` line and the verb still exits 0. |
 
 With runtimes supplied, a `<ref>` resolves over the Claude jobs and every runtime's `find` together:
@@ -658,5 +684,5 @@ on a refusal. A supplied runtime refuses the same way. The runtime contract is e
 target (`loop-hand-back-failed`); `2` an operand was refused before anything was claimed or spawned
 (`loop-usage`, `loop-unknown`, `loop-host-unknown`, `loop-session-not-found`, `loop-session-ambiguous`,
 `yak-unresolved`); `3` a precondition (not signed in, the issue claimed by another loop, the org's policy
-tree edited, the claim ledger unwritable, a host that cannot be used). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
+tree edited, the claim ledger unwritable, a host that cannot be used, an issue at its review round cap). Every failure is the slugged block on stderr ([ERRORS.md](ERRORS.md)), with
 no payload on stdout.

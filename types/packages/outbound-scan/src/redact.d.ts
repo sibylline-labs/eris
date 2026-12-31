@@ -227,8 +227,22 @@
  * assignment inside it (`auth:token=…`, `?auth=ok&token=…`) is still found.
  * What ships under such a word-name: a digit-free value of up to 15
  * characters, or one of up to 7 with a digit (`session: hunter`,
- * `seed: 1234567`), and the first word of a mnemonic (`seed: abandon …`; the
- * unquoted value stops at whitespace, so the words after it shipped already).
+ * `seed: 1234567`).
+ *
+ * AUTHOR NAMES: `author`, `authored-by` and `authority`, alone or after `co-`, name
+ * a person or an issuer, so `AUTH` does not govern them (`isAuthor`). The
+ * exemption is the whole identifier: `MINT_AUTHORITY` holds a signing key, and
+ * `AUTHOR_KEY`, `authorized` and `Authorization` stay governed too. An assignment
+ * inside such a value is still redacted, and so is a value with text glued after
+ * a marker, which may be the tail of a secret.
+ *
+ * RECOVERY PHRASES: an unquoted value ends at whitespace, so it is one word of a
+ * wallet's 12 to 24. After a name holding MNEMONIC or SEED, `phraseRanges` takes
+ * a run of 12 or more words of 3 to 8 letters as one value, the shape of every
+ * word in the English BIP39 list. It has no upper bound (LONG RUNS). It is a
+ * scan of its own, joined to the others' ranges, so it can only hide more. What
+ * keeps prose out: a shorter or longer word, any punctuation and a blank line
+ * end the run, and so do `the`, `and` and `for`, which the list does not hold.
  *
  * CODE SPANS AND PLACEHOLDERS: reports are Markdown, and an unquoted value, an
  * `auth-header` credential and a `conn-string` host all run to whitespace, so

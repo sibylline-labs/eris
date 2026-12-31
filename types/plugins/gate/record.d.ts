@@ -6,7 +6,8 @@
  *  - Every evidence file is read and checked before the first upload, so a bad flag sends nothing.
  *  - Inline evidence (text, files, a review report and its body) passes the secret scan before
  *    anything is uploaded or posted; a hit refuses the whole receipt, naming the flag and the rule ids,
- *    never the text.
+ *    never the text. A build's own rules (`WriteRun.extraSecretRules`) run beside the built-in ones wherever
+ *    this file scans, and a scan that throws refuses the receipt too.
  *  - An upload the store recorded with other bytes posts no receipt.
  *  - A PASS/AMENDED receipt carries a gzip copy of its artifact (check re-hashes it once the file is
  *    gone), unless the bytes are not UTF-8 text, the secret scan matches, or it encodes past the cap:
@@ -14,10 +15,13 @@
  *  - `skipGate` is the only writer of SKIPPED. A doctrine-shaped grant holds only as
  *    `doctrine:<posture>` that `--doctrine` bears out; a repo-shaped one only as `repo:no-eris-yaml` on
  *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
+ *  - A passing `understand-scope` over more registered surfaces than one change may cross is refused
+ *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type ExtraSecretRules } from "../../packages/outbound-scan/src/index";
 import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
@@ -33,6 +37,8 @@ export interface WriteRun {
     readonly pulled?: PulledTree | null | undefined;
     /** Told, on stderr, of a step still running after `SLOW_STEP_MS`, so a slow record names what it waits on. */
     readonly progress?: ((line: string) => void) | undefined;
+    /** The build's own secret rules (`GateDefaults.extraSecretRules`), run beside the built-in ones. */
+    readonly extraSecretRules?: ExtraSecretRules | undefined;
 }
 /** How long a step runs before it is named on stderr. */
 export declare const SLOW_STEP_MS = 5000;
@@ -57,7 +63,7 @@ export declare function readReviewReportFile(cwd: string, path: string): ParsedG
 export declare function refuseSecretFlags(flags: {
     readonly "--authorized"?: string | undefined;
     readonly "--reason"?: string | undefined;
-}): void;
+}, extra?: ExtraSecretRules): void;
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
 export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
 export interface KnownActorsOptions {
@@ -107,6 +113,8 @@ export interface RecordInput {
     readonly authorized?: string | undefined;
     readonly reason?: string | undefined;
     readonly evidence: ReadonlyArray<EvidenceInput>;
+    /** The ref an `understand-scope` receipt's crossed surfaces are measured from (`origin/main` when absent). */
+    readonly base?: string | undefined;
     /** Pre-parsed `--review-report` files already validated by `resolveMandateRecord` (eliminates TOCTOU). */
     readonly parsedReports?: ReadonlyMap<string, ParsedGateReviewReport> | undefined;
     readonly actor: string;

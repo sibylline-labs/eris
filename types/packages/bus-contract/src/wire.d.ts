@@ -59,6 +59,9 @@
  * - A session has one owner. A `session_attach` from another socket acting for the same member takes
  * it over, and the previous owner gets `session_handover`: it stops acting for the session and does
  * not attach it again unless its user brings the session back.
+ * - A `publish` with `ack: true` is answered by `published` or by `error` naming its id. Without `ack`
+ * success is silent, so a client that cannot decode `published` never receives it. A hub that does
+ * not know `ack` refuses the frame as `bad_frame`.
  * - New frames are appended to the unions: a reader may index `BusServerFrameV3.members`.
  */
 import * as Schema from "effect/Schema";
@@ -112,6 +115,9 @@ export declare const BUS_LEASE_ID_HEADER = "x-bus-lease-id";
 export declare const BUS_SERVICE_TOKEN_HEADER = "x-bus-service-token";
 /** Set to `1` on a forwarded upgrade the gateway admitted with `ephemeral=1`; absent otherwise. */
 export declare const BUS_EPHEMERAL_HEADER = "x-bus-ephemeral";
+/** Set to `1` on a forwarded upgrade whose member's token `verify` admits at `bus:write`; absent
+ * otherwise, and the hub then refuses that socket's `publish` frames `scope_denied`. */
+export declare const BUS_WRITE_HEADER = "x-bus-write";
 /** The largest client frame, in UTF-8 bytes. An ack is about thirty. */
 export declare const BUS_FRAME_MAX_BYTES = 1024;
 /** The most sockets one org's object holds at once. */
@@ -158,7 +164,7 @@ export declare const BusServerFrame: Schema.Union<readonly [Schema.Struct<{
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
         readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
-        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
+        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "held" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
         readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -265,6 +271,8 @@ export declare const BusChannelClientFrame: Schema.Union<readonly [Schema.Struct
         readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
     }>;
     readonly active_within_seconds: Schema.optionalKey<Schema.Number>;
+    /** Ask the hub to confirm an admitted publish with a `published` frame. */
+    readonly ack: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly t: Schema.Literal<"channel_ack">;
     readonly session: Schema.String;
@@ -325,6 +333,8 @@ export declare const BusClientFrameV3: Schema.Union<readonly [Schema.Struct<{
         readonly reply_to: Schema.withDecodingDefaultKey<Schema.optionalKey<Schema.NullOr<Schema.String>>, never>;
     }>;
     readonly active_within_seconds: Schema.optionalKey<Schema.Number>;
+    /** Ask the hub to confirm an admitted publish with a `published` frame. */
+    readonly ack: Schema.optionalKey<Schema.Literal<true>>;
 }>, Schema.Struct<{
     readonly t: Schema.Literal<"channel_ack">;
     readonly session: Schema.String;
@@ -350,6 +360,20 @@ export type BusClientFrameV3 = typeof BusClientFrameV3.Type;
  * `session_unknown` for a frame naming a session this socket has not attached. */
 export declare const BUS_WIRE_V3_ERROR_CODES: readonly ["bad_frame", "ack_beyond_head", "scope_denied", "wake_forbidden", "secret_in_payload", "payload_too_large", "rate_limited", "session_unknown"];
 export type BusWireV3ErrorCode = (typeof BUS_WIRE_V3_ERROR_CODES)[number];
+/** One live session, as `eris bus roster` shows it. */
+declare const RosterEntry: Schema.Struct<{
+    readonly session: Schema.String;
+    readonly runtime: Schema.Literals<readonly ["claude-code", "opencode", "sdk"]>;
+    readonly agent: Schema.optionalKey<Schema.String>;
+    readonly repo: Schema.optionalKey<Schema.String>;
+    readonly issue: Schema.optionalKey<Schema.String>;
+    readonly lane: Schema.optionalKey<Schema.String>;
+    readonly caller_session: Schema.NullOr<Schema.String>;
+    readonly state: Schema.Literals<readonly ["busy", "idle", "wedged"]>;
+    readonly attached_at: Schema.String;
+    readonly last_active_at: Schema.optionalKey<Schema.String>;
+}>;
+export type BusRosterSession = typeof RosterEntry.Type;
 /** Every `bus-wire@3` server frame: the `@2` frames, an error with the widened codes, and the channel frames. */
 export declare const BusServerFrameV3: Schema.Union<readonly [Schema.Struct<{
     readonly t: Schema.Literal<"hello">;
@@ -362,7 +386,7 @@ export declare const BusServerFrameV3: Schema.Union<readonly [Schema.Struct<{
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
         readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
-        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
+        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "held" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
         readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -462,7 +486,7 @@ export declare const BusServerFrameV3: Schema.Union<readonly [Schema.Struct<{
     readonly envelope: Schema.Struct<{
         readonly envelope: Schema.Literal<"bus-envelope@1">;
         readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
-        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
+        readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "held" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
         readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
         readonly actor: Schema.String;
         readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;
@@ -519,6 +543,11 @@ export declare const BusServerFrameV3: Schema.Union<readonly [Schema.Struct<{
     readonly t: Schema.Literal<"session_handover">;
     readonly session: Schema.String;
     readonly new_owner_machine: Schema.String;
+}>, Schema.Struct<{
+    readonly t: Schema.Literal<"published">;
+    readonly id: Schema.String;
+    readonly c_seq: Schema.Union<readonly [Schema.Number, Schema.Literal<0>]>;
+    readonly delivered: Schema.Number;
 }>]>;
 export type BusServerFrameV3 = typeof BusServerFrameV3.Type;
 /** Decode a client frame, refusing any key the schema does not declare. Synchronous, so it runs
@@ -529,3 +558,4 @@ export declare function decodeBusClientFrame(raw: unknown): Result.Result<BusCli
 export declare function decodeBusClientFrameV3(raw: unknown): Result.Result<BusClientFrameV3, HeraSchemaError>;
 /** Decode a `bus-wire@3` server frame strictly: what a `@3` client runs on every hub frame. */
 export declare function decodeBusServerFrameV3(raw: unknown): Result.Result<BusServerFrameV3, HeraSchemaError>;
+export {};

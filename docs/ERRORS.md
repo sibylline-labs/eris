@@ -29,7 +29,7 @@ the slot/path being resolved — never secret contents.
 Exit codes: `1` = hard failure (a failure block or a `die`). `2` = idempotent
 no-op where a command documents one (or a locally rejected argument in plugins that distinguish
 usage errors). `3` = precondition, refusal, or failed check (for example `eris-login-required` or
-`gate-check-failed`). `124` = wait timeout (`eris ask wait --timeout`,
+`gate-check-failed`). `4` = the ask is held (`eris ask wait`). `124` = wait timeout (`eris ask wait --timeout`,
 `eris mandate request --wait --timeout`).
 The full stream + exit-code contract is
 [OUTPUT-CONTRACT.md §1](OUTPUT-CONTRACT.md#1-the-stream-split).
@@ -1061,22 +1061,23 @@ to the org you expected, then run `eris login --org <id>` again. Exit 1.
 
 ### org-not-signed-in
 
-This directory selects an org (`ERIS_ORG`, or `repo.org` in the nearest
-`eris.yaml` that names one), but `~/.eris/yaks.json` holds no token for it.
-Nothing was sent: the default org's token is never used in its place. Fix:
-run `eris login`, and approve the code while the browser is signed in to that
-org. `eris whoami` shows which org is selected and why.
+This directory selects an org (`ERIS_ORG`, or `repo.tracker_org` / `repo.org` in
+the nearest `eris.yaml` that names one), but `~/.eris/yaks.json` holds no token
+for it. Nothing was sent: the default org's token is never used in its place.
+Fix: run `eris login`, and approve the code while the browser is signed in to
+that org. `eris whoami` shows which org is selected and why.
 
 ### org-selector-invalid
 
 The org this directory acts as cannot be determined, so nothing was sent.
-Either `ERIS_ORG`, or `repo.org` in an `eris.config.ts` or `eris.yaml`, is not an org id (26
-uppercase Crockford base32 characters, the id `eris whoami` prints), or a
-manifest between this directory and the checkout root cannot be read or
-parsed, or one directory holds both files, or a `.git` on that walk cannot be inspected (so whether the checkout
-root was reached is unknown). A broken manifest might be the one that selects an
-org, so it is never skipped. Fix: correct the id or the manifest, make the named
-`.git` readable, or remove the selector.
+Either `ERIS_ORG`, `repo.org`, or `repo.tracker_org` in an `eris.config.ts` or
+`eris.yaml`, is not an org id (26 uppercase Crockford base32 characters, the id
+`eris whoami` prints), or a manifest between this directory and the checkout
+root cannot be read or parsed, or one directory holds both files, or a `.git` on
+that walk cannot be inspected (so whether the checkout root was reached is
+unknown). A broken manifest might be the one that selects an org, so it is never
+skipped. Fix: correct the id or the manifest, make the named `.git` readable,
+or remove the selector.
 
 ### org-token-mismatch
 
@@ -1088,9 +1089,11 @@ for the selected org is used, or set it to a token for that org.
 ### socrates-unknown-verb
 
 `eris socrates` was given a command it does not have. Fix: use `classify`,
-`consult`, `discover`, `policy`, `resolve`, `settings`, `status` or `submit`, or
-run `eris socrates --help`. For `eris socrates settings`, use `policy`,
-`enrolment`, `health`, `usage`, `canon` or `team`.
+`consult`, `discover`, `dream`, `enrol`, `evidence`, `export-review`,
+`harmonize`, `policy`, `resolve`, `revert`, `scope`, `settings`, `status` or
+`submit`, or run `eris socrates --help`. For `eris socrates settings`, use
+`policy`, `harmonize`, `enrolment`, `projects`, `assets`, `health`, `usage`,
+`detail`, `canon`, `team` or `teams`.
 
 ### socrates-flag-required
 
@@ -1110,6 +1113,12 @@ comment prints the command. `eris socrates settings assets` raises it when the
 project is missing, when a value does not fit its flag or a list is over 50
 entries (the `ERROR` line names the flag), and, with no list flag, when no
 active project or more than one has that name; nothing was written.
+`eris socrates settings harmonize` raises it when an `on|off` toggle or
+`--veto-hours` (`1`–`168`) is invalid; `eris socrates harmonize` raises it when
+`--epic` is combined with `--limit`, `--limit` is outside `1`–`50`, or `--epic`
+is blank or over 128 characters; `eris socrates revert` raises it when neither
+or both of `--candidate` and `--entry` are passed, or `--reason` exceeds 500
+characters; nothing was sent.
 
 ### socrates-amend-invalid
 
@@ -1169,7 +1178,8 @@ matched the title, statement, source, project,
 `--override-reason`, the `--hypothesis` (named `hypothesis`), an evidence
 entry's content or provenance (named `evidence.<n>` and `evidence.<n>.provenance`),
 or a string in the request body just before it was sent (for `resolve`, the
-Epic; for `status`, `--candidate`).
+Epic; for `status`, `--candidate`; for `harmonize`, `--epic`; for `revert`,
+`--candidate`, `--entry` or `--reason`).
 The `ERROR` line names the field and the rule id, never the text. Nothing was
 sent. This check cannot be overridden: `--allow-redaction` does not reach it.
 Fix: remove the secret from the named field and run the command again.
@@ -1412,7 +1422,11 @@ command again. For `settings projects`, a 403 means only an org admin may list t
 the org's Linear connection must be restored first. For `settings teams`, a 404 means no enrolled project has
 that id (the `fix:` line names the command that lists the ids). For `settings assets`, a 403 means only an org
 admin may bind a project's assets, and a 404 that the project is not enrolled (the detail lists those that are)
-or that the server does not serve the route yet. For `scope`, a 404 means the latter. For `enrol` (and `settings enrolment <project>`) a 403 means
+or that the server does not serve the route yet. For `settings harmonize`, `harmonize` and `revert`, a 403
+`admin_required` means only an org admin may run them, and a 404 means the Epic or candidate was not found
+(or the server does not serve the route yet). For `revert`, a 409 `socrates_entry_ambiguous` means multiple
+entries share that entry id (pass `--candidate <id>` to disambiguate), and a 409 `socrates_revert_canon_refused`
+means Canon entries cannot be reverted here. For `scope`, a 404 means the server does not serve the route yet. For `enrol` (and `settings enrolment <project>`) a 403 means
 only an org admin may enrol, a 404 that no project readable to Socrates has
 that name or id, and a 409 `linear_ref_ambiguous` that more than one project has that name (the
 `fix:` line lists each candidate's id and name: pass one id), and a 409
@@ -1466,9 +1480,9 @@ run the command again with one candidate's id. `--output json` prints
 
 The endpoint's answer was neither a receipt nor a problem+json error
 (a proxy page, an outage, a different service), or it was a receipt with a
-non-2xx status. Nothing in it is trusted. For `resolve`, such an answer with
-HTTP 404 means the endpoint does not serve `/v1/socrates/resolve`: the server
-predates the route (likewise `status` and `/v1/socrates/status`). `status
+non-2xx status. Nothing in it is trusted. For `resolve`, `harmonize`, `revert` and
+`settings harmonize`, such an answer with HTTP 404 or 405 means the endpoint does
+not serve that route: the server predates it (likewise `status` and `/v1/socrates/status`). `status
 --candidate <id>` also raises it for an answer that holds no state for that
 candidate, or another candidate's: an older server ignores the query and
 answers for the org. Fix: check the url points at a Socrates endpoint, or
@@ -1796,9 +1810,12 @@ the verb prints one `WARN` naming `eris doctrine pull` instead. Exit 3.
 
 ### linear-issue-not-found
 
-The gateway's tracker connection has no issue with this key visible to your org (HTTP 404
-`issue_not_found`) on a receipt read or write. Check the issue key and that the issue is not archived.
-Exit 3.
+The gateway's tracker connection has no issue with this key visible to the
+queried org (HTTP 404 `issue_not_found`) on a receipt or tracker read or write;
+when the bearer carries an org id prefix, the error names that org. Check the
+issue key and that the issue is not archived; when the repo's issues live in a
+different org from `repo.org`, set `repo.tracker_org` in `eris.yaml` (or
+`ERIS_ORG=<org id>`). Exit 3.
 
 ### linear-rate-limited
 
@@ -1908,7 +1925,8 @@ by the agent to its host as an error reply, not as a verb's failure block.
 `eris loop hand-back` found a secret in the body: a vendored gitleaks rule (`packages/outbound-scan`)
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. The `ERROR` line names the rule ids, never the text. Nothing was sent: the claim is still
 held and no comment was posted. This check cannot be overridden. Remove the secret from the hand-back
-and run it again. Exit 2.
+and run it again. A distribution can add rules of its own ([LOOP.md](LOOP.md#distribution-seams)); when
+one of them fails, the line says the scan could not run: fix that rule, or update that build. Exit 2.
 
 ### loop-hosts-invalid
 
@@ -2018,7 +2036,9 @@ body), `--authorized` or `--reason` holds a secret: a vendored gitleaks rule (`p
 or the shape of one of [eris's own credentials](YAK.md#eris-credentials) matched it. Raised by
 `eris gate record`, `eris gate skip` and `eris surface lock | unlock`. The `ERROR` line names the flag,
 which one of that flag's items it was when the flag repeats, and the rule ids, never the text. No
-receipt was posted and no media was uploaded.
+receipt was posted and no media was uploaded. A distribution can add rules of its own
+([GATE.md](GATE.md#a-distributions-gate)); when one of them fails, the line says the scan could not run,
+and nothing was posted either: fix that rule, or update that build.
 
 `eris doctrine set` raises it for `--reason`, `--actor`, `--issues` or a posture's name in `--file`,
 `eris doctrine push` for the edited policy tree, and `eris doctrine settings set` for the key or value.
@@ -2070,6 +2090,16 @@ grant that is not a human one (`doctrine:` and `repo:` grants never sign a door)
 `eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
 closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
 passkey mandate for the door with `--mandate <handle>`. Exit 3.
+
+### gate-mega-slice-uncarved
+
+`eris gate record understand-scope` with `--verdict PASS` or `AMENDED` was given a change that crosses more
+than 3 surfaces registered in `.claude/surfaces.yml`, and no line saying why it is not split. The crossing is
+what the branch changes since `--base` (default `origin/main`), untracked files included, plus the registered
+names on any `--evidence 'surfaces: <name>, ...'` line. Split the work into smaller pull requests and record
+each one's scope, or pass `--evidence 'carve-override: <why>'` with a reason of 12 characters or more. On a
+branch stacked on another, pass `--base <that branch>`. It is also raised when git cannot list the branch's
+changes. Nothing was sent. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2212,7 +2242,8 @@ and the side (`merge-base` or `working tree`). Fix the file, or list only existi
 `eris gate ci`'s unlock leg did not unlock the merge, and no human signed it. The failure names every
 reason: the hosted posture holds two-way merges (`signoff.two-way: human`) or does not set
 `signoff.unlock: on` for a one-way merge; a bar gate is missing, failing or not bound to the PR head
-(`stale-head`, including a review naming no commit, which is not re-dispatched), or its qualifier is
+(`stale-head`, including a review naming no commit, which is not re-dispatched), names other surfaces only
+with no [earlier review standing](GATE.md#re-reviewing-only-what-changed) for this one (`wrong-surface`), or its qualifier is
 not met (`no-report`, `not-clean`; a review gate, one with `review` as a kebab segment, reads `no-report` without a `review-report@1` even unqualified) or is one this build does not judge (`unjudged`); the surface does
 not list `merge` under `one_way_unlock`; it is not on the base registry yet; its ledger has no fresh
 passing `audit-surfaces` baseline, the change budget since it is spent, or no `unlocked-merge`
@@ -2228,7 +2259,8 @@ with each `@monotone` row named, and a wider row no human `surface-widen` receip
 again; strictly-tighter governance diffs print `@governance` and `@monotone` without forcing human
 sign-off on their own while still honouring surface locks, `signoff.two-way: human`, readable
 doctrine, and hard rules). A `door-signoff` on the issue that
-does not hold is named too: `stale-head` (recorded before a later code push, on a commit that is not
+does not hold is named too: `stale-head` (recorded before a later code push, before a merge or registry
+edit of the base that [it does not survive](GATE.md#merges-of-the-base), on a commit that is not
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
 `prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
 `mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and
@@ -2532,6 +2564,13 @@ before anyone answered, so there is no answer to return. From `eris ask
 withdraw`: it was already answered or withdrawn (409); an answer
 stands. Exit status 3. Fix: read the record with `eris ask list --issue <KEY>`;
 raise a new ask if the question still stands.
+
+### ask-held
+
+The operator rejected the options and held the ask. `eris ask wait` prints the hold
+reason, if any, on stdout. Exit status 4. Fix: save your work and stop; read the record with
+`eris ask show <id>`. A person releases the hold with `eris ask withdraw <id> --note <direction>`.
+A held ask also fails `eris gate check`'s terminal gate (`@asks held`) until it is withdrawn.
 
 ### ask-human-required
 
@@ -2976,6 +3015,19 @@ Fix: Run `eris demeter <command> --help` and pass the arguments it names.
 `eris demeter triggers update` or `connectors update` was refused with HTTP 412: someone else saved the record after eris read it. Nothing was changed. Exit 3.
 
 Fix: Run the same command again. It reads the record as it is now and prints the change against that.
+
+### gate-review-round-cap
+
+`eris loop launch adversarial-review` found that the issue already holds `max_rounds` or more `BLOCKING`
+`adversarial-review` receipts since a human last cleared it. Nothing was claimed or spawned, and `--force`
+and `--unclaimed` do not change the answer. The cap is the active posture's `policy.remediate.max_rounds`,
+or 2 when the posture has no `remediate` block or the pulled doctrine file has problems; a hosted policy that
+cannot be read refuses the launch. Exit status 3. Fix: a human
+reads the findings on the receipts it names and redesigns or splits the change. To allow more rounds, the
+human clears the count with a `remediate` `PASS` (`eris gate record remediate --issue <KEY> --verdict PASS
+--artifact <note> --mandate <handle>`) or a `door-signoff` `PASS`; before an org's prose cutover, without
+Mandate, `--authorized "<name> asked: <request>"` stands in for the handle. See
+[LOOP.md](LOOP.md#review-rounds).
 
 ### gate-remediate-exhausted
 

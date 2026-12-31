@@ -74,7 +74,7 @@ export declare const BUS_ACTIONS: {
     readonly "gh.check_suite": readonly ["completed", "requested", "rerequested"];
     readonly "gh.workflow_run": readonly ["completed", "in_progress", "requested"];
     readonly "gh.push": readonly ["pushed", "deleted"];
-    readonly ask: readonly ["created", "answered", "withdrawn"];
+    readonly ask: readonly ["created", "answered", "withdrawn", "held"];
     readonly "logfire.alert": readonly ["fired", "cleared", "errored"];
     readonly "executor.event": readonly ["emitted"];
     readonly "yak.checkpoint": readonly ["triaged", "fix-started", "pr-open", "merged", "released", "fixed", "wont-fix"];
@@ -323,7 +323,7 @@ export type BusFacts = typeof BusFacts.Type;
 export declare const BusEnvelope: Schema.Struct<{
     readonly envelope: Schema.Literal<"bus-envelope@1">;
     readonly type: Schema.Literals<readonly ("ask" | "linear.issue" | "logfire.alert" | "gh.issue_comment" | "gh.pull_request" | "linear.comment" | "linear.document" | "gh.pull_request_review" | "gh.pull_request_review_comment" | "gh.check_suite" | "gh.workflow_run" | "gh.push" | "executor.event" | "yak.checkpoint" | "demeter.run" | "demeter.template" | "linear.agent_session" | "gates.policy" | "ci.run" | "mandate.request" | "mandate.node" | "host.notice")[]>;
-    readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
+    readonly action: Schema.Literals<readonly ("update" | "fixed" | "edited" | "released" | "revoked" | "answered" | "withdrawn" | "held" | "deleted" | "cleared" | "running" | "in_progress" | "queued" | "completed" | "stopped" | "waiting_human" | "budget_exceeded" | "cancelled" | "succeeded" | "failed" | "create" | "fired" | "passed" | "closed" | "opened" | "updated" | "remove" | "assigned" | "auto_merge_disabled" | "auto_merge_enabled" | "converted_to_draft" | "demilestoned" | "dequeued" | "enqueued" | "labeled" | "locked" | "milestoned" | "ready_for_review" | "reopened" | "review_request_removed" | "review_requested" | "stacked" | "synchronize" | "unassigned" | "unlabeled" | "unlocked" | "dismissed" | "submitted" | "created" | "pinned" | "unpinned" | "requested" | "rerequested" | "pushed" | "errored" | "emitted" | "triaged" | "fix-started" | "pr-open" | "merged" | "wont-fix" | "exported" | "warmed" | "prompted" | "signed")[]>;
     readonly subjects: Schema.$Array<Schema.brand<Schema.String, "BusSubject">>;
     readonly actor: Schema.String;
     readonly actor_trust: Schema.Literals<readonly ["operator", "ours", "external"]>;

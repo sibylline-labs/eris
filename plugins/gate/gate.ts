@@ -137,7 +137,8 @@ the receipt; no flag takes comment text.
                  the org's pulled doctrine.md, when one is pulled)
   --impact       The user-impact class: U0, U1, U2 or U3. A build that computes
                  the change's class refuses a lower one with no human grant
-  --base         The ref such a build measures the change from (origin/main)
+  --base         The ref such a build measures the change from (origin/main), and
+                 the ref understand-scope counts crossed surfaces from
   --authorized   The human grant behind this receipt ('<name> asked: ...').
                  Lowering a U2/U3 class takes this or a mandate. Beside
                  --mandate, recorded as context; the stamp authorizes.
@@ -150,7 +151,11 @@ the receipt; no flag takes comment text.
                  --review-report, or else the class --impact names. All but the
                  last need a direct passkey root. ERIS_MANDATE is read only for
                  a refuted finding, when --authorized is absent
-  --evidence     One text evidence line; repeat for several
+  --evidence     One text evidence line; repeat for several. A passing
+                 understand-scope that crosses more than 3 surfaces of
+                 .claude/surfaces.yml, by the branch's changes or a
+                 'surfaces: <name>, ...' line, is refused without a
+                 'carve-override: <why>' line
   --log, --test-run, --e2e
                  A text file (at most 16 KiB) carried inline with its sha256
   --review-report
@@ -239,7 +244,7 @@ remediate PASS) exit 3; ok and pending exit 0.
                  --burden. --target <owner/repo> is required for deploy;
                  --effect-kind <kind> for effect; --announce records
                  unlocked-<action> receipts when the action unlocks
-  --registry     The surfaces registry path for --unlock (default .claude/surfaces.yml)
+  --registry     The surfaces registry path for --unlock and the tier-1 reviews (default .claude/surfaces.yml)
   --target       For --unlock deploy: owner/repo of the deployed system
   --effect-kind  For --unlock effect: the effect kind
   --announce     For --unlock: record unlocked-<action> receipts on crossed ledgers
@@ -330,6 +335,7 @@ export interface Verb {
   readonly g: Git;
   readonly now: Date;
   readonly pulled: PulledTree | null;
+  readonly extraSecretRules: GateDefaults["extraSecretRules"];
   readonly endpoint: () => Promise<GatesEndpoint>;
   readonly retry: (delaysMs: ReadonlyArray<number>, maxWaitMs: number, onRetry?: (waitMs: number, attempt: number) => void) => RetryOpts;
 }
@@ -362,6 +368,7 @@ export async function verbFor(ctx: VerbContext, defaults: GateDefaults, deps: Ga
     g: liveGit(ctx.env),
     now: (deps.now ?? (() => new Date()))(),
     pulled,
+    extraSecretRules: defaults.extraSecretRules,
     endpoint: async () =>
       (ep ??= await storeEndpoint({
         home,
@@ -384,7 +391,7 @@ export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefin
 
 export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   const progress = (line: string) => v.ctx.stderr.write(`${line}\n`);
-  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress };
+  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress, extraSecretRules: v.extraSecretRules };
 };
 
 /**
@@ -576,6 +583,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     impact,
     authorized: fl["--authorized"],
     evidence,
+    base: fl["--base"],
     ...(parsedReports.size > 0 ? { parsedReports } : {}),
     actor: who.actor,
     actorInfo: who.actorInfo,
@@ -866,10 +874,12 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
     writeRetry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS),
     burden,
     pulled: v.pulled,
+    extraSecretRules: defaults.extraSecretRules,
     ...(doctrineFile !== undefined ? { doctrine: { file: doctrineFile, read: doctrineRead(doctrineFile) } } : {}),
     ladder: { read: () => (ladderFile === undefined ? null : readLadder(ladderFile)) },
     ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
     applyModes: profile !== undefined,
+    ...(profile !== undefined ? { profile } : {}),
     ...(fl["--dry-run"] === true ? { readOnly: true as const } : {}),
     ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
     ...(requiredEffort !== undefined ? { requiredEffort } : {}),

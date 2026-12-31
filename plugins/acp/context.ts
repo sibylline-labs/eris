@@ -72,11 +72,11 @@ export interface LoginState {
 /** Resolve login state and the configured gateway URL for `cwd` (`resolveOrgBearer` when signed in, else `resolveUrl`; config/org-selection failures return `gatewayUrl: null` to fail closed). Reads local config/env only. */
 export const resolveLogin = fn("Acp.resolveLogin")(function* (env: VerbContext["env"], home: string, cwd: string): Effect.fn.Return<LoginState> {
   const envCopy = { ...env };
-  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: envCopy, cwd }));
+  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: envCopy, cwd, surface: "tracker" }));
   if (!("reason" in bearer)) return { signedIn: true, gatewayUrl: bearer.value.url };
   const file = yield* Effect.promise(() => readYaksFileConfig(home));
   if ("reason" in file) return { signedIn: false, gatewayUrl: null };
-  const selection = resolveOrgSelectionSync(envCopy, cwd, home);
+  const selection = resolveOrgSelectionSync(envCopy, cwd, home, { surface: "tracker" });
   if ("reason" in selection) return { signedIn: false, gatewayUrl: null };
   const selected = selectOrgConfig(file.value, selection.value, envCopy);
   if ("reason" in selected) return { signedIn: false, gatewayUrl: null };

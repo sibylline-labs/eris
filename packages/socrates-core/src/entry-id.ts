@@ -11,8 +11,11 @@ export class EntryIdError extends Error {
   }
 }
 
+/** A project key in a readable entry ID: an uppercase letter followed by uppercase letters or digits (`ACME`, `V2`). */
+export const ENTRY_PROJECT_KEY = "[A-Z][A-Z0-9]*";
+
 /** A project key, a dash, then the kind letters. Nothing regex-special can pass, so a prefix cannot widen a match. */
-const PREFIX_SHAPE = /^[A-Z][A-Z0-9]*-[A-Z]+$/;
+const PREFIX_SHAPE = new RegExp(`^${ENTRY_PROJECT_KEY}-[A-Z]+$`);
 
 /** A character that would make the match part of a longer token: `XACME-P3` or `B-ACME-P3` is not `ACME-P3`. */
 const TOKEN_CHAR = /[A-Za-z0-9-]/;

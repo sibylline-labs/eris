@@ -30,11 +30,15 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
- * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. `readOnly` (`--dry-run`) prints those
+ * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. On a tier-1 change (tier-one.ts) `off` turns
+ * neither `plan-review` nor `adversarial-review` off: with no receipt it reads `missing`, and a doctrine skip
+ * already recorded reads `doctrine-stale`; a profile that checks `final-gates` owes `plan-review` even when it
+ * does not list it, once the change touches a registered surface. `readOnly` (`--dry-run`) prints those
  * skips and writes nothing.
  *
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
@@ -44,6 +48,7 @@
 import { existsSync } from "node:fs";
 import { basename, join, posix, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
+import * as Effect from "effect/Effect";
 import {
   activePosture,
   ASKS_LIST_MAX,
@@ -70,15 +75,20 @@ import {
   type GateEvidence,
   type GateReceipt,
   type GateReviewEffort,
+  type GateReviewFinding,
   type GateReviewReport,
+  type GateReviewReportEvidence,
   type GatesEndpoint,
-  gateMode,
+  countsOpen,
+  GATE_BLOCKING_SEVERITIES,
   hasValidDoorSignoffStamp,
+  independenceFailure,
   hasValidMandateStamp,
   hasValidSkipMandateStamp,
   invalidDoctrine,
   isAtOrAfterCutover,
   isGateMediaEvidence,
+  type KnownActors,
   isGateReviewReportEvidence,
   isHumanGrant,
   isValidTargetRepo,
@@ -115,10 +125,12 @@ import { DEPLOYED, FIRST_CONTACT, PARITY, shapeGap } from "./shape";
 import { commitBoundToHead, type Git, isAncestor, ok, originSlug, repoRoot, revParse, run } from "./git";
 import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./index";
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
+import { gateBoundToHead, type Landing } from "./landing";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
+import { TIER_ONE_GATES, type TierOneHold, tierOneHold } from "./tier-one";
 
 export type GateStatus =
   | "missing"
@@ -139,7 +151,9 @@ export type GateStatus =
 
 const FAILING: ReadonlySet<GateStatus> = new Set(["missing", "bad-digest", "blocking", "unresolved", "drift", "other-branch", "incomplete", "unauthorized-skip", "doctrine-stale", "review-stale", "forbidden"]);
 
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+const PLAN_REVIEW = "plan-review";
+
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export const TERMINAL_GATES: ReadonlyArray<string> = [FINAL_GATES];
 
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
@@ -165,6 +179,8 @@ export interface CheckInput {
   readonly writeRetry: RetryOpts;
   /** The tree `doctrine` came from, so a doctrine skip records its scope. */
   readonly pulled?: PulledTree | null | undefined;
+  /** The build's own secret rules, for the scan of a doctrine skip's write. */
+  readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
   /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
   readonly burden?: { readonly rubric: BurdenRubric; readonly crossing: () => Promise<Crossed> } | undefined;
   /** The doctrine file and its read (null: no file). Absent: no doctrine, so every `doctrine:` skip is stale. */
@@ -172,6 +188,8 @@ export interface CheckInput {
   /** The ladder's read (null: no file, every class R1); with a floor gate, adds the `@door` row. Absent: no `@door` row (`gate ci`). */
   readonly ladder?: { readonly read: () => DoorLadder | null } | undefined;
   readonly applyModes?: boolean | undefined;
+  /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+  readonly profile?: string | undefined;
   /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
   readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
   readonly readOnly?: true | undefined;
@@ -189,6 +207,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
       }
@@ -215,6 +235,8 @@ export interface Latest {
   readonly version: "v1" | "v2";
   readonly at: string;
   readonly id?: string | undefined;
+  /** The receipt's row in the issue's listing: it orders receipts the store gave one time. Set only where `issueReceipts` is that listing in full. */
+  readonly row?: number | undefined;
 }
 
 export interface Judged {
@@ -365,7 +387,7 @@ async function issueRoots(c: Checking): Promise<ReadonlyArray<string>> {
 }
 
 /** The first evidence item whose digest does not hold, and why, or null. A failure to read a digest is not a verdict: it stops the check. */
-async function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null> {
+export async function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null> {
   for (const [i, e] of evidence.entries()) {
     if (isGateReviewReportEvidence(e)) {
       if (reviewReportDigest(e.report, e.body) !== e.sha256) return `evidence[${i}] (review-report) does not match its sha256`;
@@ -434,59 +456,120 @@ export async function statusOf(c: Checking, latest: Latest | undefined, doctrine
   return gap === null ? judged : { status: "incomplete", why: gap };
 }
 
-async function judge(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged> {
-  if (latest === undefined) return { status: "missing" };
+/** The build's registered review skills, read once per check, or undefined when it names none. */
+async function registeredSkillsOf(c: Checking): Promise<ReadonlyArray<string> | undefined> {
+  const skills = c.input.reviews?.skills;
+  if (skills === undefined) return undefined;
+  const slot = c.skills ?? {};
+  slot.value ??= typeof skills === "function" ? await skills({ cwd: c.input.cwd, env: c.input.g.env }) : skills;
+  return slot.value;
+}
+
+interface Endorsement {
+  readonly known: KnownActors;
+  readonly issue: string;
+  readonly mandateActive: boolean;
+}
+
+/** The review skills a report may name: the merge-base registry's and the build's, where each is given. */
+async function allowedSkillsOf(c: Checking): Promise<ReadonlyArray<string> | undefined> {
+  const { reviewSkills } = c.input;
+  const registered = await registeredSkillsOf(c);
+  return reviewSkills !== undefined && registered !== undefined ? reviewSkills.filter((s) => registered.includes(s)) : (reviewSkills ?? registered);
+}
+
+/** Who may endorse a refutation on a report `latest` carries, and under which rules, read from `receipts` (the issue's). */
+async function endorsementOf(c: Checking, latest: Latest, receipts: ReadonlyArray<GateReceipt> = c.input.issueReceipts ?? []): Promise<Endorsement> {
+  const { issue, proseCutoverAt } = c.input;
+  return {
+    issue,
+    mandateActive: c.input.mandateActive === true || isAtOrAfterCutover(latest.at, proseCutoverAt),
+    known: knownActors(issue, latest.receipt.gate, receipts, undefined, {
+      reviewSkills: await allowedSkillsOf(c),
+      requiredEffort: c.input.requiredEffort,
+      expectedRepo: c.input.head?.repo,
+      humanGrantAllowed:
+        proseCutoverAt === undefined
+          ? undefined
+          : (rcpt: GateReceipt) => {
+              const at = c.input.receiptAt?.get(rcpt);
+              return at !== undefined && !isAtOrAfterCutover(at, proseCutoverAt);
+            },
+    }),
+  };
+}
+
+/**
+ * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
+ * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
+ * recorded. On a report an ordinary judgement refuses for its recorder, independence, skill or repository, every
+ * refutation is open `now`.
+ */
+export async function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{ readonly now: readonly GateReviewFinding[]; readonly then: readonly GateReviewFinding[] }> {
+  const allowed = await allowedSkillsOf(c);
+  const repo = c.input.head?.repo;
+  const admissible =
+    reviewReceiptBindingFailure(report, latest.receipt) === null &&
+    independenceFailure(report) === null &&
+    (allowed === undefined || allowed.includes(report.reviewer.skill.name)) &&
+    (repo === undefined || report.target.repo.toLowerCase() === repo.toLowerCase());
+  const openBy = ({ known, ...rules }: Endorsement) => report.findings.filter((f) => countsOpen(f, report, known, rules));
+  const recorded = parseTimestampNs(latest.at);
+  // By time, then row, as the latest receipt is picked. One that cannot be ordered is kept, so a finding it settles does not explain the block.
+  const earlier = (c.input.issueReceipts ?? []).filter((r, row) => {
+    const at = parseTimestampNs(c.input.receiptAt?.get(r) ?? "");
+    if (at === null || recorded === null) return true;
+    return at < recorded || (at === recorded && row <= (latest.row ?? Infinity));
+  });
+  const unsettled = report.findings.filter((f) => f.status !== "fixed" && (GATE_BLOCKING_SEVERITIES as readonly string[]).includes(f.severity));
+  return { now: admissible ? openBy(await endorsementOf(c, latest)) : unsettled, then: openBy(await endorsementOf(c, latest, earlier)) };
+}
+
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted and the commit each report was matched to (`heads`, in full). */
+export type JudgedReports = { readonly failed: Judged } | { readonly accepted: readonly string[]; readonly heads: readonly string[] };
+
+/**
+ * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,
+ * classes, effort, head, diff and staleness checks. The receipt's own verdict is not read here, since one
+ * report's open finding makes the whole receipt `BLOCKING`.
+ */
+export async function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports> {
   const r = latest.receipt;
-  const bad = await badDigest(c, r.evidence);
-  if (bad !== null) return { status: "bad-digest", why: bad };
   const accepted: string[] = [];
-  const reviewMandateEnforced = c.input.mandateActive === true || isAtOrAfterCutover(latest.at, c.input.proseCutoverAt);
-  const humanGrantAllowed =
-    c.input.proseCutoverAt === undefined
-      ? undefined
-      : (rcpt: GateReceipt) => {
-          const at = c.input.receiptAt?.get(rcpt);
-          return at !== undefined && !isAtOrAfterCutover(at, c.input.proseCutoverAt);
-        };
-  for (const e of r.evidence) {
-    if (!isGateReviewReportEvidence(e)) continue;
+  const heads: string[] = [];
+  for (const e of reports) {
     const reviews = c.input.reviews;
     if (reviews === undefined) {
-      return { status: "blocking", why: "review-report evidence is judged only by an eris build that registers review skills; this build reads it as blocking" };
+      return { failed: { status: "blocking", why: "review-report evidence is judged only by an eris build that registers review skills; this build reads it as blocking" } };
     }
     const skill = e.report.reviewer.skill.name;
     if (c.input.reviewSkills !== undefined && !c.input.reviewSkills.includes(skill)) {
       const listed = c.input.reviewSkills.length > 0 ? c.input.reviewSkills.join(", ") : "none";
-      return { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` };
+      return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (review_skills at the merge-base: ${listed}); a human registers it` } };
     }
-    let registeredSkills: ReadonlyArray<string> | undefined;
-    if (reviews.skills !== undefined) {
-      const slot = c.skills ?? {};
-      if (slot.value === undefined) {
-        slot.value = typeof reviews.skills === "function" ? await reviews.skills({ cwd: c.input.cwd, env: c.input.g.env }) : reviews.skills;
-      }
-      registeredSkills = slot.value;
-      if (!registeredSkills.includes(skill)) {
-        const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
-        return { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` };
-      }
+    const registeredSkills = await registeredSkillsOf(c);
+    if (registeredSkills !== undefined && !registeredSkills.includes(skill)) {
+      const listed = registeredSkills.length > 0 ? registeredSkills.join(", ") : "none";
+      return { failed: { status: "blocking", why: `review skill ${skill} is not a registered review skill (registered: ${listed}); a human registers it` } };
     }
     const unbound = reviewReceiptBindingFailure(e.report, r);
-    if (unbound !== null) return { status: "blocking", why: unbound };
+    if (unbound !== null) return { failed: { status: "blocking", why: unbound } };
     if (!isValidTargetRepo(e.report.target.repo)) {
       const label = e.report.target.repo.replace(/\s+/g, " ").trim();
-      return { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+      return { failed: { status: "blocking", why: `review-report target.repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` } };
     }
     if (c.input.head?.repo !== undefined) {
       if (!isValidTargetRepo(c.input.head.repo)) {
         const label = c.input.head.repo.replace(/\s+/g, " ").trim();
-        return { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+        return { failed: { status: "blocking", why: `expected repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` } };
       }
       if (e.report.target.repo.toLowerCase() !== c.input.head.repo.toLowerCase()) {
-        return { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` };
+        return { failed: { status: "blocking", why: `review-report target.repo ${e.report.target.repo} does not match expected repo ${c.input.head.repo}` } };
       }
     }
-    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr);
+    const resolved = await resolveTargetHead(c.input.g, c.input.cwd, e.report.target.repo, c.input.head?.base, c.input.head?.headSha, e.report.target.head_sha, e.report.target.pr, (top, recorded, head) =>
+      gateBoundToHead(c.input.g, top, r.gate, recorded, head, c.input.head?.landing, [{ vocabulary: e.report.reviewer.vocabulary.path, skill }]),
+    );
     const headSha = resolved?.headSha ?? c.input.head?.headSha;
     const diffSha256 = c.input.head?.diffSha256 ?? resolved?.diffSha256;
     const fresh = await reviews.freshness({
@@ -501,10 +584,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     const tighterVocab = await tighterHeadVocabulary(c, e.report, fresh.main.vocabulary, headRev);
     const headSource: ReviewHeadSource = c.input.head?.headSource ?? (c.input.head?.headSha !== undefined ? "--head-sha" : "checkout HEAD");
     const diffSource: ReviewDiffSource = c.input.head?.diffSha256 !== undefined ? "--diff-sha256" : headSource;
-    const allowedSkills =
-      c.input.reviewSkills !== undefined && registeredSkills !== undefined
-        ? c.input.reviewSkills.filter((s) => registeredSkills!.includes(s))
-        : (c.input.reviewSkills ?? registeredSkills);
+    const endorsement = await endorsementOf(c, latest);
     const derived = deriveReviewPass(e.report, {
       requiredEffort: c.input.requiredEffort,
       expectedRepo: c.input.head?.repo,
@@ -513,16 +593,9 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
       diffSha256,
       diffSource,
       vocabularyClasses: tighterVocab?.classes ?? fresh.classes,
-      issue: c.input.issue,
-      mandateActive: reviewMandateEnforced,
-      known: knownActors(c.input.issue, r.gate, c.input.issueReceipts ?? [], undefined, {
-        reviewSkills: allowedSkills,
-        requiredEffort: c.input.requiredEffort,
-        expectedRepo: c.input.head?.repo,
-        humanGrantAllowed,
-      }),
+      ...endorsement,
     });
-    if (!derived.pass) return { status: derived.status, why: derived.why };
+    if (!derived.pass) return { failed: { status: derived.status, why: derived.why } };
     if (headSha === undefined || diffSha256 === undefined) {
       const missing = [headSha === undefined ? "head_sha" : null, diffSha256 === undefined ? "diff_sha256" : null].filter((x): x is string => x !== null).join(" and ");
       const repoLabel = e.report.target.repo.replace(/\s+/g, " ").trim();
@@ -531,10 +604,13 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
           ? `no checkout of ${repoLabel} here or in the clone-root map`
           : `could not compute ${missing} in ${repoLabel}`;
       return {
-        status: "unresolved",
-        why: `cannot verify review-report target ${missing} (${detail}); run from a checkout of ${repoLabel} or pass --head-sha and --diff-sha256`,
+        failed: {
+          status: "unresolved",
+          why: `cannot verify review-report target ${missing} (${detail}); run from a checkout of ${repoLabel} or pass --head-sha and --diff-sha256`,
+        },
       };
     }
+    heads.push(headSha);
     // A stale or unverifiable skill/vocabulary falls back to human approval, never to a pass.
     const effectiveMain: ReviewMainState = tighterVocab === null ? fresh.main : { ...fresh.main, vocabulary: { sha256: tighterVocab.sha256 } };
     const stale = staleness(e.report, effectiveMain);
@@ -545,19 +621,34 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
         continue;
       }
       return {
-        status: "review-stale",
-        why: `${stale.join("; ")}; v3 mandate stamp does not cover direct-root door:signoff for review-stale:${r.gate} on ${c.input.issue}`,
+        failed: {
+          status: "review-stale",
+          why: `${stale.join("; ")}; v3 mandate stamp does not cover direct-root door:signoff for review-stale:${r.gate} on ${c.input.issue}`,
+        },
       };
     }
-    if (reviewMandateEnforced) {
+    if (endorsement.mandateActive) {
       return {
-        status: "review-stale",
-        why: `${stale.join("; ")}; prose approval is retired under Mandate (re-run the review on main or record with a direct-root door:signoff mandate stamp)`,
+        failed: {
+          status: "review-stale",
+          why: `${stale.join("; ")}; prose approval is retired under Mandate (re-run the review on main or record with a direct-root door:signoff mandate stamp)`,
+        },
       };
     }
-    if (!isHumanGrant(r.authorized)) return { status: "review-stale", why: `${stale.join("; ")}; needs human approval` };
+    if (!isHumanGrant(r.authorized)) return { failed: { status: "review-stale", why: `${stale.join("; ")}; needs human approval` } };
     accepted.push(...stale);
   }
+  return { accepted, heads };
+}
+
+async function judge(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged> {
+  if (latest === undefined) return { status: "missing" };
+  const r = latest.receipt;
+  const bad = await badDigest(c, r.evidence);
+  if (bad !== null) return { status: "bad-digest", why: bad };
+  const judgedReports = await judgeReports(c, latest, r.evidence.filter(isGateReviewReportEvidence));
+  if ("failed" in judgedReports) return judgedReports.failed;
+  const { accepted } = judgedReports;
   if (r.verdict === "BLOCKING") return { status: "blocking" };
   // A gateway-stamped mandate use is the skip's grant; a prose grant beside it is context and never a fallback for a mismatched stamp.
   if (r.verdict === "SKIPPED" && r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined) {
@@ -757,7 +848,7 @@ function signoffForDoor(
  *   sign-off fail closed as `stale-head`);
  * - without `--head-sha`, when the receipt is a `git` artifact checked from inside a checkout of that
  *   same repo, binds its commit to checkout `HEAD` (failing closed as `stale-head` if missing a commit
- *   or if non-`thoughts/` paths changed after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
+ *   or if non-`thoughts/` paths changed, or a merge came, after sign-off); `file` artifacts (e.g. Workbench or out-of-tree
  *   gate notes) and cross-repo checks without `--head-sha` verify artifact hash integrity only.
  */
 async function r0SignoffHeadGap(c: Checking, signoff: Latest): Promise<string | null> {
@@ -909,13 +1000,13 @@ export function askMatchesPrContext(
 }
 
 /**
- * The open blocking asks bound to the issue, or to `targetPr`, by id in first-seen order. Every row
- * is kept only when its `binds` match the read and it is open and blocking, so a server that ignored
+ * The asks holding the gate (open and blocking, or held) bound to the issue, or to `targetPr`, by id
+ * in first-seen order. Every row is kept only when its `binds` match the read and it holds, so a server that ignored
  * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
  */
 async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
-  const read = async (q: { issue?: string }): Promise<ReadonlyArray<AskRow>> => {
-    const rows = unwrap(await listAsks(ep, { ...q, state: "open", blocking: true, limit: ASKS_LIST_MAX }));
+  const read = async (q: { issue?: string; state: "open" | "held"; blocking?: true }): Promise<ReadonlyArray<AskRow>> => {
+    const rows = unwrap(await listAsks(ep, { ...q, limit: ASKS_LIST_MAX }));
     if (rows.length >= ASKS_LIST_MAX) {
       precondition(
         "asks-listing-truncated",
@@ -925,9 +1016,10 @@ async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?
     }
     return rows;
   };
-  const live = (a: AskRow) => a.state === "open" && a.blocking;
-  const rows = (await read({ issue })).filter((a) => live(a) && a.binds.issue === issue);
-  if (targetPr !== undefined) rows.push(...(await read({})).filter((a) => live(a) && a.binds.pr === targetPr));
+  const live = (a: AskRow) => a.state === "held" || (a.state === "open" && a.blocking);
+  const holding = async (q: { issue?: string }) => [...(await read({ ...q, state: "open", blocking: true })), ...(await read({ ...q, state: "held" }))].filter(live);
+  const rows = (await holding({ issue })).filter((a) => a.binds.issue === issue);
+  if (targetPr !== undefined) rows.push(...(await holding({})).filter((a) => a.binds.pr === targetPr));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];
@@ -949,7 +1041,7 @@ const CHECK_FIX =
   "burden: record the gate again with the missing evidence (--test-run, --e2e, --log, --screenshot, ... <file>).\n" +
   "  A define-future over a non-empty delta owes its picture: eris graph diff <baseline.json> <target.delta.json> --image diff.png,\n" +
   "  then record define-future again with --screenshot diff.png.\n" +
-  "doctrine-stale: the active posture no longer turns the gate off; run the gate and record it.\n" +
+  "doctrine-stale: the active posture no longer turns the gate off, or the change is tier-1 and no posture can; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
   "  re-run the review on main's skill and vocabulary and record it, or (before Mandate) record with a human --authorized grant\n" +
   "  (under Mandate, requires a direct-root v3 door:signoff mandate stamp for review-stale:<gate>).\n" +
@@ -974,6 +1066,7 @@ const CHECK_FIX =
   "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
+  "  A held ask (blocking or not) holds it until withdrawn: 'eris ask withdraw <id> --note <direction>'.\n" +
   "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
   "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
   "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
@@ -983,18 +1076,26 @@ const CHECK_FIX =
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
   const pr = input.asks?.pr;
-  input.out(`@asks\t${open.length === 0 ? "clear" : "open"}\t${open.length}`);
+  const held = open.filter((a) => a.state === "held").length;
+  const state = held > 0 ? "held" : open.length === 0 ? "clear" : "open";
+  input.out(`@asks\t${state}\t${held > 0 ? held : open.length}`);
   // The id and question are the asker's text: quoted, so a newline cannot forge a failure-block line.
-  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.door}): ${JSON.stringify(a.question)}`);
+  for (const a of open) input.warn(`ask ${JSON.stringify(a.id)} (${a.state === "held" ? "held, " : ""}${a.door}): ${JSON.stringify(a.question)}`);
   if (input.asks?.json === true) {
-    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, binds: a.binds }));
-    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state: open.length === 0 ? "clear" : "open", open: view } }));
+    const view = open.map((a) => ({ id: a.id, question: a.question, door: a.door, ...(a.state === "held" ? { state: a.state } : {}), binds: a.binds }));
+    input.out(JSON.stringify({ asks: { issue: input.issue, ...(pr !== undefined ? { pr } : {}), state, open: view } }));
   }
 }
 
 /** The row naming the earlier policy an issue in flight across a raise is judged on. */
 export function grandfatheredRow(g: Grandfathered): string {
   return `@grandfathered\t${g.started_at}\t${g.posture} -> ${g.live_posture}`;
+}
+
+/** Whether a SKIPPED receipt stands on the posture alone: no mandate stamp, and no human or repo grant. */
+function skippedByDoctrine({ receipt: r, version }: Latest): boolean {
+  if (r.verdict !== "SKIPPED" || (r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined)) return false;
+  return r.authorized === undefined ? version === "v1" : doctrineShaped(r.authorized);
 }
 
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
@@ -1044,7 +1145,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const floorChecked = input.gates.some((g) => (FLOOR_GATES as readonly string[]).includes(g));
   const contactOwed = input.gates.includes(DEPLOYED) || input.gates.includes(FIRST_CONTACT);
   const forbid = input.forbid ?? [];
-  const wanted = new Set<string>([...input.gates, ...forbid, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
+  const wanted = new Set<string>([...input.gates, ...forbid, PLAN_REVIEW, ...(contactOwed || floorChecked ? [FIRST_CONTACT] : []), ...(floorChecked ? [...REQUIREMENTS, PARITY, DOOR_SIGNOFF, BLEED_REDUCING] : [])]);
   const classed: { readonly receipt: GateReceipt; readonly atNs: bigint; readonly idx: number }[] = [];
   const doorSignoffs: { readonly latest: Latest; readonly atNs: bigint; readonly idx: number }[] = [];
   const issueReceipts: GateReceipt[] = [];
@@ -1104,18 +1205,41 @@ export async function checkGates(input: CheckInput): Promise<void> {
     input.head?.repo === undefined
       ? Promise.resolve(input.cwd)
       : (repoCwdPromise ??= targetRoot(input.g, input.cwd, input.head.repo));
-  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled });
+  const writeRun = (cwd: string) => ({ ep: input.ep, g: input.g, cwd, now: input.now, retry: input.writeRetry, pulled: input.pulled, extraSecretRules: input.extraSecretRules });
   const idCol = (id: string | undefined): string => (input.ids === true ? `\t${id ?? "-"}` : "");
-  for (const gate of input.gates) {
-    const mode = gateMode(posture?.policy, gate);
+  let holdRead: Promise<TierOneHold | null> | undefined;
+  const holdOf = async (gate: string): Promise<TierOneHold | null> => {
+    if (!TIER_ONE_GATES.includes(gate)) return null;
+    const hold = await (holdRead ??= Effect.runPromise(tierOneHold(input)));
+    if (hold?.kind !== "empty") return hold;
+    input.warn(`WARN ${gate}: whether the change is tier-1 is not checked: ${hold.why}`);
+    return null;
+  };
+  const omitted = input.applyModes === true && finalChecked && !input.gates.includes(PLAN_REVIEW) && !forbid.includes(PLAN_REVIEW);
+  const owedHold = omitted ? await holdOf(PLAN_REVIEW) : null;
+  const gates = owedHold?.kind === "crossed" ? [...input.gates, PLAN_REVIEW] : input.gates;
+  if (owedHold?.kind === "unread") input.warn(`WARN ${PLAN_REVIEW}: whether this profile owes it is not checked: ${owedHold.why}`);
+  for (const gate of gates) {
+    const source = modeSource(posture?.policy, gate, input.profile);
+    const mode = source?.mode ?? "on";
     if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
       input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
       continue;
     }
     let l = latest.get(gate);
     let s = await statusOf(c, l, doctrine);
-    if (mode === "off" && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
-      const key = modeSource(posture.policy, gate)?.key ?? `gates.${gate}`;
+    const postureSkip = s.status === "skipped" && l !== undefined && !hasValidSkipMandateStamp(l.receipt, input.issue) && !isHumanGrant(l.receipt.authorized);
+    const hold = mode === "off" || postureSkip || !input.gates.includes(gate) ? await holdOf(gate) : null;
+    if (hold !== null) {
+      const off = !input.gates.includes(gate) ? `this profile leaves ${gate} out, but ${hold.why}` : `${active === undefined ? "the doctrine" : `doctrine ${active.slug}`} sets ${modeSource(active?.policy, gate)?.key ?? `gates.${gate}`}: off, but ${hold.why}`;
+      if (postureSkip) s = { status: "doctrine-stale", why: off };
+      else if (s.status === "missing") s = { ...s, why: off };
+    }
+    if (hold === null && posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
+      s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
+    }
+    if (mode === "off" && hold === null && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
+      const key = source?.key ?? `gates.${gate}`;
       // Past the cutover the store refuses a doctrine: skip; the org's policy is the authority.
       if (cutOver) {
         input.out(`${gate}\tskipped\torg policy ${posture.slug} sets ${key}: off${idCol(undefined)}`);
@@ -1454,10 +1578,14 @@ export async function checkGates(input: CheckInput): Promise<void> {
     if (!res.ok) throw res.e;
     const open = filterBlockingAsks(res.v, { pr: input.asks?.pr, repo: asksRepoVerified ? input.asks?.repo : undefined });
     emitAsks(input, open);
-    if (open.length > 0) failing.push(`open blocking ask(s): ${open.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ")}`);
+    const named = (rows: ReadonlyArray<AskRow>) => rows.map((a) => `${a.id} ${JSON.stringify(a.question)}`).join(", ");
+    const blocking = open.filter((a) => a.state !== "held");
+    const held = open.filter((a) => a.state === "held");
+    if (blocking.length > 0) failing.push(`open blocking ask(s): ${named(blocking)}`);
+    if (held.length > 0) failing.push(`held ask(s): ${named(held)}`);
   }
 
   if (failing.length > 0) {
-    precondition("gate-check-failed", `${failing.length} of ${input.gates.length + forbid.length + (burdenLine ? 1 : 0)} gate(s) do not pass on ${input.issue}: ${failing.join(", ")}`, CHECK_FIX);
+    precondition("gate-check-failed", `${failing.length} of ${gates.length + forbid.length + (burdenLine ? 1 : 0)} gate(s) do not pass on ${input.issue}: ${failing.join(", ")}`, CHECK_FIX);
   }
 }

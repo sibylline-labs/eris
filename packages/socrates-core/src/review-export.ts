@@ -9,6 +9,7 @@
  */
 
 import { blocks, canonicalizeLinear, sections } from "./doc-surgery";
+import { ENTRY_PROJECT_KEY } from "./entry-id";
 
 export const REVIEW_BEGIN = "<!-- socrates-review:begin -->";
 export const REVIEW_END = "<!-- socrates-review:end -->";
@@ -85,10 +86,14 @@ const TOKEN_LITERAL_RE = maybeBackticked(
   "g",
 );
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b/g;
+const ENTRY_PREFIX_RE = `${ENTRY_PROJECT_KEY}(?:-[A-Z0-9]+)*`;
 const REQUIREMENTS_LABEL_RE = maybeBackticked(String.raw`\bPRD-[A-Z0-9][A-Z0-9-]*\b`, "g");
-const TRACKER_OR_RULE_LABEL_RE = maybeBackticked(String.raw`\b([A-Z]{2,12}(?:-[A-Z]{2,12})*)-\d+\b`, "g");
+const TRACKER_OR_RULE_LABEL_RE = maybeBackticked(
+  String.raw`\b((?:${ENTRY_PREFIX_RE}-)?[A-Z]{2,12})-\d+\b`,
+  "g",
+);
 const REGISTER_LABEL_RE = maybeBackticked(
-  String.raw`\b(?:[A-Z]{2,6}-)?[DRFM]\d{1,2}[a-z]?\b|\bDecision\s+[A-Z]\b|\bClaim\s+\d+\b`,
+  String.raw`\b(?:${ENTRY_PREFIX_RE}-[DRFM]\d+[a-z]?|[DRFM]\d{1,2}[a-z]?)\b|\bDecision\s+[A-Z]\b|\bClaim\s+\d+\b`,
   "g",
 );
 const PRIVATE_REF_RE = maybeBackticked(

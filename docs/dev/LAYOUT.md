@@ -74,10 +74,10 @@ plugins/gate/           # `eris gate record|skip|check|monotone|schema|remediate
                         #   org's pulled tree a build supplies), gate.ts (the command line and the one failure render), record.ts
                         #   (record and skip), check.ts (the statuses and the derived rows), artifact.ts and git.ts (where an
                         #   artifact lives, read through git), floor.ts, ladder.ts, burden.ts, surfaces.ts (the floor, the door rung,
-                        #   the evidence burden and the surfaces a change crosses), impact.ts (the class and doors a build computes from the change), shape.ts (the lines a zero-downtime,
-                        #   first-contact or deployed receipt carries), actor.ts (who recorded it), store.ts (the endpoint); `ci`: ci.ts (the event,
+                        #   the evidence burden and the surfaces a change crosses), tier-one.ts (whether a posture may turn a review off for the change), impact.ts (the class and doors a build computes from the change), shape.ts (the lines a zero-downtime,
+                        #   first-contact or deployed receipt carries), slice.ts (how many surfaces a recorded scope may cross), actor.ts (who recorded it), store.ts (the endpoint); `ci`: ci.ts (the event,
                         #   the route, the GET-only fetch), ci-verb.ts (the verb and its legs), registry.ts (.claude/surfaces.yml read
-                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), contained.ts (the open pull requests a merge carries), ledger.ts (lock and budget
+                        #   and matched), monotone.ts (the monotone leg), unlock.ts (the unlock leg), landing.ts (whether a receipt outlives a merge of the base), contained.ts (the open pull requests a merge carries), ledger.ts (lock and budget
                         #   reads off a surface's ledger) (docs/GATE.md); `eris surface lock|unlock|digest`: surface-verb.ts (the command
                         #   line), surface-lock.ts (a lock and its lift as ledger receipts), surface-digest.ts (the roll-up);
                         #   subcommands.ts (monotone, schema included by default and overridable; remediate composed through GateDefaults.subcommands) and
@@ -119,7 +119,7 @@ plugins/tpm/            # `eris tpm audit` (docs/TPM.md): index.ts (the manifest
                         #   other families), shared.ts (the finding builder and thresholds), olympus.ts (the signed-in
                         #   /v1/linear and /v1/socrates reads), local.ts (repos, gh PRs, Workbench sessions),
                         #   fakes.ts (builders for tests only)
-plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consult|export-review|dream|status|policy|evidence|scope|settings`: index.ts (the manifest), submit.ts
+plugins/socrates/       # `eris socrates submit|classify|resolve|harmonize|revert|discover|consult|export-review|dream|status|policy|evidence|scope|settings`: index.ts (the manifest), submit.ts
                         #   (submit, its unfit and stamp rules, and the group dispatch), client.ts (the credentialed GET,
                         #   POST or PUT every endpoint verb shares), classify.ts (local rubric scoring, HAL override
                         #   links), answers.ts (the --answer/--override parsers classify and submit share), policy.ts
@@ -129,14 +129,15 @@ plugins/socrates/       # `eris socrates submit|classify|resolve|discover|consul
                         #   open review Epics, one candidate's state), unfit.ts (the --evidence-file a submit --unfit
                         #   sends), fragment.ts (the committed line range a submit --fragment reads, under its
                         #   repo@sha:path#L provenance), evidence.ts (`evidence`: one stored fragment, read back),
-                        #   resolve.ts (a closed review Epic, resolved on the server), discover.ts (first-parent
+                        #   resolve.ts (a closed review Epic, resolved on the server), harmonize.ts (`settings harmonize`,
+                        #   `harmonize` and `revert` for exception-only auto-harmonize and entry supersede), discover.ts (first-parent
                         #   commits after the per-repo cursor in ~/.eris/socrates/cursors.json), consult.ts (a living
                         #   doc, or a brief of six, read whole over the consult route), export-review.ts (`export-review`: Canon and the
                         #   decisions compiled into review criteria, docs/SOCRATES-REVIEW.md), settings.ts (`settings team`, and the group's routing) and
                         #   settings-panels.ts (`settings policy|enrolment|projects|health|usage|canon` over the settings read model, `detail`, `teams` and `assets` over their own routes, and `enrol` and `scope`),
                         #   socrates-contract.v1.ts (the vendored submit contract, unfit included) and
                         #   socrates-contract.v1.verbs.ts (classify, policy, evidence, consult, resolve,
-                        #   status, settings, assets, scope); their golden file is tests/fixtures/socrates-contract-v1.json
+                        #   status, settings, assets, scope, harmonize, revert); their golden file is tests/fixtures/socrates-contract-v1.json
 plugins/yak/            # `eris yak` as a plugin: index.ts (the manifest: rows + handler thunks), handlers.ts
                         #   (the dispatcher), yak.ts (the core), points.ts, extension.ts and usage.ts (the hook points a distribution extends the verbs at, what runs them, and their help lines), yak-{identity,context,submit}.ts, yak-reports.ts (`eris yak reports`, the org's own vendor reports with their Linear state), yak-clusters.ts (`eris yak clusters` and `eris yak show`, the hot clusters and one cluster or observation),
                         #   login.ts (`eris login`/`logout`, the device-code client), whoami.ts (`eris whoami`, the org a directory acts as), tokens.ts (`eris tokens ls|create|revoke`, an org's API tokens), org.ts (`eris org members [deactivate <id>]`, `eris org connect-linear` and `eris org delete --export|--confirm`, over the gateway's bearer `/v1/org/members`, `/v1/org/linear/connect`, `/v1/org/me`, `/v1/org/tokens` and `/v1/org/deletion` routes), yak-setup.ts (mints the bearer; docs/YAK.md); the wire contract is packages/yak-contract, imported by name

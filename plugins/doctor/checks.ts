@@ -541,15 +541,38 @@ const identityRepoOrg: Check = {
   scope: "repo",
   run: (c) =>
     fn("Doctor.repoOrg")(function* (): Generator<never, Finding> {
-      const sel = resolveOrgSelectionSync({ ...c.deps.env }, c.deps.cwd, c.deps.home);
+      const envCopy = { ...c.deps.env };
+      const sel = resolveOrgSelectionSync(envCopy, c.deps.cwd, c.deps.home);
       if ("reason" in sel) {
         return { status: "fail", summary: `this directory's org selector is unusable (${sel.slug})`, evidence: [sel.reason], fix: `${sel.fix}.` };
       }
+      const trackerSel = resolveOrgSelectionSync(envCopy, c.deps.cwd, c.deps.home, { surface: "tracker" });
+      if ("reason" in trackerSel) {
+        return { status: "fail", summary: `this directory's tracker org selector is unusable (${trackerSel.slug})`, evidence: [trackerSel.reason], fix: `${trackerSel.fix}.` };
+      }
       const signed = signedInOrgs(c.deps);
       const s = sel.value;
+      const t = trackerSel.value;
+      const trackerClause = (() => {
+        if (t.source !== "eris.yaml" || t.field !== "repo.tracker_org") return { ok: true as const, note: "" };
+        const tWhy = `repo.tracker_org in ${t.path}`;
+        if (!signed.some((o) => o.id === t.org)) {
+          return {
+            ok: false as const,
+            finding: {
+              status: "fail" as const,
+              summary: `tracker verbs act as org ${t.org} (from ${tWhy}), which this machine is not signed in to`,
+              evidence: [`signed in: ${signed.length === 0 ? "none" : signed.map((o) => o.id).join(", ")}`],
+              needsInput: { action: `sign in as a member of org ${t.org}: \`eris login\``, link: SIGN_IN_URL },
+            },
+          };
+        }
+        return { ok: true as const, note: t.org === s.org ? "" : `; tracker verbs act as org ${t.org} (from ${tWhy})` };
+      })();
       if (s.org === null) {
+        if (!trackerClause.ok) return trackerClause.finding;
         const def = signed.find((o) => o.isDefault);
-        return pass(`acts as the default org${def !== undefined ? ` ${def.id}` : ""} (no ERIS_ORG, no repo.org)`);
+        return pass(`acts as the default org${def !== undefined ? ` ${def.id}` : ""} (no ERIS_ORG, no repo.org)${trackerClause.note}`);
       }
       const why = s.source === "env" ? "ERIS_ORG" : `repo.org in ${s.path}`;
       if (!signed.some((o) => o.id === s.org)) {
@@ -560,7 +583,8 @@ const identityRepoOrg: Check = {
           needsInput: { action: `sign in as a member of org ${s.org}: \`eris login\``, link: SIGN_IN_URL },
         };
       }
-      return pass(`acts as org ${s.org} (from ${why})`);
+      if (!trackerClause.ok) return trackerClause.finding;
+      return pass(`acts as org ${s.org} (from ${why})${trackerClause.note}`);
     })(),
 };
 

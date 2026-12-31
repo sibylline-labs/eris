@@ -33,7 +33,7 @@ export interface AskDefaults {
 export const ASK_ROWS = {
   ask: {
     impl: "ts",
-    summary: "Ask the operator a question as a tracked record (wait, list, withdraw, stats); prints the ask id",
+    summary: "Ask the operator a question as a tracked record (wait, show, list, withdraw, stats); prints the ask id",
     flags: [
       ISSUE,
       r("--option", "One answer choice, repeated for each; none means a free-text answer"),
@@ -49,10 +49,16 @@ export const ASK_ROWS = {
     usage: '"<question>" --issue <KEY> [--option <id>[=<label>]]... [--recommend <id>] [--blocking] [--door one-way|two-way] [--pr <N>] [--link <https-url>]... [--sign-url <https-url>] [--actor <who>]',
   },
   "ask wait": {
-    summary: "Block until an ask is answered; print the option id or text (exit 3 withdrawn, 124 on --timeout)",
+    summary: "Block until an ask is answered; print the option id or text (exit 3 withdrawn, 4 held, 124 on --timeout)",
     flags: [v("--timeout", "Stop waiting after this long; the ask stays open")],
     pos: ["id?"],
     usage: "<id> [--timeout <n>s|<n>m|<n>h]",
+  },
+  "ask show": {
+    summary: "Print one ask: its state, answer or hold reason",
+    json: true,
+    pos: ["id?"],
+    usage: "<id>",
   },
   "ask list": {
     summary: "List asks, one tab-separated row each",
@@ -60,7 +66,7 @@ export const ASK_ROWS = {
     usage: "[--open] [--issue <KEY>]",
   },
   "ask withdraw": {
-    summary: "Withdraw an open ask; --note is posted in the withdrawal reply on its Linear issue",
+    summary: "Withdraw an open or held ask; --note is posted in the withdrawal reply on its Linear issue",
     flags: [v("--note", "A note posted in the withdrawal reply, at most 2000 characters", "text")],
     pos: ["id?"],
     usage: "<id> [--note <text>]",

@@ -30,6 +30,10 @@ export declare const GATE_EXPLAINS: Readonly<Record<string, KeyExplain>>;
 /** The close stages a posture can tune, by name: the steps that run after an issue lands. */
 export declare const GATE_CLOSE_EXPLAINS: Readonly<Record<string, KeyExplain>>;
 export declare const gatesExplained: import("effect/Schema").Annotations.Annotations;
+export declare const raisedModeMeanings: import("effect/Schema").Annotations.Annotations;
+/** One profile's raised gates, and the block of them: the same dials as `gates`, held to a profile. */
+export declare const profileGateModesExplained: import("effect/Schema").Annotations.Annotations;
+export declare const profileGatesExplained: import("effect/Schema").Annotations.Annotations;
 export declare const remediateTriggerMeanings: import("effect/Schema").Annotations.Annotations;
 export declare const remediateScopeMeanings: import("effect/Schema").Annotations.Annotations;
 export declare const remediateOnExplained: import("effect/Schema").Annotations.Annotations;

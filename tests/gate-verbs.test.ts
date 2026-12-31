@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { formatReviewReport, type GateReceipt, type GateReviewReport, RUNGS, sha256Hex } from "eris/gates-contract";
 import { checkGates, latestListingReceipts } from "../plugins/gate/check";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
@@ -180,6 +180,9 @@ const put = (payload: unknown, version: "v1" | "v2" = "v2", id = `c-${clock}`) =
   return id;
 };
 
+/** A build that adds one rule of its own. */
+const XYZZY: GateDefaults = { extraSecretRules: (text) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []) };
+
 const artifactFile = () => {
   const file = join(home, "plan.md");
   writeFileSync(file, "plan");
@@ -277,6 +280,73 @@ describe("record and check round trip", () => {
     // PAIRED: the format named, not pasted, is recorded, so the refusal above is the scan's.
     expect((await run("Pat asked: reject bare `mnd_` handles")).code).toBe(0);
     expect(posts()).toHaveLength(1);
+  });
+
+  // admits: boundary-io: a distribution's own rule must stop every text the built-in scan stops, or that text lands in a tracker comment; dropped at any one call, that field is sent. Observed at the block and the request log, paired with the same call in a build that adds none.
+  it.each([
+    ["record", "--evidence", (x: string) => `ran it with ${x}`],
+    ["record", "--log", (x: string) => `ran it with ${x}`],
+    ["record", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["record", "--actor", (x: string) => `${x}@example.com`],
+    ["skip", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["skip", "--reason", (x: string) => `the store refused ${x}`],
+    ["skip", "--actor", (x: string) => `${x}@example.com`],
+  ])("refuses a distribution's extra rule in %s %s, and refuses when that rule throws", async (verb, flag, text) => {
+    const words = (value: string) => {
+      const file = join(home, "run.log");
+      if (flag === "--log") writeFileSync(file, value);
+      const given: Record<string, string> = { "--authorized": "Pat asked: do it", "--actor": "a@example.com", ...(verb === "skip" ? { "--reason": "not needed on this change" } : { "--verdict": "PASS" }), [flag]: flag === "--log" ? file : value };
+      return [verb, "plan-review", "--issue", ISSUE, "--artifact", artifactFile(), ...Object.entries(given).flat()];
+    };
+    const r = await gate(words(text("xyzzy-1234")), { defaults: XYZZY });
+    expect({ code: r.code, out: r.out, sent: seen.length }).toEqual({ code: 2, out: "", sent: 0 });
+    expect(r.err).toContain(flag === "--actor" ? "--actor is invalid" : `${flag}${flag === "--log" || flag === "--evidence" ? " #1" : ""} holds a secret (xyzzy)`);
+    expect(r.err).not.toContain("xyzzy-1234");
+
+    const broken = await gate(words(text("plugh")), { defaults: { extraSecretRules: (t) => { throw new Error(`cannot read ${t}`); } } });
+    expect({ code: broken.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(broken.err).toContain("slug: gate-secret-detected");
+    expect(broken.err).toContain("the secret scan could not run");
+    expect(broken.err).not.toContain("plugh");
+
+    // PAIRED: ordinary text passes the extra rule, and a build that adds none posts what the rule refused.
+    expect((await gate(words(text("plugh")), { defaults: XYZZY })).code).toBe(0);
+    expect((await gate(words(text("xyzzy-1234")))).code).toBe(0);
+    expect(posts()).toHaveLength(2);
+  });
+
+  // admits: boundary-io: the built-in scan must still run when a build adds rules; one that answers "no match" for a credential must not let it through. Observed at the block and the request log.
+  it("keeps the built-in rules whatever the extra ones answer", async () => {
+    const secret = ["ghp", "Zk3vQ9xW7bN2mR8tY5cL1pD6sF4gH0jKaBcE"].join("_");
+    const r = await gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--evidence", secret, "--actor", "a@example.com"], { defaults: { extraSecretRules: () => [] } });
+    expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+    expect(r.err).toContain("--evidence #1 holds a secret (github-pat)");
+  });
+
+  // admits: boundary-io: an artifact and a doctrine section travel compressed, where no later scan can read them; an extra rule must drop the copy and keep the receipt, as a built-in one does, on a record and on the skip `check` writes itself. Observed at the posted receipts.
+  it("carries no copy of an artifact or a doctrine section an extra rule matches", async () => {
+    const file = join(home, "doctrine.md");
+    const doctrine = (word: string) => writeFileSync(file, `active: fast\n\n## fast\n\nThe ${word} posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n    sdk-check: off\n\`\`\`\n`);
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "quick: [sdk-check]\n");
+    type Copied = { copy?: { content: string } };
+    const last = () => posts().at(-1)!.receipt as unknown as { gate: string; artifact: Copied; doctrine: Copied };
+    const record = () => gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", file, "--doctrine", file, "--actor", "a@example.com"], { defaults: XYZZY });
+
+    doctrine("xyzzy-1234");
+    const r = await record();
+    expect(r.code).toBe(0);
+    expect(r.err).toContain("no copy carried: the secret scan matched xyzzy");
+    expect([last().artifact.copy, last().doctrine.copy]).toEqual([undefined, undefined]);
+    const check = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file], { defaults: XYZZY });
+    expect(check.code).toBe(0);
+    expect([last().gate, last().doctrine.copy]).toEqual(["sdk-check", undefined]);
+
+    // PAIRED: the same file without the word travels whole.
+    doctrine("ordinary");
+    expect((await record()).code).toBe(0);
+    expect(gunzipSync(Buffer.from(last().artifact.copy!.content, "base64")).toString()).toContain("The ordinary posture.");
+    expect(gunzipSync(Buffer.from(last().doctrine.copy!.content, "base64")).toString()).toContain("The ordinary posture.");
   });
 
   // admits: boundary-io: a door-signoff carrying an unlock action over a file artifact is unconditionally rejected as stale-head by unlock; record must refuse it before sending, warn on non-unlock file artifacts, and stay quiet on committed git artifacts and non-passing verdicts.
@@ -529,7 +599,7 @@ describe("check statuses", () => {
     expect(plain).toMatchObject({ code: 0, out: `final-gates\tpass\tPASS\nrevert-path\tpass\tPASS\n@floor\tpass\tU1\n@door\t${AUTO}\tU1\n@asks\tclear\t0\n` });
 
     // --ids on --profile surfaces real IDs (including auto-recorded doctrine skip and floor rows), '-' when absent, and keeps @-rows at 3 columns.
-    const withIds = await gate(["check", "--issue", ISSUE, "--profile", "full", "--profiles", profiles, "--doctrine", file, "--ids"]);
+    const withIds = await gate(["check", "--issue", ISSUE, "--profile", "full", "--profiles", profiles, "--doctrine", file, "--ids"], { cwd: checkout("acme/shop", { "README.md": "hi\n" }) });
     expect(withIds.code).toBe(3);
     const lines = withIds.out.trim().split("\n");
     const sdkSkip = posts().find((p) => p.receipt.gate === "sdk-check");
@@ -732,27 +802,138 @@ describe("check statuses", () => {
   });
 });
 
+describe("understand-scope surface count", () => {
+  const registry = (...names: string[]) => `surfaces:\n${names.map((n) => `  ${n}:\n    paths: [${n}/**]\n`).join("")}`;
+  const FOUR = ["auth", "cors", "secrets", "webhooks"];
+  const scope = (dir: string, ...evidence: string[]) =>
+    gate(["record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...evidence.flatMap((e) => ["--evidence", e])], { cwd: dir });
+
+  // admits: integration: the crossing comes from a real git diff, untracked files and the registry at the fork; a guard that reads only one of them records an unsplit change, observed at the exit, the named surfaces and the POST log.
+  it("refuses a branch that crosses more than three registered surfaces until a carve-override says why", async () => {
+    /** When the branch diff, its untracked files or the fork's registry stop counting, a four-surface change records its scope unchallenged; observed at the slug and the empty POST log. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR), "README.md": "x\n" });
+    const touch = (name: string) => {
+      mkdirSync(join(dir, name), { recursive: true });
+      writeFileSync(join(dir, name, "a.ts"), "x\n");
+    };
+    for (const name of FOUR.slice(0, 3)) touch(name);
+    // The branch also drops a surface from its own registry: the fork's still counts.
+    writeFileSync(join(dir, ".claude/surfaces.yml"), registry("auth"));
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "three surfaces");
+    expect((await scope(dir)).code).toBe(0);
+    expect(posts()).toHaveLength(1);
+
+    touch("webhooks");
+    const refused = await scope(dir);
+    expect({ code: refused.code, posted: posts().length }).toEqual({ code: 3, posted: 1 });
+    expect(refused.err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+    expect(refused.err).toContain("slug: gate-mega-slice-uncarved");
+
+    // Committed, then undone in the working tree only: the commit still merges, so it still counts.
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "fourth surface");
+    rmSync(join(dir, "webhooks"), { recursive: true });
+    expect((await scope(dir)).err).toContain("crosses 4 registered surfaces (auth, cors, secrets, webhooks)");
+
+    for (const empty of ["carve-override:", "carve-override: no", "carve-override: <why it cannot be split>"]) expect((await scope(dir, empty)).code).toBe(3);
+    expect((await scope(dir, "carve-override: one rename that must land in every surface at once")).code).toBe(0);
+    // Brackets inside a written reason are not a placeholder.
+    expect((await scope(dir, "carve-override: Result<T> changes shape in every surface at once")).code).toBe(0);
+    expect(posts()).toHaveLength(3);
+  });
+
+  // admits: integration: each side of git can register a surface the others lack; one left unread lets an edit to the registry hide a crossing. Observed at the named surfaces over real commits.
+  it("counts a surface registered on any one side: the base's tip, HEAD or the working tree", async () => {
+    /** When a side of the registry stops being read, an edit on another side hides the fourth surface; observed at the refusal. */
+    const three = registry(...FOUR.slice(0, 3));
+    const path = ".claude/surfaces.yml";
+    const start = () => {
+      const dir = checkout("o/r", { [path]: three, "README.md": "x\n" });
+      git(dir, "checkout", "-qb", "feat");
+      for (const name of FOUR) {
+        mkdirSync(join(dir, name), { recursive: true });
+        writeFileSync(join(dir, name, "a.ts"), "x\n");
+      }
+      git(dir, "add", ...FOUR);
+      git(dir, "commit", "-qm", "four paths, three registered");
+      return dir;
+    };
+    const commitRegistry = (dir: string) => {
+      writeFileSync(join(dir, path), registry(...FOUR));
+      git(dir, "commit", "-qm", "register the fourth", path);
+    };
+    const refused = "crosses 4 registered surfaces (auth, cors, secrets, webhooks)";
+    expect((await scope(start())).code).toBe(0);
+
+    const inTree = start();
+    writeFileSync(join(inTree, path), registry(...FOUR));
+    expect((await scope(inTree)).err).toContain(refused);
+
+    const atHead = start();
+    commitRegistry(atHead);
+    writeFileSync(join(atHead, path), three);
+    expect((await scope(atHead)).err).toContain(refused);
+
+    const onMain = start();
+    git(onMain, "checkout", "-q", "main");
+    commitRegistry(onMain);
+    git(onMain, "update-ref", "refs/remotes/origin/main", "main");
+    git(onMain, "checkout", "-q", "feat");
+    expect((await scope(onMain)).err).toContain(refused);
+  });
+
+  // admits: algorithmic: a scope is recorded before any code exists, so the declared names are the only signal; counting unregistered or repeated names, or another gate's evidence, would refuse work that is small enough.
+  it("counts the registered names a surfaces: line declares, once each, on a passing understand-scope only", async () => {
+    /** When declared names are ignored, or unregistered and repeated ones count, the guard misses planned work or blocks small work; observed at the exit code. */
+    const dir = checkout("o/r", { ".claude/surfaces.yml": registry(...FOUR) });
+    expect((await scope(dir, "surfaces: auth, cors, secrets, auth, billing, docs")).code).toBe(0);
+    expect((await scope(dir, "surfaces: auth, cors", "- Surfaces: `secrets`, `webhooks`")).code).toBe(3);
+    const other = (name: string, verdict: string) => gate(["record", name, "--issue", ISSUE, "--verdict", verdict, "--artifact", artifactFile(), "--actor", "a@example.com", "--evidence", `surfaces: ${FOUR.join(", ")}`], { cwd: dir });
+    expect((await other("understand-scope", "BLOCKING")).code).toBe(0);
+    expect((await other("plan-review", "PASS")).code).toBe(0);
+    const bare = checkout("o/r", { "README.md": "x\n" });
+    expect((await scope(bare, `surfaces: ${FOUR.join(", ")}`)).code).toBe(0);
+
+    // A repo with no commit yet: no HEAD to read, and the working tree's registry still holds the names.
+    const fresh = realpathSync(mkdtempSync(join(sandbox, "fresh-")));
+    git(fresh, "init", "-q", "-b", "main");
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    mkdirSync(join(fresh, ".claude"));
+    writeFileSync(join(fresh, ".claude/surfaces.yml"), registry(...FOUR));
+    expect((await scope(fresh, "surfaces: auth")).code).toBe(0);
+    expect((await scope(fresh, `surfaces: ${FOUR.join(", ")}`)).err).toContain("slug: gate-mega-slice-uncarved");
+
+    // Nothing to measure the branch from: the declared names still hold, and the gap is said.
+    git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+    const unmeasured = await scope(dir, "surfaces: auth");
+    expect({ code: unmeasured.code, warned: unmeasured.err.includes("WARN gate record: origin/main shares no commit") }).toEqual({ code: 0, warned: true });
+    expect((await scope(dir, `surfaces: ${FOUR.join(", ")}`)).code).toBe(3);
+  });
+});
+
 describe("profiles and doctrine", () => {
   const doctrine = (gates: string) => `active: fast\n\n## fast\n\nThe fast posture.\n\n\`\`\`yaml\npolicy:\n  gates:\n${gates}\n\`\`\`\n`;
 
   // admits: integration: an `off` gate under the active posture must be skipped by a doctrine receipt written through the store (and only observed under --dry-run), a once-at-end gate deferred; observed at the rows and the POST log.
   it("records a doctrine skip for an off gate, defers a once-at-end gate, and writes nothing under --dry-run", async () => {
+    const cwd = checkout("acme/shop", { "README.md": "hi\n" });
     const file = join(home, "doctrine.md");
     writeFileSync(file, doctrine("    plan-review: off\n    sdk-check: once-at-end"));
     const profiles = join(home, "profiles.yaml");
     writeFileSync(profiles, "quick: [plan-review, sdk-check]\nguarded: { require: [plan-review], forbid: [remediate-launch] }\n");
-    const dry = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file, "--dry-run"]);
+    const dry = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file, "--dry-run"], { cwd });
     expect({ code: dry.code, out: dry.out }).toEqual({ code: 0, out: "plan-review\tskipped\tdoctrine fast sets gates.plan-review: off\nsdk-check\tdeferred\t-\n" });
     expect(posts()).toEqual([]);
 
-    const wet = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file]);
+    const wet = await gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file], { cwd });
     expect({ code: wet.code, out: wet.out }).toEqual({ code: 0, out: "plan-review\tskipped\tSKIPPED\nsdk-check\tdeferred\t-\n" });
     expect(posts().map((p) => [p.receipt.gate, p.receipt.authorized, p.receipt.actor])).toEqual([["plan-review", "doctrine:fast", expect.stringMatching(/^doctrine:fast@[0-9a-f]{12}$/)]]);
     expect(wet.err).toContain("doctrine: recorded plan-review SKIPPED as doctrine:fast@");
 
     // The posture turns the gate back on: the skip no longer holds.
     writeFileSync(file, doctrine("    plan-review: on"));
-    const stale = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--doctrine", file]);
+    const stale = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--doctrine", file], { cwd });
     expect({ code: stale.code, out: stale.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
 
     // A forbidden gate: absent until a receipt for it exists.
@@ -761,6 +942,171 @@ describe("profiles and doctrine", () => {
     put(receipt({ gate: "remediate-launch" }));
     const forbidden = await gate(["check", "--issue", ISSUE, "--profile", "guarded", "--profiles", profiles]);
     expect({ code: forbidden.code, out: forbidden.out }).toEqual({ code: 3, out: "plan-review\tskipped\tSKIPPED\nremediate-launch\tforbidden\tPASS\n" });
+  });
+
+  const SURFACES = "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n";
+  /** A checkout on branch `feat` whose one commit past origin/main writes `change` (null deletes the path). */
+  const branch = (base: Record<string, string>, change: Record<string, string | null>) => {
+    const dir = checkout("acme/shop", { "README.md": "hi\n", "src/auth/login.ts": "1\n", ...base });
+    git(dir, "checkout", "-q", "-b", "feat");
+    for (const [rel, body] of Object.entries(change)) {
+      if (body === null) unlinkSync(join(dir, rel));
+      else {
+        mkdirSync(join(dir, rel, ".."), { recursive: true });
+        writeFileSync(join(dir, rel), body);
+      }
+    }
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "change");
+    return dir;
+  };
+  /** `check --profile quick` ([plan-review], or `gates`) in `cwd` under a posture that sets `off` off. */
+  const quick = (cwd: string, opts: { gates?: string; off?: string; args?: string[] } = {}) => {
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine(`    ${opts.off ?? "plan-review"}: off`));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, `quick: [${opts.gates ?? "plan-review"}]\n`);
+    return gate(["check", "--issue", ISSUE, "--profile", "quick", "--profiles", profiles, "--doctrine", file, ...(opts.args ?? [])], { cwd });
+  };
+
+  // admits: integration: the posture skip a run records on the default profile must not carry an escalated run past the gate; seen across the doctrine file, the stored receipt and check's rows.
+  it("holds a gate the posture raises on one profile, even over a doctrine skip already recorded", async () => {
+    /** When the profile stops reaching check, a deep run passes on the posture's skip; observed at the row, the exit and the POST log. */
+    const plain = branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" });
+    const file = join(home, "doctrine.md");
+    writeFileSync(file, doctrine("    plan-review: off\n  profile_gates:\n    deep:\n      plan-review: on"));
+    const profiles = join(home, "profiles.yaml");
+    writeFileSync(profiles, "spine: [plan-review]\ndeep: [plan-review]\n");
+    const check = (profile: string, cwd = plain) => gate(["check", "--issue", ISSUE, "--profile", profile, "--profiles", profiles, "--doctrine", file], { cwd });
+
+    const missing = await check("deep");
+    expect({ code: missing.code, out: missing.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n", posted: 0 });
+    expect((await check("spine")).out).toBe("plan-review\tskipped\tSKIPPED\n");
+    const stale = await check("deep");
+    expect({ code: stale.code, out: stale.out, posted: posts().length }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n", posted: 1 });
+    expect(stale.err).toContain("profile_gates.deep.plan-review: on");
+
+    // The raise adds to the tier-1 floor: the profile it does not name is still held on a registered surface.
+    const tierOne = await check("spine", branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" }));
+    expect({ code: tierOne.code, out: tierOne.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
+    expect(tierOne.err).toContain("touches registered surface(s) auth");
+
+    // A human's skip still holds on any profile.
+    put(receipt({ verdict: "SKIPPED", authorized: "someone asked: skip", reason: "not needed here" }));
+    expect((await check("deep")).code).toBe(0);
+  });
+
+  // admits: integration: a posture's `off` honoured on a tier-1 diff ships a security change no one planned or reviewed; the crossing is read from real git, observed at the row, the exit code and the POST log.
+  it("holds an off plan-review and adversarial-review on a change to a registered surface, and still skips other gates and other paths", async () => {
+    const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" });
+    for (const name of ["plan-review", "adversarial-review"]) {
+      const held = await quick(tierOne, { gates: name, off: name });
+      expect({ code: held.code, out: held.out }).toEqual({ code: 3, out: `${name}\tmissing\t-\n` });
+      expect(held.err).toContain(`sets gates.${name}: off, but the change touches registered surface(s) auth (src/auth/login.ts)`);
+    }
+    expect(posts()).toEqual([]);
+    expect((await quick(tierOne, { gates: "sdk-check", off: "sdk-check" })).code).toBe(0);
+
+    const elsewhere = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" }));
+    expect({ code: elsewhere.code, out: elsewhere.out }).toEqual({ code: 0, out: "plan-review\tskipped\tSKIPPED\n" });
+
+    // A registry named on the command line is read beside the default one, not in its place.
+    const swapped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n", "own.yml": SURFACES.replace("src/auth", "elsewhere") }), { args: ["--dry-run", "--registry", "own.yml"] });
+    expect(swapped.code).toBe(3);
+
+    // A branch cannot unregister the surface it changes.
+    const dropped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { ".claude/surfaces.yml": null, "src/auth/login.ts": "2\n" }));
+    expect({ code: dropped.code, out: dropped.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
+  });
+
+  // admits: integration: a doctrine skip recorded before the diff reached the surface, or read through --gates, would carry past the hold, while the human's own skip must still lift it; observed at the row and exit code.
+  it("reads a recorded doctrine skip as stale on a registered surface, and honours a mandate or human skip", async () => {
+    const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" });
+    put(receipt({ verdict: "SKIPPED", authorized: "doctrine:fast", reason: "doctrine fast sets it off" }));
+    expect((await quick(tierOne)).out).toBe("plan-review\tdoctrine-stale\tSKIPPED\n");
+    const named = await gate(["check", "--issue", ISSUE, "--gates", "plan-review", "--doctrine", join(home, "doctrine.md")], { cwd: tierOne });
+    expect({ code: named.code, out: named.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
+
+    put(receipt({ verdict: "SKIPPED", authorized: "Ada asked: skip this review", reason: "reviewed by hand" }));
+    expect(await quick(tierOne)).toMatchObject({ code: 0, out: "plan-review\tskipped\tSKIPPED\n" });
+    store[ISSUE] = [];
+    const mandate = {
+      id: "01HZX3K5Q8W2N4R6T8V0Y2B4D6",
+      use_id: "01HZX3K5Q8W2N4R6T8V0Y2B4D7",
+      root_id: "01HZX3K5Q8W2N4R6T8V0Y2B4D8",
+      scope: `sr:us:mandate:gate:skip?gate=plan-review&work_ref=linear:${ISSUE}`,
+      chain_digest: "A".repeat(43),
+      attestation: "aa.bb.cc",
+    };
+    put(receipt({ schema: "gate-receipt@v3", verdict: "SKIPPED", reason: "reviewed by hand", mandate }));
+    expect(await quick(tierOne)).toMatchObject({ code: 0, out: "plan-review\tskipped\tSKIPPED\n" });
+  });
+
+  // admits: integration: a commit undone only in the working tree still merges, and a check run where the change is not in view proves nothing; observed at the row, and at the WARN when nothing is in view.
+  it("counts a committed crossing the working tree has undone, and says when it sees no change", async () => {
+    const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" });
+    writeFileSync(join(tierOne, "src/auth/login.ts"), "1\n");
+    const undone = await quick(tierOne, { args: ["--dry-run"] });
+    expect({ code: undone.code, out: undone.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n" });
+    git(tierOne, "checkout", "-q", "-f", "main");
+    writeFileSync(join(tierOne, "scratch.txt"), "x\n");
+    const elsewhere = await quick(tierOne, { args: ["--dry-run"] });
+    expect(elsewhere.code).toBe(0);
+    expect(elsewhere.err).toContain("WARN plan-review: whether the change is tier-1 is not checked: no committed change from the base is seen");
+    const named = await quick(tierOne, { args: ["--dry-run", "--head-sha", git(tierOne, "rev-parse", "feat")] });
+    expect(named.code).toBe(3);
+  });
+
+  // admits: integration: an estate with no registry cannot say its change is not tier-1, and reading that as "no surface" is how a toy verifier shipped unreviewed; observed at the row and exit code over real git trees.
+  it("holds an off plan-review in an estate with no surface registry, bar the change that adds one", async () => {
+    for (const [manifest, body] of [["eris.config.ts", 'export default { service: "shop" };\n'], ["eris.yaml", "service: shop\n"], ["pragma.ts", ""]] as const) {
+      const held = await quick(branch({ [manifest]: body }, { "README.md": "bye\n" }), { args: ["--dry-run"] });
+      expect({ manifest, code: held.code, out: held.out }).toEqual({ manifest, code: 3, out: "plan-review\tmissing\t-\n" });
+      expect(held.err).toContain(`the repo has a root ${manifest} and no .claude/surfaces.yml on its base`);
+    }
+    const adopting = await quick(branch({ "pragma.ts": "" }, { ".claude/surfaces.yml": SURFACES }), { args: ["--dry-run"] });
+    expect(adopting.code).toBe(0);
+    // A registry the branch adds beside other work would let the change draw its own bar.
+    const selfDrawn = await quick(branch({ "pragma.ts": "" }, { ".claude/surfaces.yml": SURFACES, "src/pay.ts": "1\n" }), { args: ["--dry-run"] });
+    expect({ code: selfDrawn.code, out: selfDrawn.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n" });
+    const notesOnly = await quick(branch({ "pragma.ts": "" }, { "thoughts/plan.md": "x\n" }), { args: ["--dry-run"] });
+    expect(notesOnly.code).toBe(0);
+    const plain = await quick(branch({}, { "README.md": "bye\n" }), { args: ["--dry-run"] });
+    expect(plain.code).toBe(0);
+  });
+
+  // admits: boundary-io: a change git cannot read must not be taken for one that touches nothing; observed at the row for a directory outside any checkout, an unknown base and a registry that does not decode.
+  it("holds an off plan-review when the change or the registry cannot be read", async () => {
+    const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" });
+    const broken = branch({ ".claude/surfaces.yml": "surfaces: []\n" }, { "README.md": "bye\n" });
+    for (const [cwd, args, why] of [
+      [home, [], "is not a git checkout"],
+      [tierOne, ["--base", "origin/nowhere"], "base origin/nowhere names no commit"],
+      [broken, [], ".claude/surfaces.yml"],
+      [tierOne, ["--registry", ".claude/surface.yml"], "--registry .claude/surface.yml names no file"],
+    ] as const) {
+      const held = await quick(cwd, { args: ["--dry-run", ...args] });
+      expect({ why, code: held.code, out: held.out }).toEqual({ why, code: 3, out: "plan-review\tmissing\t-\n" });
+      expect(held.err).toContain(why);
+    }
+  });
+
+  // admits: integration: a posture that names a leaner profile would drop plan-review without ever setting it off; observed at the extra row for a run's last check, and its absence where no surface is touched.
+  it("adds plan-review to a final-gates profile that leaves it out when the change touches a registered surface", async () => {
+    const lean = { gates: "final-gates", off: "sdk-check" };
+    const tierOne = branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n" });
+    expect((await quick(tierOne, lean)).out).toStartWith("final-gates\tmissing\t-\nplan-review\tmissing\t-\n");
+    // Breaking its own registry does not hide the crossing the base's proves.
+    const broken = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { ".claude/surfaces.yml": "surfaces: []\n", "src/auth/login.ts": "2\n" }), lean);
+    expect(broken.out).toStartWith("final-gates\tmissing\t-\nplan-review\tmissing\t-\n");
+    put(receipt({ artifact: { _tag: "file", path: artifactFile(), sha256: sha256Hex("plan") } }));
+    expect((await quick(tierOne, lean)).out).toStartWith("final-gates\tmissing\t-\nplan-review\tpass\tPASS\n");
+    const elsewhere = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" }), lean);
+    expect(elsewhere.out).not.toContain("plan-review");
+    store[ISSUE] = [];
+    const unread = await quick(home, lean);
+    expect(unread.out).not.toContain("plan-review");
+    expect(unread.err).toContain("WARN plan-review: whether this profile owes it is not checked:");
   });
 
   // admits: integration: under --profile --dry-run, define-future in a git checkout with no root eris.yaml must print its repo:no-eris-yaml skip reason and record no receipt; observed at stdout, exit code and POST log.
@@ -917,6 +1263,19 @@ describe("floor, door, remediate and asks rows", () => {
     const full = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
     expect(full.code).toBe(3);
     expect(full.err).toContain("slug: asks-listing-truncated");
+  });
+
+  // admits: integration: @asks passes while a held ask binds the issue, or stays blocked once it is withdrawn
+  it("fails on a held ask, blocking or not, and passes once withdrawn", async () => {
+    put(receipt({ gate: "final-gates" }));
+    asks = [{ id: "a1", question: "q?", door: "two-way", blocking: false, state: "held", binds: { issue: ISSUE } }];
+    const held = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(held.code).toBe(3);
+    expect(held.out).toContain("@asks\theld\t1\n");
+    expect(held.err).toContain("held ask(s): a1");
+    asks = [{ ...(asks[0] as object), state: "withdrawn" }];
+    const cleared = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(cleared.out).toContain("@asks\tclear\t0\n");
   });
 
   // admits: boundary-io: a PR-scoped blocking ask on a multi-repo issue must not hold a sibling PR in another repo or PR number, while issue-wide asks and issue-level checks (no --pr) still hold; observed at @asks across --pr and bare checks.

@@ -74,6 +74,11 @@ export declare const loadDoctrine: (input: ContextInput, root: string) => Effect
         readonly gates?: {
             readonly [x: string]: "on" | "lite" | "once-at-end" | "off";
         } | undefined;
+        readonly profile_gates?: {
+            readonly [x: string]: {
+                readonly [x: string]: "on" | "lite" | "once-at-end";
+            };
+        } | undefined;
         readonly signoff?: {
             readonly raise?: {
                 readonly [x: string]: {
@@ -167,6 +172,11 @@ export declare const loadContext: (input: ContextInput) => Effect.Effect<{
         readonly escalate_on?: readonly ("U1" | "U2" | "U3" | "one-way-door" | "cross-repo-seam")[] | undefined;
         readonly gates?: {
             readonly [x: string]: "on" | "lite" | "once-at-end" | "off";
+        } | undefined;
+        readonly profile_gates?: {
+            readonly [x: string]: {
+                readonly [x: string]: "on" | "lite" | "once-at-end";
+            };
         } | undefined;
         readonly signoff?: {
             readonly raise?: {

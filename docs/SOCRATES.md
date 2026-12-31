@@ -5,9 +5,9 @@ locally against `rubric@v4`, submits candidates for review, manages settings, en
 projects and what each one owns, compiles decisions into PR review criteria, and resolves closed
 review Epics.
 
-All verbs that contact the Socrates endpoint use the `eris login` bearer of the org the current
-directory acts as (`ERIS_ORG`, else `repo.org` in the nearest `eris.yaml`, else the default org;
-see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
+All verbs that contact the Socrates endpoint use the `eris login` bearer of the tracker org the
+current directory acts as (`ERIS_ORG`, else `repo.tracker_org` or `repo.org` in the nearest
+`eris.yaml`, else the default org; see [YAK.md](YAK.md#more-than-one-org-repoorg-and-eris-whoami)). `classify`, `discover`, and
 `policy --cached` run locally with no network request.
 
 ```
@@ -21,6 +21,8 @@ eris socrates submit        --title <text> --statement <text> --source <url> [--
                             [--fragment <path>#L<x>[-L<y>]]... [--allow-redaction <class> --override-reason <text>] [--output json]
 eris socrates status        [--candidate <id>] [--output json]
 eris socrates resolve       <epic> [--amend <child>=<path>]... [--output json]
+eris socrates harmonize     [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates revert        (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
 eris socrates discover      [--since <rev>] [--limit <n>] [--output json]
 eris socrates discover      --advance <rev> [--output json]
 eris socrates evidence      <fragment-id> [--output json]
@@ -30,7 +32,7 @@ eris socrates dream         [--team <key|id>] [--dry-run | --apply] [--output js
 eris socrates dream         --run <id> | --reset-tombstones [--hash <8hex>] [--team <key|id>] [--apply] [--output json]
 eris socrates enrol         <project> [--remove] [--output json]
 eris socrates scope         [--output json]
-eris socrates settings      policy|enrolment|projects|assets|health|usage|detail|teams|canon|team ... [--output json]
+eris socrates settings      policy|harmonize|enrolment|projects|assets|health|usage|detail|teams|canon|team ... [--output json]
 ```
 
 Every verb accepts `--output json` (or `--json`); see [OUTPUT-CONTRACT.md §3](OUTPUT-CONTRACT.md#3-machine-surfaces)
@@ -203,12 +205,40 @@ clears them, so the next run may propose the change again.
 A run can take a few minutes. The command waits and prints the run's id on stderr; `--run <id>` reads
 a run already started.
 
+## `harmonize` and `revert`
+
+```bash
+eris socrates harmonize [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--output json]
+eris socrates revert (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
+```
+
+Exception-only auto-harmonize sweeps open Socrates review Epics (or one named `--epic`),
+auto-applying clean single-project decisions after the veto window and carrying over exceptions
+(Conflicts, PRDs, Canon proposals, end-condition rejections, and entries with reviewer comments).
+Only an org admin may run `harmonize` or `revert`.
+
+| Flag | Verb | Meaning |
+|---|---|---|
+| `--epic <id>` | `harmonize` | Sweep only this review Epic (identifier or Linear id, ≤ 128 chars); cannot be combined with `--limit` |
+| `--force` | `harmonize` | Apply clean entries immediately without waiting for the veto window |
+| `--filter-nfr-conflicts` | `harmonize` | Dismiss compliance-only NFR conflict cards during the sweep |
+| `--limit <n>` | `harmonize` | Maximum open Epics to scan in an org-wide sweep (`1`–`50`) |
+| `--candidate <id>` | `revert` | Candidate id to supersede (exclusive with `--entry`) |
+| `--entry <id>` | `revert` | Living-doc entry id to supersede (exclusive with `--candidate`; pass `--candidate` if ambiguous across projects) |
+| `--reason <text>` | `revert` | Optional reason recorded on the superseded entry and revert receipt (≤ 500 chars) |
+
+`revert` moves the living-doc entry into `## Superseded` and posts an idempotent revert receipt.
+Re-running `revert` on an already-reverted entry changes nothing and prints `already reverted`.
+Canon entries cannot be reverted here.
+
 ## `enrol` and `settings`
 
 ```bash
 eris socrates enrol <project> [--remove]
 eris socrates settings policy [--threshold <n>] [--verbosity <v>] [--escalation <e>] \
   [--reporting <r>] [--auto-resolve on|off] [--gate <key>=on|off]... [--weight <key>=<n>]... [--preview]
+eris socrates settings harmonize [--auto on|off] [--veto-hours <n>] \
+  [--source-comment on|off] [--exception-card on|off] [--operator-ask on|off]
 eris socrates settings enrolment [<project> [--remove]]
 eris socrates settings projects
 eris socrates settings assets <project> [--repo <owner/name>]... [--package <pkg>]... \
@@ -226,6 +256,7 @@ eris socrates settings team --clear [--project <name>]
 |---|---|---|
 | `enrol <project> [--remove]` | org admin | Enrols or unenrols a Linear project (by name or id) so its living docs and review Epics run |
 | `settings policy` | read: any; write: org admin | Shows or updates scoring policy (`--threshold`, `--verbosity`: `spine\|load_bearing\|considered\|chatty\|everything`, `--escalation`: `off\|evidence\|connected_repos`, `--reporting`: `pulse\|epic_comment\|none`, `--auto-resolve on\|off`, `--gate`, `--weight`); `--preview` previews changes without sending |
+| `settings harmonize` | read: any; write: org admin | Shows or partially updates opt-in nightly auto-harmonize (`--auto on\|off`, `--veto-hours <1-168>`) and end-condition durability escalation channels (`--source-comment`, `--exception-card`, `--operator-ask`, each `on\|off`). Omitted flags keep their stored values |
 | `settings enrolment [<project> [--remove]]` | read: any; write: org admin | Lists enrolled projects and their Linear links, or enrols/unenrols `<project>` (same write as `enrol`) |
 | `settings projects` | org admin | Lists readable Linear projects and whether each is enrolled |
 | `settings assets <project> [--repo] [--package] [--url] [--surface]` | read: any; write: org admin | Binds the repos, packages, URLs and surfaces an enrolled project owns, or with no list flag prints what an active project has bound ([below](#settings-assets-and-scope)) |

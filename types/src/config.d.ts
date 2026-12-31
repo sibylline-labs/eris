@@ -37,6 +37,8 @@ export interface RepoConfig {
     readonly github?: string;
     /** The org this repo's commands act as: the id `eris whoami` prints. */
     readonly org?: string;
+    /** Optional org for tracker and governance verbs when distinct from `repo.org`. */
+    readonly tracker_org?: string;
     readonly linear_prefixes?: readonly string[];
     readonly frontend_roots?: readonly string[];
     readonly session_root?: string;

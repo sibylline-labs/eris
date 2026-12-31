@@ -1460,6 +1460,104 @@ describe("redact() — a credential of any length", () => {
   }, HANG_TEST_TIMEOUT_MS);
 });
 
+// --- recovery phrases and author names -------------------------------------------
+
+describe("redact() — a recovery phrase", () => {
+  const V = "«redacted:assignment»";
+  // Invented words, not a phrase from any wallet.
+  const WORDS = "cat river candle orbit tunnel velvet garden pencil walnut harbor copper lantern".split(" ");
+  const words = (n: number): string[] => Array.from({ length: n }, (_, i) => WORDS[i % WORDS.length]);
+  const PHRASE = WORDS.join(" ");
+
+  it("when a recovery phrase follows a MNEMONIC or SEED name, it is redacted whole, once", () => {
+    /** When a value ends at the first space, or the scan stops at a word count, the rest of a wallet's phrase ships; observed at redact().text and .counts. */
+    for (const name of ["MNEMONIC", "seed", "WALLET_MNEMONIC", "walletSeed", '"mnemonic"', `${"n".repeat(70)}_SEED`]) {
+      for (const n of [12, 15, 18, 21, 24, 25, 33]) {
+        for (const gap of [" ", "\n", "\r\n  "]) {
+          const once = redact(`a ${name}: ${words(n).join(gap)}, next`);
+          expect({ name, n, gap, text: once.text, total: once.total }).toEqual({ name, n, gap, text: `a ${name}: ${V}, next`, total: 1 });
+          expect(redact(once.text)).toMatchObject({ text: once.text, total: 0 });
+        }
+      }
+    }
+  });
+
+  it("when the phrase sits in Markdown, YAML or an open quote, no word of it ships and the text around it stays", () => {
+    /** When punctuation before the first word hides the phrase from the scan, or the scan takes the next assignment's name, a phrase or that assignment's value ships; observed at redact().text. */
+    const cases: Array<[string, string]> = [
+      [`\`SEED=${PHRASE}\` ok`, `\`SEED=${V}\` ok`],
+      [`seed: \`${PHRASE}\` ok`, `seed: ${V} ok`],
+      [`mnemonic: |\n  ${PHRASE}\n\nnext words`, `mnemonic: |\n  ${V}\n\nnext words`],
+      [`mnemonic: >-\n  ${PHRASE}\n`, `mnemonic: >-\n  ${V}\n`],
+      [`MNEMONIC="${words(6).join(" ")}\n${words(6).join(" ")}"`, `MNEMONIC=${V}`],
+      [`SEED=${PHRASE}\nTOKEN=hunter2`, `SEED=${V}\nTOKEN=${V}`],
+      [`SEED=${PHRASE} password : hunter2`, `SEED=${V} password : ${V}`],
+      [`SEED=${PHRASE};${"postgres" + "://u:"}token=ab/cd,${TAIL}@db`, `SEED=${V}`],
+      [`seed: ${PHRASE} and then it failed`, `seed: ${V} and then it failed`],
+    ];
+    for (const [input, expected] of cases) expect(redact(input).text, input).toBe(expected);
+  });
+
+  it("when the words after a seed label are prose, they are kept", () => {
+    /** When the scan takes any run of short words, a sentence after `seed:` is lost from the report; observed at redact().text. */
+    for (const text of [
+      `seed: ${words(11).join(" ")}`,
+      "seed: replay the same input twice and check that both runs match exactly",
+      "seed: this run used fixed values, then every later step read them back again without error",
+      `seed: ${words(6).join(" ")}\n\n${words(6).join(" ")}`,
+      `the seed was fine: ${PHRASE}`,
+    ]) {
+      expect(redact(text)).toMatchObject({ text, total: 0 });
+    }
+  });
+
+  it("when 200KB repeats a name or a phrase, it completes in linear time", () => {
+    /** When the scan rereads a run from each name, or an author's value from each author name, these inputs take seconds; observed at the elapsed time. */
+    for (const unit of ["seed", "seed:", "seed : ", `seed: ${PHRASE} `, "author:", `co-author: ${"x".repeat(20)} `]) {
+      const start = performance.now();
+      redact(unit.repeat(Math.ceil(200_000 / unit.length)));
+      expect(performance.now() - start, unit).toBeLessThan(1000);
+    }
+  });
+});
+
+describe("redact() — author names", () => {
+  const V = "«redacted:assignment»";
+
+  it("when an author name is not a credential name, its value is kept, and every other AUTH name still governs", () => {
+    /** When the exemption is a prefix and not the whole name, a signing key under MINT_AUTHORITY ships; when it is missing, commit trailers lose their names. Observed at redact().text. */
+    for (const text of [
+      "Co-authored-by: Sam-Example-Longname <sam@example.com>",
+      "authored-by: Sam-Example-Longname",
+      "AUTHOR=samexample",
+      '{"author": "Sam Example"}',
+      "authority: srn:wire:accounts:thing",
+      "git log --author=Sam-Example-Longname",
+    ]) {
+      expect(redact(text)).toMatchObject({ text, total: 0 });
+    }
+    for (const name of ["AUTH", "AUTHORIZATION", "authorization", "authorized", "authorisation", "BASIC_AUTH", "MINT_AUTHORITY", "MINT-AUTHORITY", "AUTHOR_KEY", "authorship", "coauthor"]) {
+      expect(redact(`${name}=abcdefgh12345678 ok`).text).toBe(`${name}=${V} ok`);
+    }
+  });
+
+  it("when a value under an author name holds a secret, the secret is redacted", () => {
+    /** When the scan skips the whole value, or lets a name inside it take the next name as its value, a credential ships; observed at redact().text. */
+    const cases: Array<[string, string]> = [
+      ["author: token=hunter2", `author: token=${V}`],
+      [`author: ${GH_TOKEN}-${TAIL}`, `author: ${V}`],
+      [`author: by.${GH_TOKEN}-${TAIL}`, `author: ${V}`],
+      [`${GH_TOKEN}-authority: abcdefgh12345678`, `«redacted:github-token»-authority: ${V}`],
+      [`author: x1y2z3mnemonic: ab\`c\`\`SEED_PHRASE:\n${TAIL}`, `author: x1y2z3mnemonic: ${V}\n${V}`],
+    ];
+    for (const [input, expected] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(redact(once.text), input).toMatchObject({ text: expected, total: 0 });
+    }
+  });
+});
+
 // --- 5. redactDeep() — nested JSON-ish provenance ------------------------------
 
 describe("redactDeep() — nested value redaction for provenance", () => {

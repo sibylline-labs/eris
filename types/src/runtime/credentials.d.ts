@@ -130,7 +130,9 @@ export declare function resolveYaksBearer(fileConfig: YaksFileConfig, env?: Reco
     slug: "eris-login-required" | "yak-url-unresolved";
     fix: string;
 };
-/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` in a manifest (`path` names it, an `eris.config.ts` included), or the default. */
+/** Which org surface a command acts on: `"default"` (`repo.org`) or `"tracker"` (`repo.tracker_org`, else `repo.org`). */
+export type OrgSurface = "default" | "tracker";
+/** Which org a directory acts as, and why: `ERIS_ORG`, `repo.org` / `repo.tracker_org` in a manifest (`path` names it, an `eris.config.ts` included), or the default. */
 export type OrgSelection = {
     readonly org: string;
     readonly source: "env";
@@ -138,6 +140,7 @@ export type OrgSelection = {
     readonly org: string;
     readonly source: "eris.yaml";
     readonly path: string;
+    readonly field?: "repo.tracker_org";
 } | {
     readonly org: null;
     readonly source: "default";
@@ -156,21 +159,27 @@ export type OrgFailure = {
     fix: string;
 };
 /**
- * The org this directory acts as: `ERIS_ORG` when set, else `repo.org` in the
- * nearest manifest (`eris.config.ts` or `eris.yaml`) at or above `cwd` that names one, stopping at the
- * enclosing checkout's root (a `.git` entry), the home directory (its own
- * manifest and everything above it are never read) and a hard depth bound, else
- * the default org. A manifest inside a `node_modules` tree is a dependency's, never
- * the repo's, so it is not read. A malformed id, or a manifest on the walk that cannot be read
- * or parsed, fails `org-selector-invalid`: a broken manifest might be the one
- * selecting an org, so it is never skipped. So does a `.git` on the walk that
- * cannot be inspected: whether the walk has left the checkout is then unknown.
+ * The org this directory acts as: `ERIS_ORG` when set, else `repo.tracker_org`
+ * (when `opts.surface === "tracker"` and set) or `repo.org` in the nearest
+ * manifest (`eris.config.ts` or `eris.yaml`) at or above `cwd` that names one,
+ * stopping at the enclosing checkout's root (a `.git` entry), the home
+ * directory (its own manifest and everything above it are never read) and a
+ * hard depth bound, else the default org. A manifest inside a `node_modules`
+ * tree is a dependency's, never the repo's, so it is not read. A malformed id,
+ * or a manifest on the walk that cannot be read or parsed, fails
+ * `org-selector-invalid`: a broken manifest might be the one selecting an org,
+ * so it is never skipped. So does a `.git` on the walk that cannot be
+ * inspected: whether the walk has left the checkout is then unknown.
  */
-export declare function resolveOrgSelection(env: Record<string, string | undefined>, cwd: string, home?: string): Promise<{
+export declare function resolveOrgSelection(env: Record<string, string | undefined>, cwd: string, home?: string, opts?: {
+    readonly surface?: OrgSurface;
+}): Promise<{
     value: OrgSelection;
 } | OrgFailure>;
 /** `resolveOrgSelection` for a synchronous caller: the same walk, the same outcomes. */
-export declare function resolveOrgSelectionSync(env: Record<string, string | undefined>, cwd: string, home?: string): {
+export declare function resolveOrgSelectionSync(env: Record<string, string | undefined>, cwd: string, home?: string, opts?: {
+    readonly surface?: OrgSurface;
+}): {
     value: OrgSelection;
 } | OrgFailure;
 /** One org's flat `{ url, token }` view of the file, ready for `resolveYaksBearer` / `resolveUrl`. */
@@ -227,6 +236,7 @@ export declare function resolveOrgBearer(opts: {
     env: Record<string, string | undefined>;
     cwd: string;
     flag?: string;
+    surface?: OrgSurface;
 }): Promise<{
     value: OrgBearer;
 } | {

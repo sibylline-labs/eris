@@ -38,6 +38,8 @@ export { RexCoords };
 export declare const REX_MIN_VERSION = "1.0.0";
 /** The Rex session loops open their windows in, unless `--rex-session` names another. */
 export declare const REX_SESSION_DEFAULT = "eris-loops";
+/** The env var set inside every Rex window `openRexWindow` creates, naming its shared container session. */
+export declare const REX_LOOP_SESSION_ENV = "ERIS_LOOP_REX_SESSION";
 /** The wrapper's exit status when the env file cannot be read. */
 export declare const ENV_FILE_EXIT = 97;
 export declare const MULTIPLEXERS: readonly ["auto", "rex", "legacy"];

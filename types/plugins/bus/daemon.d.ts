@@ -145,6 +145,8 @@ export declare const ATTACH_BACKOFF_MS = 1000;
 export declare const ATTACH_BACKOFF_MAX_MS: number;
 /** How long after an attach a `bad_frame` is read as its answer. */
 export declare const ATTACH_ANSWER_MS = 5000;
+/** How long a socket publish waits for its `published` before the caller is told to use HTTP. */
+export declare const PUBLISH_ANSWER_MS = 5000;
 /** How long a handing-over daemon holds its hub socket for the new daemon's connect to replace it. */
 export declare const HANDOVER_DEADLINE_MS = 15000;
 export declare const LOCK_NAME = "bus.lock";
@@ -207,6 +209,8 @@ export interface StartBusOptions {
     readonly livenessBoundMs?: number | undefined;
     /** How long a hub socket holds before a fault is over; `HUB_SETTLED_MS` when absent. */
     readonly hubSettleMs?: number | undefined;
+    /** `PUBLISH_ANSWER_MS` when absent. */
+    readonly publishAnswerMs?: number | undefined;
     /** This device's id (`readDeviceId`), which the machine id is bound to; null or absent when it has none. */
     readonly deviceId?: string | null | undefined;
     /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */

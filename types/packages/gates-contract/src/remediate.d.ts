@@ -59,6 +59,12 @@ export interface Round {
     } | undefined;
     readonly reports: readonly DatedReport[];
 }
+/** The `BLOCKING` `adversarial-review` receipts since the last human clear, oldest first, by sanitized comment id: what bounds a review launch. */
+export interface ReviewCount {
+    readonly blocking: readonly string[];
+    /** The receipt that last cleared the count, if any. */
+    readonly clearedBy?: string | undefined;
+}
 export interface RemediationState {
     readonly rounds: readonly Round[];
     /** The active (or most recently cleared) `max_rounds` hand-off (a `remediate` BLOCKING), and the human-granted PASS that cleared it, if any. */
@@ -66,6 +72,8 @@ export interface RemediationState {
         readonly comment: string;
         readonly cleared?: string | undefined;
     } | undefined;
+    /** The review rounds since the last human clear; `stateOf` always sets it. */
+    readonly reviews?: ReviewCount | undefined;
     /** Whether any `remediate` receipt exists (a launch, hand-off or clear), or an unparseable timestamp was observed. */
     readonly any: boolean;
     /** Sanitized comment ids of records whose `createdAt` failed strict ISO-8601 parsing (fail closed in `remediateRow`). */

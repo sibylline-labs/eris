@@ -32,6 +32,7 @@ export type GateSlug =
   | "gate-ci-bot-surface"
   | "gate-ci-write-refused"
   | "gate-surfaces-invalid"
+  | "gate-mega-slice-uncarved"
   | "gate-monotone-wider"
   | "gate-monotone-unresolved"
   | "gate-ratchet-invalid"

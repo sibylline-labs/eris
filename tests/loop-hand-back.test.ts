@@ -9,6 +9,8 @@
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readClaim, writeClaim } from "../plugins/loop/claims";
+import { LOOP_DEFAULTS } from "../plugins/index";
+import type { LoopDefaults } from "../plugins/loop";
 import { loop, loopWorld, type LoopWorld, slugOf, stopServer } from "./helpers/loop-fixture";
 
 const CLAIM = "claim-held-0001";
@@ -68,6 +70,25 @@ describe("eris loop hand-back", () => {
     expect(r.stderr).not.toContain(token);
     expect(w.seen).toEqual([]);
     expect(readClaim(w.home, "ABC-7")?.claim_id).toBe(CLAIM);
+  });
+
+  it("refuses a body a distribution's extra rule matches, or cannot judge, before any request, and posts an ordinary one", async () => {
+    /** When a build's own rule is never asked, or a rule that throws reads as no match, a hand-back the distribution refuses is posted to the tracker: observed on the slug, the stderr, the empty request log and the claim still held; the ordinary body shows the refusal is the rule's. */
+    const add = (extraSecretRules: LoopDefaults["extraSecretRules"]): LoopDefaults => ({ ...LOOP_DEFAULTS, extraSecretRules });
+    const xyzzy = add((text) => (/xyzzy-\d{4}/.test(text) ? ["xyzzy"] : []));
+    const broken = add((text) => {
+      throw new Error(`cannot read ${text}`);
+    });
+    for (const [defaults, says] of [[xyzzy, "the hand-back holds a secret (xyzzy)"], [broken, "the secret scan could not run"]] as const) {
+      const r = await loop(w, ["hand-back", "ABC-7", "--claim", CLAIM], { stdin: "result: done with xyzzy-1234\n", defaults });
+      expect([r.rc, slugOf(r.stderr), r.stdout]).toEqual([2, "loop-secret-detected", ""]);
+      expect(r.stderr).toContain(says);
+      expect(r.stderr).not.toContain("xyzzy-1234");
+    }
+    expect(w.seen).toEqual([]);
+    expect(readClaim(w.home, "ABC-7")?.claim_id).toBe(CLAIM);
+    expect((await loop(w, ["hand-back", "ABC-7", "--claim", CLAIM], { stdin: "result: done\n", defaults: xyzzy })).rc).toBe(0);
+    expect(w.claims.has("ABC-7")).toBe(false);
   });
 
   it("prints what landed, then fails loop-hand-back-failed (exit 1) naming the target that got nothing", async () => {

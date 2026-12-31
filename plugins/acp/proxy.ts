@@ -536,7 +536,7 @@ export const runProxy = fn("Acp.proxy")(function* (io: ProxyInput) {
       if (failed !== null) notes.push(`could not set effort ${effort}: ${failed}`);
     }
 
-    const stages = io.role === "loop" ? stagesOf(c.profiles[exec.profile]?.require ?? [], c.policy) : [];
+    const stages = io.role === "loop" ? stagesOf(c.profiles[exec.profile]?.require ?? [], c.policy, exec.profile) : [];
     if (io.role === "tpm" && s.repos === undefined) s.repos = (yield* io.workspace(s.cwd)).repos;
     const text = brief({ exec, doctrine: c.doctrine, stages, surfaces: c.surfaces, servers: s.servers, signedIn: io.signedIn, ...(s.repos === undefined ? {} : { repos: s.repos }), ...(review === undefined ? {} : { review }) });
     const redo =

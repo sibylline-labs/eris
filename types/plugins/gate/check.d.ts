@@ -30,25 +30,30 @@
  * (`ok`, `pending`, `violated`, or `hand-off`), and `@asks` for a terminal gate. Any failing row fails
  * the check with one `gate-check-failed` block.
  *
- * With `applyModes` (`--profile`) each gate's mode comes from the active posture: an `off` gate with
+ * With `applyModes` (`--profile`) each gate's mode comes from the active posture, raised by its
+ * `profile_gates` for that profile (a doctrine skip of a raised gate reads `doctrine-stale`): an `off` gate with
  * no receipt (or a doctrine-stale one) gets a doctrine SKIPPED written by `skipGate` (past the org's
  * prose cutover it reads skipped from the org policy and nothing is written), a `once-at-end`
  * gate reads `deferred` until `final-gates` is checked, and `define-future` with no receipt in a repo
- * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. `readOnly` (`--dry-run`) prints those
+ * with no root eris.yaml gets a `repo:no-eris-yaml` SKIPPED. On a tier-1 change (tier-one.ts) `off` turns
+ * neither `plan-review` nor `adversarial-review` off: with no receipt it reads `missing`, and a doctrine skip
+ * already recorded reads `doctrine-stale`; a profile that checks `final-gates` owes `plan-review` even when it
+ * does not list it, once the change touches a registered surface. `readOnly` (`--dry-run`) prints those
  * skips and writes nothing.
  *
  * The store's reads lag its writes: `expect` names comment ids that must all be in the listing check
  * evaluates, re-read on `expectDelaysMs`, else `gate-receipt-unseen`.
  */
-import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateReceipt, type GateReviewEffort, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type AskRow, type AssetDigest, type DoctrineRead, type GateArtifact, type GateArtifactCopy, type GateEvidence, type GateReceipt, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GateReviewReportEvidence, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type ReviewHeadSource, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type BurdenRubric } from "./burden";
 import { type Git } from "./git";
 import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./index";
+import { type Landing } from "./landing";
 import { type DoorLadder } from "./ladder";
 import { type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
 export type GateStatus = "missing" | "bad-digest" | "blocking" | "unresolved" | "drift" | "other-branch" | "pass" | "incomplete" | "skipped" | "unauthorized-skip" | "doctrine-stale" | "review-stale" | "deferred" | "forbidden" | "absent";
-/** The gates that end a run: checking one also refuses an open blocking ask. */
+/** The gates that end a run: checking one also refuses an open blocking ask and a held one. */
 export declare const TERMINAL_GATES: ReadonlyArray<string>;
 /** About 31 s across 8 reads: the store's observed read lag is seconds to about a minute. */
 export declare const EXPECT_RETRY_DELAYS_MS: ReadonlyArray<number>;
@@ -72,6 +77,8 @@ export interface CheckInput {
     readonly writeRetry: RetryOpts;
     /** The tree `doctrine` came from, so a doctrine skip records its scope. */
     readonly pulled?: PulledTree | null | undefined;
+    /** The build's own secret rules, for the scan of a doctrine skip's write. */
+    readonly extraSecretRules?: GateDefaults["extraSecretRules"] | undefined;
     /** The burden: its rubric, and the crossing its surfaces are looked up in (resolved before the store is read). */
     readonly burden?: {
         readonly rubric: BurdenRubric;
@@ -87,6 +94,8 @@ export interface CheckInput {
         readonly read: () => DoorLadder | null;
     } | undefined;
     readonly applyModes?: boolean | undefined;
+    /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
+    readonly profile?: string | undefined;
     /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
     readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;
@@ -103,6 +112,8 @@ export interface CheckInput {
         readonly headSource?: ReviewHeadSource | undefined;
         readonly diffSha256?: string | undefined;
         readonly base?: string | undefined;
+        /** The branch a verified pull request lands on: a review report may then speak for `headSha` across its merges (`gateBoundToHead`). */
+        readonly landing?: Landing | undefined;
         /** The branch `headSha` is the head of, when a trusted event names it (`gate ci`). */
         readonly branch?: string | undefined;
     } | undefined;
@@ -132,6 +143,8 @@ export interface Latest {
     readonly version: "v1" | "v2";
     readonly at: string;
     readonly id?: string | undefined;
+    /** The receipt's row in the issue's listing: it orders receipts the store gave one time. Set only where `issueReceipts` is that listing in full. */
+    readonly row?: number | undefined;
 }
 export interface Judged {
     readonly status: GateStatus;
@@ -167,6 +180,8 @@ export declare function listingReceiptsWithAt(records: ReadonlyArray<ListedRecei
 };
 /** Each gate's latest decoded receipt for `issue`, by the server's `created_at` UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 export declare function latestListingReceipts(records: ReadonlyArray<ListedReceipt>, issue: string): GateReceipt[];
+/** The first evidence item whose digest does not hold, and why, or null. A failure to read a digest is not a verdict: it stops the check. */
+export declare function badDigest(c: Checking, evidence: ReadonlyArray<GateEvidence>): Promise<string | null>;
 /** A copy's bytes when they decode to its recorded length and the artifact's sha256, else null. */
 export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Buffer | null;
 /**
@@ -177,6 +192,29 @@ export declare function verifiedCopy(copy: GateArtifactCopy, sha256: string): Bu
 export declare function recordedBytes(ep: GatesEndpoint, g: Git, cwd: string, issue: string, artifact: GateArtifact, readRetry?: RetryOpts): Promise<Uint8Array | null>;
 /** The judged status, held to the gate's evidence shape (`shape.ts`) when it passes: a pass short of it reads `incomplete`. */
 export declare function statusOf(c: Checking, latest: Latest | undefined, doctrine: DoctrineRead | null): Promise<Judged>;
+/**
+ * The blocking and major findings of `report`, on `latest`'s receipt, that count as open: `now`, by the
+ * endorsements an ordinary judgement takes, and `then`, by those the issue held when the receipt was
+ * recorded. On a report an ordinary judgement refuses for its recorder, independence, skill or repository, every
+ * refutation is open `now`.
+ */
+export declare function openFindings(c: Checking, latest: Latest, report: GateReviewReport): Promise<{
+    readonly now: readonly GateReviewFinding[];
+    readonly then: readonly GateReviewFinding[];
+}>;
+/** What judging a receipt's review reports found: why they do not pass, or the staleness a human accepted and the commit each report was matched to (`heads`, in full). */
+export type JudgedReports = {
+    readonly failed: Judged;
+} | {
+    readonly accepted: readonly string[];
+    readonly heads: readonly string[];
+};
+/**
+ * Judge `reports` (each on `latest`'s receipt) at `c.input.head`: the skill, reviewer binding, findings,
+ * classes, effort, head, diff and staleness checks. The receipt's own verdict is not read here, since one
+ * report's open finding makes the whole receipt `BLOCKING`.
+ */
+export declare function judgeReports(c: Checking, latest: Latest, reports: ReadonlyArray<GateReviewReportEvidence>): Promise<JudgedReports>;
 export interface HumanGrantOptions {
     /** Issue key the receipt must belong to (verified against `receipt.issue` and `mandate.scope`). */
     readonly issue?: string | undefined;

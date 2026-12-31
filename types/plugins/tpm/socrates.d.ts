@@ -2,8 +2,8 @@
  * socrates.ts — the Socrates family: enrolment, candidate capture on shipped issues, and review Epic
  * health. Runs only when the snapshot carries a Socrates read (`socrates` non-null).
  *
- *   socrates-not-enrolled           a started project (or a Planned one with started/done work), or a project
- *                                   with completed shipping issues in the last `capture_days`, absent from enrolment
+ *   socrates-not-enrolled           a started project (or a Planned one with started/done work), or a non-terminal
+ *                                   project with completed shipping issues in the last `capture_days`, absent from enrolment
  *   socrates-capture-missing        an enrolled project's completed shipping issue in the window with no submitted
  *                                   candidate, no review sub-issue citing it, no clean nothing-to-capture and no launch
  *   socrates-capture-silent         `socrates-capture: launched|spawned` older than `grace_minutes` with no result after

@@ -28,7 +28,7 @@ import { bearerUrlRefusal } from "../runtime/credentials";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
-import { type ArgSinks, groupArgs, type OrgSelection, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
+import { type ArgSinks, groupArgs, type OrgSelection, type OrgSurface, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
 
 export * from "./plugin";
 export {
@@ -271,8 +271,13 @@ export interface LoginCredential {
 }
 
 /** The bearer and host for the org `cwd` acts as, or the resolver's own refusal. */
-export const loginCredential = fn("Login.credential")(function* (env: Env, home: string, cwd: string = process.cwd()) {
-  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: { ...env }, cwd }));
+export const loginCredential = fn("Login.credential")(function* (
+  env: Env,
+  home: string,
+  cwd: string = process.cwd(),
+  opts?: { readonly surface?: OrgSurface },
+) {
+  const bearer = yield* Effect.promise(() => resolveOrgBearer({ home, env: { ...env }, cwd, ...(opts?.surface === undefined ? {} : { surface: opts.surface }) }));
   if ("reason" in bearer) {
     if (RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug)) {
       return yield* ErisError.precondition(bearer.slug, { what: bearer.reason, fix: bearer.fix, docs: `docs/ERRORS.md#${bearer.slug}` });
@@ -287,8 +292,14 @@ export const loginCredential = fn("Login.credential")(function* (env: Env, home:
  * A layer built on the login credential, read when the verb's layer is built: a verb decodes and
  * refuses its arguments before any credential is read.
  */
-export function loginLayer<A>(env: Env, home: string, build: (login: LoginCredential) => Layer.Layer<A>, cwd: string = process.cwd()): Layer.Layer<A, ErisError> {
-  return Layer.unwrap(Effect.map(loginCredential(env, home, cwd), build));
+export function loginLayer<A>(
+  env: Env,
+  home: string,
+  build: (login: LoginCredential) => Layer.Layer<A>,
+  cwd: string = process.cwd(),
+  opts?: { readonly surface?: OrgSurface },
+): Layer.Layer<A, ErisError> {
+  return Layer.unwrap(Effect.map(loginCredential(env, home, cwd, opts), build));
 }
 
 /** `rate-limited (retry after 30s)`, whole seconds rounded up; no window is invented when the server named none. */

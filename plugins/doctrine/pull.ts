@@ -98,7 +98,7 @@ export interface ResolvedOrg {
 /** The org bearer: the org this directory acts as, or the slugged failure that names the login to run. `why` ends the sentence "so there is no org policy to ..." */
 export async function resolveOrg(ctx: VerbContext, deps: PullDeps, why: string): Promise<Outcome<ResolvedOrg>> {
   const h = home(ctx, deps);
-  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd() });
+  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd(), surface: "tracker" });
   if ("reason" in bearer) {
     const slug = RESOLVER_OWN_HEADING_SLUGS.has(bearer.slug) ? bearer.slug : "eris-login-required";
     const fix = slug === "eris-login-required" ? "Run 'eris login' once on this machine (or set ERIS_YAKS_TOKEN to a sib_ service token), then re-run." : bearer.fix;
@@ -168,7 +168,7 @@ export function seedAfterLogin(deps: PullDeps = {}): (ctx: VerbContext) => Promi
 async function governed(ctx: VerbContext, deps: PullDeps): Promise<Outcome<{ org: string; home: string; own: string; tree: GovernedTree } | null>> {
   const h = home(ctx, deps);
   const cwd = deps.cwd ?? process.cwd();
-  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd });
+  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd, surface: "tracker" });
   const org = "reason" in bearer ? null : bearer.value.org;
   if (org === null) return succeed(null);
   const tree = await orgTree(h, org);
@@ -215,7 +215,7 @@ export async function runPath(args: string[], ctx: VerbContext, deps: PullDeps =
     docs: "docs/ERRORS.md#doctrine-file-missing",
     exit: 3,
   });
-  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd() });
+  const bearer = await resolveOrgBearer({ home: h, env: ctx.env, cwd: deps.cwd ?? process.cwd(), surface: "tracker" });
   const org = "reason" in bearer ? null : bearer.value.org;
   if (org === null) stop(ctx, missing("no signed-in org resolves for this directory, so no org policy is pulled"));
   const tree = await orgTree(h, org);

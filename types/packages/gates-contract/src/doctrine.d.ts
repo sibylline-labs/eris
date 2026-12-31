@@ -12,6 +12,10 @@ type GateUClass = Explains.GateUClass;
 export declare const GATE_MODES: readonly ["on", "lite", "once-at-end", "off"];
 export declare const GateMode: Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>;
 export type GateMode = typeof GateMode.Type;
+/** The modes a profile may raise a gate to: `off` raises nothing, so it is not one. */
+export declare const GATE_RAISED_MODES: readonly ["on", "lite", "once-at-end"];
+export declare const GateRaisedMode: Schema.Literals<readonly ["on", "lite", "once-at-end"]>;
+export type GateRaisedMode = typeof GateRaisedMode.Type;
 export declare const GATE_CLOSE_MODES: readonly ["on", "file-only", "off"];
 export declare const GateCloseMode: Schema.Literals<readonly ["on", "file-only", "off"]>;
 export type GateCloseMode = typeof GateCloseMode.Type;
@@ -64,6 +68,7 @@ export declare const GateDoctrinePolicy: Schema.Struct<{
     readonly profile_default: Schema.optionalKey<Schema.String>;
     readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
     readonly gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end", "off"]>>>;
+    readonly profile_gates: Schema.optionalKey<Schema.$Record<Schema.String, Schema.$Record<Schema.String, Schema.Literals<readonly ["on", "lite", "once-at-end"]>>>>;
     readonly signoff: Schema.optionalKey<Schema.Struct<{
         readonly "one-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
         readonly "two-way": Schema.optionalKey<Schema.Literals<readonly ["human", "self"]>>;
@@ -135,14 +140,22 @@ export interface GateProfile {
     readonly require: readonly string[];
     readonly forbid: readonly string[];
 }
-/** Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined. */
-export declare function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string): {
+/** The key that sets a gate's mode, and the mode. */
+export interface GateModeSource {
     readonly key: string;
     readonly mode: GateMode;
-} | undefined;
+    /** True when a profile's entry raised the mode the posture sets for every profile. */
+    readonly raised?: true;
+}
+/**
+ * Where `policy` sets `gate`'s mode (`gates.<gate>`, else `close.<gate>`) and the mode, or undefined.
+ * Under `profile`, a stricter `profile_gates.<profile>.<gate>` wins; one that is not stricter changes
+ * nothing, so no profile entry lowers a gate the posture or the org's floor holds up.
+ */
+export declare function gateModeSource(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateModeSource | undefined;
 export declare const modeSource: typeof gateModeSource;
-/** A gate's mode under `policy`: what it says, else `on`. */
-export declare function gateMode(policy: GateDoctrinePolicy | null | undefined, gate: string): GateMode;
+/** A gate's mode under `policy`, on `profile` when one is named: what it says, else `on`. */
+export declare function gateMode(policy: GateDoctrinePolicy | null | undefined, gate: string, profile?: string): GateMode;
 /** Each profile's required gates with their mode under `policy`, in profile order (`eris doctrine gates`). */
 export declare function effectiveGateMap(profiles: Readonly<Record<string, GateProfile>>, policy: GateDoctrinePolicy | null | undefined): {
     profile: string;

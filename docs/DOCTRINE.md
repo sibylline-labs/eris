@@ -72,6 +72,7 @@ builder or form reads both from there; nothing restates them.
 | `profile_default` | The review profile an issue starts on (`spine`, `deep`). |
 | `escalate_on` | The kinds of change that move an issue up to the deep profile. |
 | `gates` | Each gate's mode, by name: `on`, `lite`, `once-at-end`, `off`. An unnamed gate is `on`. |
+| `profile_gates` | Gates run more strictly on one work profile, by profile then gate: `deep: { plan-review: on }` runs `plan-review` in full on `deep` under a posture whose `gates.plan-review` is `off`. Modes are `on`, `lite`, `once-at-end`. An entry only raises the mode `gates` (or `close`) sets: one that is not stricter changes nothing, so it never lowers a gate. |
 | `close` | Each close stage's mode, by name: `on`, `file-only`, `off`. |
 | `signoff` | Who approves each door (`one-way`, `two-way`: `human` or `self`), whether registered surfaces may unlock one-way doors (`unlock`), and the gates a posture adds to a surface's unlock bar (`raise`). |
 | `ceilings` | The highest autonomy rung (`R0` human first, `R1` review after, `R2` automatic) a door class may reach. |
@@ -91,6 +92,9 @@ in the JSON Schema under `x-eris-floor` as data a builder can show:
 - U2 changes always owe `revert-path`, `zero-downtime` and `e2e`; U3 changes owe those and
   `rollback-rehearsal`. A `user_impact.U2` or `U3` list may add, never drop.
 - `final-gates` and `user-impact` are never `off` (they may run `lite` or `once-at-end`).
+- `plan-review` and `adversarial-review` may be `off` in a policy, but `eris gate check` refuses it on a change to a
+  registered surface, and in a repo with a manifest and no registry
+  ([GATE.md](GATE.md#reviews-a-posture-cannot-turn-off)). `eris doctrine gates` sees no change, so it prints `off`.
 - `lifts` names only U0 and U1 classes, at `R1` or `R2`.
 - U3 is capped at `R1` in `ceilings`.
 - An operator's override (`resolveExecutionPolicy`, `resolveReviewMechanism` in `eris/gates-contract`) may
@@ -158,8 +162,8 @@ does not decode exits 3 ([`doctrine-policy-invalid`](ERRORS.md#doctrine-policy-i
 ## `pull` and `path`
 
 An organisation keeps its doctrine in the hosted gates service. `pull` fetches it, on the
-`eris login` bearer of the org the directory acts as (`ERIS_ORG`, else `repo.org` in the nearest
-`eris.yaml`, else the machine's default org), through the gates client
+`eris login` bearer of the tracker org the directory acts as (`ERIS_ORG`, else `repo.tracker_org` or
+`repo.org` in the nearest `eris.yaml`, else the machine's default org), through the gates client
 ([dev/GATES-CLIENT.md](dev/GATES-CLIENT.md)), and writes it as files:
 
 ```

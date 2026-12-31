@@ -90,6 +90,7 @@ export function liveLayer(ctx: Pick<VerbContext, "env">, deps: MandateDeps): Lay
     home,
     (login) => gatewayMandate({ baseUrl: login.url, auth: loginBearer(login.token), fetch: deps.fetchImpl }),
     cwd,
+    { surface: "tracker" },
   );
 }
 
