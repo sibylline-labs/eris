@@ -10,7 +10,9 @@
  *
  *   the posture sets `signoff.unlock: on`;
  *   every bar gate's latest receipt passes and is bound to the PR head: its `git` artifact's commit is
- *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`);
+ *     the head, or an ancestor of it with only gate notes changed since (git.ts `commitBoundToHead`), or one
+ *     whose judgement a merge of the verified target left as it was (landing.ts `gateBoundToHead`), and it was
+ *     made against all the change is held to here (landing.ts `unjudgedCrossing`);
  *     a review gate (`isReviewGate`) passes only on a review-report@1, qualified or not; a qualifier
  *     this build cannot judge never passes, and review-report evidence reads blocking unless `reviews`
  *     is supplied; an external review gate (`EXTERNAL_REVIEW_GATES`, `linear-review`) carries no
@@ -50,7 +52,7 @@
  * merge whose `adversarial-review` has no receipt bound to the head prints, on the human path only, the
  * `@dispatch` row that launches that review loop (`REVIEW_DISPATCH`), so the merging actor runs it;
  * likewise a bar `linear-review` prints the `eris gate linear-review` row (`LINEAR_REVIEW_DISPATCH`).
- * A review already recorded at the head, or naming no commit, is never re-dispatched.
+ * A review that covers the head (recorded at it, or bound to it), or naming no commit, is never re-dispatched.
  *
  * A merge that crosses any of these, or is judged from a base off origin's default branch, also reads which other open pull requests own commits in its range
  * (`readContained`): each prints `@contains`, and one, or a listing `gh` cannot give, keeps the merge
@@ -62,13 +64,14 @@
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
  * else `gate-unlock-human`, naming every reason.
  */
-import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type SurfacesFile, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
+import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
+import { linkedDoors, registryAt } from "./landing";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { type Signoff } from "./monotone";
 import { type MatchedSurface } from "./registry";
-export { UNLOCKED_GATES, type UnlockAction };
+export { linkedDoors, registryAt, UNLOCKED_GATES, type UnlockAction };
 /** Every bar holds posture-check: the diff itself passed the surface posture gate. */
 export declare const ALWAYS_UNLOCK_GATES: readonly ["posture-check"];
 /** The gate an audit-surfaces baseline is recorded under, on the surface's ledger issue. */
@@ -215,19 +218,12 @@ export declare function hardRule(action: UnlockAction, facts: {
 }): string | null;
 /** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export declare function ttlMs(ttl: string): number;
-/**
- * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git
- * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
- */
-export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
 /** A linked door the change reaches, and the surface that links it. */
 export interface Reached {
     readonly surface: string;
     readonly door: string;
     readonly via: string;
 }
-/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
-export declare function linkedDoors(registry: SurfacesFile | null): Map<string, string>;
 /**
  * What the change does to the doors `linked` names: the ones it reaches, and the ones whose declaration
  * it removes or alters. A link with no reader, or naming a door neither side declares, refuses.

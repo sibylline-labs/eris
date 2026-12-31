@@ -338,6 +338,31 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(seen.some((s) => s.path === "/v1/gates/receipts")).toBe(true);
   });
 
+  // admits: integration: the CI legs read the base from the event, not a flag, and judge the merge commit GitHub builds; receipts must hold there across a clean merge, and only while the base left the change and its registry alone.
+  it("keeps a sign-off, a posture check and a review across a clean merge of main, and voids them when main touches the reviewed file or the registry", async () => {
+    for (const [file, code, row] of [["src/other.ts", 0, "pass"], ["src/auth/login.ts", 3, "stale-head"], [".claude/surfaces.yml", 3, "stale-head"]] as const) {
+      const { d, head: at, base } = shop((x) => write(x, "src/auth/login.ts", "A\nb\nc\nd\ne\n"), (x) => write(x, "src/auth/login.ts", "a\nb\nc\nd\ne\n"));
+      git(d, "checkout", "-q", "main");
+      write(d, file, file === ".claude/surfaces.yml" ? `${readFileSync(join(d, file), "utf8")}\n# note\n` : "a\nb\nc\nd\nE\n");
+      git(d, "add", "--", file);
+      git(d, "commit", "-q", "-m", "on main");
+      const main = git(d, "rev-parse", "HEAD");
+      git(d, "update-ref", "refs/remotes/origin/main", main);
+      git(d, "checkout", "-q", "feat");
+      git(d, "merge", "-q", "--no-edit", "main");
+      const head = git(d, "rev-parse", "HEAD");
+      git(d, "checkout", "-q", "--detach", "main");
+      git(d, "merge", "-q", "--no-ff", "--no-edit", head);
+      store = {};
+      put("ABC-1", bound("plan-review", at));
+      put("ABC-1", reviewed(bound("adversarial-review", at), { dir: d, base, head: at, surface: "auth" }));
+      put("ABC-1", bound("posture-check", at));
+      put("ABC-1", signoff(at));
+      const r = await gateCi(d, event(head, main));
+      expect({ code: r.code, posture: r.out.includes(`posture-check\t${row}\tPASS\n`), signoff: r.out.includes(`door-signoff\t${row}\tPASS\n`), review: r.out.includes("adversarial-review\tpass\t") }, file).toEqual({ code, posture: true, signoff: true, review: code === 0 });
+    }
+  });
+
   // admits: integration: proves GET /v1/gates/policy -> fetchOrgPolicy -> postureFromBundle -> checkUnlock prints @unlock\tunlocked\tmerge with zero door-signoff receipt and strictly GET-only wire traffic when the hosted bundle sets signoff.unlock: on.
   it("prints the simulation-test obligations a build reads, whatever the legs decided, and fails when it cannot read them", async () => {
     /** When the rows are dropped on a failing leg, or an unreadable declaration reads as no obligation, a change merges with a property nobody was told to prove: observed at stdout and the exit for each. */

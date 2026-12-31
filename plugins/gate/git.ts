@@ -201,9 +201,14 @@ export const NOTE_PREFIX = "thoughts/";
 
 export type CommitBound = { readonly bound: true } | { readonly bound: false; readonly why: string };
 
-const FULL_SHA = /^[0-9a-f]{40}$/i;
+export const FULL_SHA = /^[0-9a-f]{40}$/i;
 
-/** Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since. Both must be full 40-hex SHAs. */
+/**
+ * Whether commit `c` is `head`, or an ancestor of `head` with only `NOTE_PREFIX` paths changed since and
+ * no merge between them. Both must be full 40-hex SHAs. An equal tree across a merge can mean the other
+ * side's work was thrown away (`-s ours`, a merge then reverted, a side commit that dropped it first), and
+ * nothing here knows which side is the base; `gateBoundToHead` (landing.ts) does.
+ */
 export async function commitBoundToHead(g: Git, top: string, c: string, head: string): Promise<CommitBound> {
   if (!FULL_SHA.test(c)) return { bound: false, why: `recorded commit '${c.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!FULL_SHA.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
@@ -216,7 +221,62 @@ export async function commitBoundToHead(g: Git, top: string, c: string, head: st
   const diff = await run(g, top, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", "--no-ext-diff", "--ignore-submodules=none", lc, lh, "--"]);
   if (!ok(diff)) return { bound: false, why: `git could not diff ${lc.slice(0, 12)}..${lh.slice(0, 12)}` };
   const code = diff.stdout.toString("utf8").split("\0").filter((p) => p !== "" && !p.startsWith(NOTE_PREFIX));
-  return code.length === 0 ? { bound: true } : { bound: false, why: `${code.length} path(s) changed after it was recorded at ${lc.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
+  if (code.length > 0) return { bound: false, why: `${code.length} path(s) changed after it was recorded at ${lc.slice(0, 12)} (${code.slice(0, 3).join(", ")})` };
+  const merges = await run(g, top, ["rev-list", "--min-parents=2", "--max-count=1", lh, `^${lc}`, "--"]);
+  if (!ok(merges)) return { bound: false, why: `git could not list the commits ${lc.slice(0, 12)}..${lh.slice(0, 12)}` };
+  const merge = captured(merges.stdout);
+  return merge === "" ? { bound: true } : { bound: false, why: `a merge (${merge.slice(0, 12)}) came after it was recorded at ${lc.slice(0, 12)}, and may have dropped the other side's work` };
+}
+
+/** What changed from commit `from` to `to`, as `path -> "<modes> <blobs> <status>"`, gate notes left out; null when git failed. A path is its raw bytes as latin1, so two names that are not UTF-8 stay two. */
+export async function netEntries(g: Git, top: string, from: string, to: string): Promise<Map<string, string> | null> {
+  const r = await run(g, top, ["diff-tree", "-r", "--raw", "-z", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to, "--"]);
+  if (!ok(r)) return null;
+  const fields = r.stdout.toString("latin1").split("\0");
+  if (fields.pop() !== "" || fields.length % 2 !== 0) return null;
+  const out = new Map<string, string>();
+  for (let i = 0; i < fields.length; i += 2) {
+    const path = fields[i + 1]!;
+    if (!path.startsWith(NOTE_PREFIX)) out.set(path, fields[i]!);
+  }
+  return out;
+}
+
+/** Every path some first-parent step from `from` to `to` changed, an edit later undone included, as `netEntries` spells paths; null when git failed. */
+export async function steppedPaths(g: Git, top: string, from: string, to: string): Promise<string[] | null> {
+  const r = await run(g, top, [
+    ...["log", "--first-parent", "--diff-merges=first-parent", "--name-only", "--format=", "-z", "--no-renames", "--no-relative", "--no-ext-diff", "--no-show-signature", "--ignore-submodules=none"],
+    ...[`${from}..${to}`, "--"],
+  ]);
+  return ok(r) ? [...new Set(r.stdout.toString("latin1").split("\0").filter((p) => p !== ""))] : null;
+}
+
+/** The one merge-base of `a` and `b`, or null when git fails or they have none or several. */
+export async function soleMergeBase(g: Git, top: string, a: string, b: string): Promise<string | null> {
+  const r = await run(g, top, ["merge-base", "--all", a, b]);
+  const found = ok(r) ? r.stdout.toString("utf8").split("\n").filter((l) => l !== "") : [];
+  return found.length === 1 ? found[0]! : null;
+}
+
+/** `from`'s first-parent commits back to `stop`, each with its parents, newest first; null when git fails or `stop` is not on that chain. */
+export async function firstParentsTo(g: Git, top: string, from: string, stop: string): Promise<string[][] | null> {
+  const r = await run(g, top, ["rev-list", "--first-parent", "--parents", from, `^${stop}`, "--"]);
+  if (!ok(r)) return null;
+  const rows = r.stdout.toString("utf8").split("\n").filter((l) => l !== "").map((l) => l.split(" "));
+  let next = from;
+  for (const [sha, first] of rows) {
+    if (sha !== next || first === undefined) return null;
+    next = first;
+  }
+  return next === stop ? rows : null;
+}
+
+/** Whether `merge`'s tree is git's clean merge of `first` and `second` (`merge-tree --write-tree`); any conflict or error is no. */
+export async function isCleanMerge(g: Git, top: string, merge: string, first: string, second: string): Promise<boolean> {
+  const [merged, tree] = await Promise.all([run(g, top, ["merge-tree", "--write-tree", first, second]), run(g, top, ["rev-parse", "--verify", `${merge}^{tree}`])]);
+  if (!ok(merged) || !ok(tree)) return false;
+  const oid = merged.stdout.toString("utf8").split("\n")[0]?.trim() ?? "";
+  return oid !== "" && oid === tree.stdout.toString("utf8").trim();
 }
 
 /** Single-word POSIX/ANSI-C shell escaping so printed commands copy cleanly even when paths hold spaces or control chars. */

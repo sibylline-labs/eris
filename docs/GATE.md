@@ -359,9 +359,9 @@ After the gate rows, in this order:
   **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
   a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
   (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after
-  sign-off fail closed as `stale-head`, matching `--unlock`). When `--head-sha` is omitted, a
+  sign-off fail closed as `stale-head`, a [merge of the base](#merges-of-the-base) included). When `--head-sha` is omitted, a
   committed `git` `door-signoff` checked from inside a checkout of that same repository is bound to
-  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed after sign-off),
+  checkout `HEAD` (failing closed as `stale-head` if non-`thoughts/` paths changed, or a merge came, after sign-off),
   while `file`-artifact sign-offs (such as Workbench `<git-dir>/eris/` notes or out-of-tree gate
   notes) and cross-repo checks outside the artifact's repo verify artifact hash integrity only
   (`--unlock` always requires a head-bound committed `git` artifact).
@@ -439,6 +439,47 @@ prose-grant spoofing on Mandate-active orgs. Because `CLAUDE_CODE_SESSION_ID` an
 `OPENCODE_SESSION_ID` are local process environment variables, defending against a caller that
 forges its own process environment or posts directly to the receipt API requires server-authenticated
 per-session identity or cryptographic reviewer attestations.
+
+### Merges of the base
+
+A receipt is bound to the head when it was recorded there, or at an ancestor with only `thoughts/` paths
+changed and no merge since. An unchanged tree is not enough once there is a merge: a merge with `-s ours`, or
+a clean one then reverted, leaves the tree as it was and drops the base's work.
+
+On a merge into a verified target, a `door-signoff`, `posture-check` or `adversarial-review` receipt also
+stays bound across merges of the target, when all of these hold:
+
+- **History.** Since the receipt, the head's first-parent chain holds only commits that change nothing outside
+  `thoughts/`, and two-parent merges whose tree is git's own clean merge (`git merge-tree`) of the branch and a
+  commit on the target's first-parent chain. The merge-base before and after is on that chain too.
+- **The change.** The branch's net change (files, modes, blobs; `thoughts/` left out) is the same against both
+  merge-bases, and no commit on the target since the first one touched a file the change edits, even to put it back.
+- **The bar.** No commit on the target since then touched the surface registry, a class list, a review skill,
+  `gates.yaml`, `.gates/jwks.json` or the root eris manifest.
+- **Doors.** The registry links no external door (`entrypoints:`). Which doors reached the change at the earlier
+  commit cannot be read back, so a repo that links any keeps the strict rule.
+
+Anything else reads `stale-head` and names the first condition that failed. "On the target" means up to the
+target's tip, whether or not the branch has merged that far: run `git fetch` first.
+
+The target is verified under `--unlock merge --pr <N>`, which reads the tip of the branch the pull request
+targets whatever `--base` names, and in `gate ci`, which reads it from the event. `--unlock merge` without
+`--pr`, `--unlock deploy` and `effect` (which run the whole tree), and a plain `gate check` keep the strict rule.
+So does every other receipt: `define-future`, `surface-widen`, a `user_impact` class, `linear-review` and an
+`unlocked-<action>` announcement.
+
+**The bar it was judged against.** Under `--unlock` and in the unlock leg of `gate ci`, a bound sign-off or
+bar receipt must also have been judged against everything the change is held to now. CI checks out a merge
+commit, so its registry can be newer than the branch's. The receipt reads `stale-head` when, since it was
+recorded, the change has come to cross a surface it did not, a class list it is judged by has changed, a file
+it edits has become a governance file, or a linked door that crosses a surface was linked. A new signature at
+the same head does not help: merge the base into the branch, then record it again. Registry edits that do none of
+these leave the receipt alone.
+
+Not covered: with no merge since the receipt, a door that was already linked may reach the change only
+through code the target has added since; CI's `@reach` rows show it, but the sign-off still holds. A receipt
+does not name the branch the pull request targeted, so record it again after a retarget. A branch commit pushed
+onto the target by fast-forward cannot be told from the target's own history.
 
 ### Unlock (`--unlock`)
 

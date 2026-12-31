@@ -1,0 +1,59 @@
+/**
+ * landing.ts — when a receipt recorded before a merge of the base still speaks for the head, and
+ * whether a bound receipt was judged against the bar the head is held to.
+ *
+ * A receipt is a judgement of a change under a bar. Merging the base moves neither exactly when every
+ * input of that judgement is the same at both commits, so `carriedAcrossBase` proves each input and
+ * refuses on the first it cannot prove:
+ *
+ *   history     the branch took only clean two-parent merges of commits on the target's own first-parent
+ *               chain, and commits that change nothing outside `NOTE_PREFIX`;
+ *   the change  the net entries (modes, blobs, paths) against the one merge-base are the same, and no
+ *               step of the target since the earlier merge-base touched one of those paths;
+ *   the bar     no such step touched the registry, a vocabulary, a review skill, the gate policy or the
+ *               root manifest, so nothing the change edits was reclassified;
+ *   doors       no registry links an external door. Which doors reached the change earlier cannot be
+ *               read back, and any base file can be what makes one reach it.
+ *
+ * The target's steps run to its tip, not to what the branch merged: CI judges the merge into that tip.
+ */
+import { type SurfacesFile } from "../../packages/gates-contract/src/index";
+import { type CommitBound, type Git } from "./git";
+/** The branch a verified pull request lands on: its tip's full sha, and the registry path the bar is read from. */
+export interface Landing {
+    readonly tip: string;
+    readonly registry: string;
+}
+/** The gates whose receipt judges the branch's own change, and so can outlive a merge of the base. */
+export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
+/**
+ * The registry committed at `rev`, decoded; null only when `rev`'s tree has no such path. Any other git
+ * failure refuses (`gate-unlock-unresolved`): read as "no registry", it would pass a surface diff.
+ */
+export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
+/** Each external door a registry links (`entrypoints:`), to the surface that links it. */
+export declare function linkedDoors(registry: SurfacesFile | null): Map<string, string>;
+/**
+ * The changed paths that set the bar rather than cross it: the registry, a vocabulary a surface points
+ * at, or a registered review skill's directory or a file under it, on either registry side. Spellings
+ * are normalised (`./x` is `x`) to match git's changed paths.
+ */
+export declare function governancePaths(registry: string, sides: ReadonlyArray<SurfacesFile | null>, changed: readonly string[]): string[];
+/**
+ * Whether `gate`'s receipt, recorded at `commit`, is bound to `head`: `commitBoundToHead`, or, for a gate
+ * in `MERGE_CARRIED_GATES` on a verified pull request (`landing`), every input the file header lists held
+ * across the merges of the base since.
+ */
+export declare function gateBoundToHead(g: Git, top: string, gate: string, commit: string, head: string, landing: Landing | undefined): Promise<CommitBound>;
+/**
+ * Why a receipt recorded at `commit` was not judged against all the head is held to, or null when it was.
+ * The bar is read at `fork`, the merge-base of the target's tip and the checkout, which in CI's merge checkout
+ * is newer than the one the branch was cut from: a surface, class list or door link registered since then is
+ * one the receipt never saw. `doors` are the linked doors that cross a surface at the head.
+ */
+export declare function unjudgedCrossing(g: Git, top: string, commit: string, at: {
+    readonly tip: string;
+    readonly fork: string;
+    readonly registry: string;
+    readonly doors: readonly string[];
+}): Promise<string | null>;
