@@ -16,6 +16,7 @@ import { type GateDeps } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
+import { resolveMandateSurfaceUnlock } from "../plugins/gate/mandate";
 import { setLock } from "../plugins/gate/surface-lock";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { CliExit } from "../src/cli/ts-verb";
@@ -1131,5 +1132,102 @@ describe("surface unlock --mandate", () => {
     expect(postCutover.err).toContain("--mandate <handle>");
     expect(postCutover.err).toContain(UNLOCK_SCOPE);
     expect(posts.length).toBe(postsBeforeMandate);
+  });
+
+  // admits: boundary-io: a raw bearer/token (mnd_, sib_, ghp_) or non-SURFACE_NAME passed as positional <name> to surface unlock --mandate must fail closed with fixed-text mandate-act-unsupported before resolveLedger reads the registry, and surface lock/unlock refusals (surfaceLedger and surface-lock-unauthorized) must redact positional <name> via shownWord so no secret is ever echoed; observed at exit codes, stderr, resolveLedger call count, and HTTP request count.
+  it("never echoes mnd_/sib_/ghp_ tokens passed as positional <name> and validates surface syntax before resolveLedger on --mandate", async () => {
+    const ghpToken = ["ghp", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("_");
+    const mctToken = ["mct", ORG, "C".repeat(43)].join("_");
+    const tokens = [
+      ["mnd", HANDLE_OTHER_ORG],
+      ["mct", mctToken],
+      ["sib", LOGIN],
+      ["ghp", ghpToken],
+    ] as const;
+
+    const reqBefore = requests;
+    const missingRegistry = join(work, "does-not-exist.yml");
+
+    // 1. Direct resolveMandateSurfaceUnlock validates SURFACE_NAME and !BEARER_PREFIX_RE before invoking resolveLedger().
+    for (const [label, badSurface] of [...tokens, ["smuggled", "auth&extra=1"], ["newline", "auth\nslug: forged"]] as const) {
+      let ledgerCalls = 0;
+      const err = (() => {
+        try {
+          resolveMandateSurfaceUnlock({
+            flags: { "--mandate": HANDLE_ROOT },
+            surface: badSurface,
+            actor: SESSION,
+            resolveLedger: () => {
+              ledgerCalls++;
+              return LEDGER;
+            },
+          });
+          return null;
+        } catch (e: unknown) {
+          return e;
+        }
+      })();
+      expect(err, label).toBeInstanceOf(GateFailure);
+      expect((err as GateFailure).failure.slug, label).toBe("mandate-act-unsupported");
+      expect((err as GateFailure).failure.what, label).not.toContain(badSurface);
+      expect(ledgerCalls, label).toBe(0);
+    }
+
+    // 2. CLI `surface unlock <token|invalid> --mandate` fails closed (exit 3 mandate-act-unsupported) before reading the registry and never echoes any token.
+    const runs: Ran[] = [];
+    for (const [label, tok] of tokens) {
+      const withMandate = await surface(["unlock", tok, "--mandate", HANDLE_ROOT, "--registry", missingRegistry], {}, {}, SESSION_ENV);
+      expect(withMandate.code, `unlock --mandate ${label}`).toBe(3);
+      expect(withMandate.err, `unlock --mandate ${label}`).toContain("slug: mandate-act-unsupported");
+      expect(withMandate.err, `unlock --mandate ${label}`).not.toContain(tok);
+      expect(withMandate.err, `unlock --mandate ${label}`).not.toContain(HANDLE_ROOT);
+      expect(withMandate.err, `unlock --mandate ${label}`).not.toContain("cannot read");
+
+      // 3. CLI `surface unlock <token>` without --mandate or --authorized (surface-lock.ts:123) never echoes the token.
+      const unlockNoAuth = await surface(["unlock", tok]);
+      expect(unlockNoAuth.code, `unlock no-auth ${label}`).toBe(3);
+      expect(unlockNoAuth.err, `unlock no-auth ${label}`).toContain("slug: surface-lock-unauthorized");
+      expect(unlockNoAuth.err, `unlock no-auth ${label}`).toContain("not shown: may be a secret");
+      expect(unlockNoAuth.err, `unlock no-auth ${label}`).not.toContain(tok);
+
+      const unlockDoctrine = await surface(["unlock", tok, "--authorized", "doctrine:auto"]);
+      expect(unlockDoctrine.code, `unlock doctrine ${label}`).toBe(3);
+      expect(unlockDoctrine.err, `unlock doctrine ${label}`).toContain("slug: surface-lock-unauthorized");
+      expect(unlockDoctrine.err, `unlock doctrine ${label}`).not.toContain(tok);
+
+      // 4. CLI `surface unlock <token> --authorized <HUMAN>` reaches surfaceLedger (surface-lock.ts:45) and never echoes the token.
+      const unlockLedger = await surface(["unlock", tok, "--authorized", HUMAN, "--reason", "check"]);
+      expect(unlockLedger.code, `unlock ledger ${label}`).toBe(2);
+      expect(unlockLedger.err, `unlock ledger ${label}`).toContain("not a surface in");
+      expect(unlockLedger.err, `unlock ledger ${label}`).toContain("not shown: may be a secret");
+      expect(unlockLedger.err, `unlock ledger ${label}`).not.toContain(tok);
+
+      // 5. CLI `surface lock <token>` without human grant (surface-lock.ts:129) and with human grant (surface-lock.ts:45) never echo the token.
+      const lockNoAuth = await surface(["lock", tok, "--reason", "halt"]);
+      expect(lockNoAuth.code, `lock no-auth ${label}`).toBe(3);
+      expect(lockNoAuth.err, `lock no-auth ${label}`).toContain("slug: surface-lock-unauthorized");
+      expect(lockNoAuth.err, `lock no-auth ${label}`).toContain("not shown: may be a secret");
+      expect(lockNoAuth.err, `lock no-auth ${label}`).not.toContain(tok);
+
+      const lockLedger = await surface(["lock", tok, "--reason", "halt", "--authorized", HUMAN]);
+      expect(lockLedger.code, `lock ledger ${label}`).toBe(2);
+      expect(lockLedger.err, `lock ledger ${label}`).toContain("not a surface in");
+      expect(lockLedger.err, `lock ledger ${label}`).toContain("not shown: may be a secret");
+      expect(lockLedger.err, `lock ledger ${label}`).not.toContain(tok);
+
+      runs.push(withMandate, unlockNoAuth, unlockDoctrine, unlockLedger, lockNoAuth, lockLedger);
+    }
+
+    const newlineMandate = await surface(["unlock", "auth\nslug: forged-slug", "--mandate", HANDLE_ROOT, "--registry", missingRegistry], {}, {}, SESSION_ENV);
+    expect(newlineMandate.code).toBe(3);
+    expect(newlineMandate.err).toContain("slug: mandate-act-unsupported");
+    expect(newlineMandate.err).not.toContain("forged-slug");
+    expect(newlineMandate.err.match(/^slug: /gm)).toHaveLength(1);
+
+    expect(requests).toBe(reqBefore);
+    expect(uses).toEqual([]);
+    const dump = everything([...runs, newlineMandate]);
+    for (const [, tok] of tokens) expect(dump).not.toContain(tok);
+    expect(dump).not.toContain(HANDLE_ROOT);
   });
 });

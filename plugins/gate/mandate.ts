@@ -43,6 +43,7 @@ import {
   REMEDIATE_GATE,
   REVIEW_ENDORSE_VERB,
   reviewReceiptBindingFailure,
+  SURFACE_NAME,
   SURFACE_UNLOCK_VERB,
   surfaceUnlockScope,
 } from "eris/gates-contract";
@@ -77,6 +78,7 @@ function parseValidatedHandle(raw: string): MandateHandle {
 }
 
 const SESSION_BEARER_TOKEN_RE = /(?:^|[:.-])(?:mnd|mct|sib)_|(?:mnd|mct|sib)_[0-9A-HJKMNP-TV-Z]{10,}/i;
+const BEARER_PREFIX_RE = /(?:mnd|mct|sib|ghp)_/i;
 
 function requireSessionActor(actor: string, actLabel: string): void {
   const suffix = actor.startsWith("session:") ? actor.slice("session:".length) : "";
@@ -362,8 +364,9 @@ export function assertMandateSurfaceUnlockTarget(actor: string, surface: string,
  * a redacted `MandateHandle` when mandate mode applies or `undefined` otherwise.
  *
  * Precedence:
- *  - Explicit `--mandate` always enters mandate mode (validating handle shape and session actor
- *    before reading the registry or making any request; `--authorized` beside it is context only).
+ *  - Explicit `--mandate` always enters mandate mode (validating handle shape, session actor,
+ *    and surface-name syntax before reading the registry or making any request; `--authorized`
+ *    beside it is context only).
  *  - Ambient `ERIS_MANDATE` is never read: `surface:unlock` requires a direct human passkey root,
  *    never a session's delegated child mandate.
  */
@@ -373,6 +376,13 @@ export function resolveMandateSurfaceUnlock(input: MandateSurfaceUnlockInput): R
 
   const parsed = parseValidatedHandle(flag);
   requireSessionActor(input.actor, "unlock");
+  if (!SURFACE_NAME.test(input.surface) || BEARER_PREFIX_RE.test(input.surface)) {
+    precondition(
+      "mandate-act-unsupported",
+      "the surface name does not form a surface:unlock mandate scope",
+      "Name a kebab-case surface in the registry (eris surface unlock <surface> --mandate <handle>).",
+    );
+  }
   const ledger = input.resolveLedger();
   assertMandateSurfaceUnlockTarget(input.actor, input.surface, ledger);
   return Redacted.make(parsed);

@@ -109,8 +109,9 @@ export declare function assertMandateSurfaceUnlockTarget(actor: string, surface:
  * a redacted `MandateHandle` when mandate mode applies or `undefined` otherwise.
  *
  * Precedence:
- *  - Explicit `--mandate` always enters mandate mode (validating handle shape and session actor
- *    before reading the registry or making any request; `--authorized` beside it is context only).
+ *  - Explicit `--mandate` always enters mandate mode (validating handle shape, session actor,
+ *    and surface-name syntax before reading the registry or making any request; `--authorized`
+ *    beside it is context only).
  *  - Ambient `ERIS_MANDATE` is never read: `surface:unlock` requires a direct human passkey root,
  *    never a session's delegated child mandate.
  */

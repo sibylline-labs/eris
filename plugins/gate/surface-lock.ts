@@ -23,6 +23,7 @@ import {
   SURFACE_UNLOCK_VERB,
   surfaceUnlockScope,
 } from "eris/gates-contract";
+import { shownWord } from "../../src/cli/plugin";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
@@ -42,7 +43,7 @@ export function surfaceLedger(cwd: string, registry: string, name: string): { re
   const v = validateSurfacesYaml(text);
   if (!v.ok) return usage(`${registry}: ${issuesText(v.issues)}`, "Fix each violation the line names; the registry is strict about unknown keys.");
   const surface = Object.hasOwn(v.value.surfaces, name) ? v.value.surfaces[name] : undefined;
-  if (surface === undefined) return usage(`${name}: not a surface in ${registry}`, `The registry names: ${Object.keys(v.value.surfaces).sort().join(", ")}.`);
+  if (surface === undefined) return usage(`${shownWord(name)}: not a surface in ${registry}`, `The registry names: ${Object.keys(v.value.surfaces).sort().join(", ")}.`);
   if (surface.ledger === undefined) {
     return usage(`${name}: has no ledger in ${registry}, so no action on it ever unlocks`, "A surface without a ledger is already human-signed; there is nothing to lock.");
   }
@@ -120,13 +121,13 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
         const covering = scope !== null ? `scope ${scope}` : "surface:unlock";
         return precondition(
           "surface-lock-unauthorized",
-          `surface unlock ${input.name}: ${isBlankGrant(trimmed) ? "no --mandate handle or --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
+          `surface unlock ${shownWord(input.name)}: ${isBlankGrant(trimmed) ? "no --mandate handle or --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
           `Lift a lock with a direct-root passkey mandate covering ${covering} (--mandate <handle>) or, before the org's prose cutover, a human grant (--authorized 'Dan asked: <request>'). A doctrine: grant never signs.`,
         );
       }
       return precondition(
         "surface-lock-unauthorized",
-        `surface lock ${input.name}: ${isBlankGrant(trimmed) ? "no --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
+        `surface lock ${shownWord(input.name)}: ${isBlankGrant(trimmed) ? "no --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
         "A lock and its lift are human writes: --authorized 'Dan asked: <request>'. A doctrine: grant never signs.",
       );
     }
