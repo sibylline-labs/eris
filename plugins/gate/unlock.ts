@@ -47,9 +47,10 @@
  * refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
- * `define-future` receipts must either be verified note/delta files (`file` artifacts verified by
- * `statusOf`) or be committed on a commit of this PR (`git` artifacts matching the repo, equal to
- * `head` or in `fork..head`; `defineFutureBoundToPr`). `user_impact` and `surface-widen` receipts
+ * `define-future` receipts must carry PR-range provenance (`defineFutureBoundToPr`): either a
+ * committed `git` artifact matching the repo on a commit of this PR (`fork..head`), or a verified
+ * `file` artifact (such as `<git-dir>/eris/...`) carrying a `recorded-at:` evidence line matching the
+ * repo on a commit of this PR (`fork..head`). `user_impact` and `surface-widen` receipts
  * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
  * one-way / uncovered while earlier `define-future` history and guarded `U2`/`U3` classes remain
  * monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
@@ -112,6 +113,7 @@ import {
   type UClass,
   unlockReviewGates,
 } from "eris/gates-contract";
+import { recordedAtOf } from "./artifact";
 import { targetChanges } from "./burden";
 import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, openFindings, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
@@ -536,41 +538,81 @@ function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string):
   return commitBoundToHead(g, top, artifact.commit, head);
 }
 
+/** The `eris gate check --unlock <action> ... --announce` command carrying the original check's required and non-default arguments. */
+export function announceCommand(
+  input: Pick<UnlockInput, "issue" | "action" | "base" | "repo" | "headSha" | "pr" | "registry" | "registryExplicit" | "target" | "effectKind">,
+): string {
+  const parts = ["eris gate check", `--issue ${shellQuote(input.issue)}`, `--unlock ${input.action}`];
+  if (input.action === "deploy") {
+    const t = input.target?.trim();
+    parts.push(`--target ${t !== undefined && t !== "" && PRINTABLE_ASCII.test(input.target!) ? shellQuote(t) : "<owner/repo>"}`);
+  }
+  if (input.action === "effect") {
+    const k = input.effectKind?.trim();
+    parts.push(`--effect-kind ${k !== undefined && k !== "" && PRINTABLE_ASCII.test(input.effectKind!) ? shellQuote(k) : "<kind>"}`);
+  }
+  if (input.base !== "origin/main") parts.push(`--base ${shellQuote(input.base)}`);
+  if (input.pr !== undefined) parts.push(`--pr ${input.pr}`);
+  if (input.repo !== undefined) parts.push(`--repo ${shellQuote(input.repo)}`);
+  if (input.headSha !== undefined) parts.push(`--head-sha ${shellQuote(input.headSha)}`);
+  if (input.registryExplicit === true) parts.push(`--registry ${shellQuote(input.registry)}`);
+  parts.push("--announce");
+  return parts.join(" ");
+}
+
 /**
  * Whether a passing `define-future` receipt is bound to this PR.
  *
- * `define-future` is a planning-stage, strictly door-closing signal: its artifact is either a
- * verified note outside the git tree (`file`, e.g. `<git-dir>/eris/...`, whose bytes and digests
- * `statusOf` already verified) or a committed note on a commit of this PR (`git`, full 40-hex SHA
- * matching `expectedRepo`, equal to `head` or an ancestor of `head` that is strictly not already
- * on the merge-base `fork`). Any git error fails closed (AU1).
+ * `define-future` is a planning-stage, strictly door-closing signal: its provenance comes either
+ * from a committed `git` artifact (`repo` + full 40-hex `commit`) or from a verified `file`
+ * artifact's `recorded-at:` evidence line (`repo` + full 40-hex `head`, attached by `gate record`
+ * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases the repo must
+ * match `expectedRepo` and the commit must lie strictly in `fork..head` (equal to or an ancestor of
+ * `head`, and not an ancestor of the merge-base `fork`). Unbound file receipts, base/older-slice
+ * commits, off-branch commits, wrong repos, and git errors all fail closed (AU1).
  */
 export async function defineFutureBoundToPr(
   g: Git,
   top: string,
-  artifact: GateArtifact,
+  receipt: Pick<GateReceipt, "artifact" | "evidence">,
   head: string,
   fork: string,
   expectedRepo: string,
 ): Promise<CommitBound> {
-  if (artifact._tag === "file") return { bound: true };
-  if (artifact.commit === undefined) return { bound: false, why: "the receipt names no commit" };
-  if (!SHA_40.test(artifact.commit)) return { bound: false, why: `recorded commit '${artifact.commit.slice(0, 40)}' is not a full 40-hex commit sha` };
+  let repo: string;
+  let commit: string;
+  if (receipt.artifact._tag === "file") {
+    const at = recordedAtOf(receipt);
+    if (at === null) {
+      return { bound: false, why: "the file artifact carries no recorded-at PR provenance" };
+    }
+    repo = at.repo;
+    commit = at.commit;
+  } else {
+    if (receipt.artifact.commit === undefined) return { bound: false, why: "the receipt names no commit" };
+    repo = receipt.artifact.repo;
+    commit = receipt.artifact.commit;
+  }
+  if (!SHA_40.test(commit)) return { bound: false, why: `recorded commit '${commit.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!SHA_40.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!SHA_40.test(fork)) return { bound: false, why: `merge-base '${fork.slice(0, 40)}' is not a full 40-hex commit sha` };
-  if (expectedRepo !== "" && artifact.repo.toLowerCase() !== expectedRepo.toLowerCase()) {
-    return { bound: false, why: `recorded on repo ${artifact.repo}, not ${expectedRepo}` };
+  if (expectedRepo !== "" && repo.toLowerCase() !== expectedRepo.toLowerCase()) {
+    return { bound: false, why: `recorded on repo ${repo}, not ${expectedRepo}` };
   }
-  const lc = artifact.commit.toLowerCase();
+  const lc = commit.toLowerCase();
   const lh = head.toLowerCase();
   const lf = fork.toLowerCase();
-  if (lc === lh) return { bound: true };
-  const inHead = await run(g, top, ["merge-base", "--is-ancestor", lc, lh]);
-  if (inHead.kind === "exit" && inHead.code === 1) {
-    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is not an ancestor of the head ${lh.slice(0, 12)}` };
+  if (lc === lf) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is already on the base ${lf.slice(0, 12)} (not a PR commit)` };
   }
-  if (!ok(inHead)) {
-    return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is an ancestor of the head ${lh.slice(0, 12)}` };
+  if (lc !== lh) {
+    const inHead = await run(g, top, ["merge-base", "--is-ancestor", lc, lh]);
+    if (inHead.kind === "exit" && inHead.code === 1) {
+      return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is not an ancestor of the head ${lh.slice(0, 12)}` };
+    }
+    if (!ok(inHead)) {
+      return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is an ancestor of the head ${lh.slice(0, 12)}` };
+    }
   }
   const inFork = await run(g, top, ["merge-base", "--is-ancestor", lc, lf]);
   if (ok(inFork)) {
@@ -1253,7 +1295,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dfStatus: string | undefined = judgedDf?.status;
   let dfStaleWhy: string | undefined;
   if (df !== undefined && dfStatus === "pass") {
-    const b = await defineFutureBoundToPr(g, top, df.receipt.artifact, head, fork, expectedRepo);
+    const b = await defineFutureBoundToPr(g, top, df.receipt, head, fork, expectedRepo);
     if (!b.bound) {
       dfStatus = "stale-head";
       dfStaleWhy = b.why;
@@ -1305,16 +1347,16 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (door?.door === "one-way") {
     if (door.source === `${DEFINE_FUTURE} stale-head`) {
       doorWhy = `${DEFINE_FUTURE}: stale-head${dfStaleWhy !== undefined ? ` (${dfStaleWhy})` : ""} (fell back to one-way)`;
-      doorFix = `If this change is two-way, re-record define-future on a PR commit or as a verified note file and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
+      doorFix = `If this change is two-way, re-record define-future on a PR commit (committed note or verified file artifact recorded at a PR commit) and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
     } else if (dfStatus !== undefined && dfStatus !== "pass" && dfStatus !== "skipped" && door.source === `${DEFINE_FUTURE} ${dfStatus}`) {
       doorWhy = `${DEFINE_FUTURE}: ${dfStatus}${judgedDf?.why !== undefined ? ` (${judgedDf.why})` : ""} (fell back to one-way)`;
       doorFix = `If this change is two-way, record a passing define-future receipt (or a valid skip) on ${input.issue} and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
     } else if (door.source === "user-impact stale-head") {
       doorWhy = `user-impact: stale-head${impactStaleWhy !== undefined ? ` (${impactStaleWhy})` : ""} (fell back to one-way)`;
-      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --user-impact U1'.`;
+      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --impact U1'.`;
     } else if (door.source === "unclassified") {
       doorWhy = `user-impact: unclassified (no user_impact receipt on ${input.issue}; fell back to one-way)`;
-      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --user-impact U1'.`;
+      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --impact U1'.`;
     }
   }
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
@@ -1612,7 +1654,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       if (own === 0) {
         announceMissing = true;
         reasons.push(
-          `${name}: no ${UNLOCKED_GATES[input.action]} announcement for head ${head.slice(0, 12)} on ${ledger}: the merging actor runs 'eris gate check --unlock ${input.action} --announce' at this head (it spends the budget and re-reads the lock)`,
+          `${name}: no ${UNLOCKED_GATES[input.action]} announcement for head ${head.slice(0, 12)} on ${ledger}: the merging actor runs '${announceCommand(input)}' at this head (it spends the budget and re-reads the lock)`,
         );
       }
     }
@@ -1761,7 +1803,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const closeSteps: string[] = [];
   if (barGateFailed) closeSteps.push("record the failing bar gate(s) on the PR head (a @dispatch row is the command that launches it)");
   if (auditFailed) closeSteps.push("re-run the surface audit and record audit-surfaces on the ledger");
-  if (announceMissing) closeSteps.push(`run 'eris gate check --issue ${input.issue} --unlock ${input.action} --announce' at this head`);
+  if (announceMissing) closeSteps.push(`run '${announceCommand(input)}' at this head`);
   if (unlockNotOn) closeSteps.push("set signoff.unlock: on in the org's hosted posture and re-run the job");
   if (lockedSurface) closeSteps.push("lift the surface lock with 'eris surface unlock <surface>'");
   if (governanceHuman) closeSteps.push("cover wider monotone rows with a head-bound human surface-widen receipt or revert non-tighter governance edits");

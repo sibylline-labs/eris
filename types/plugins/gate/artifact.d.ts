@@ -65,6 +65,8 @@ export interface RecordedAt {
     readonly commit: string;
     readonly branches: ReadonlyArray<string>;
 }
+/** The last `recorded-at:` evidence item on `r` (so one the caller passed is superseded by what `record` appended), or null when none is present. */
+export declare function recordedAtOf(r: Pick<GateReceipt, "evidence">): RecordedAt | null;
 /**
  * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
  * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.
