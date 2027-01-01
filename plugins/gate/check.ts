@@ -130,6 +130,7 @@ import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./ind
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { gateBoundToHead, type Landing } from "./landing";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
+import { proseCutoverState } from "./mandate";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -1546,6 +1547,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
             }
             return j.status;
           };
+          const cutoverActive = proseCutoverState({
+            mandateActive,
+            proseCutoverAt,
+            serverTime: listing.serverTime,
+            receiptCreatedAt: receiptAt.values(),
+            now: input.now,
+          }).active;
           for (const r0 of r0Doors) {
             const signoff = signoffForDoor(orderedSignoffs, latestSignoff, r0.door, input.issue);
             const why = humanGrantGap(signoff, await judgeSignoff(signoff), {
@@ -1558,7 +1566,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
             const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
             if (why !== null) {
               const need =
-                why === "prose-grant-retired" || why === "mandate-scope-mismatch"
+                why === "prose-grant-retired" || why === "mandate-scope-mismatch" || cutoverActive
                   ? `a v3 door:signoff mandate stamp for ${r0.door}`
                   : "a human --authorized grant";
               failing.push(`door R0 (${r0.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);

@@ -34,6 +34,7 @@ import {
   GateProfiles,
   GateReviewReportV1,
   LEDGER_KEY,
+  REMEDIATE_GATE,
   type RemediateTrigger,
   SURFACE_NAME,
   SurfacesFile,
@@ -45,6 +46,7 @@ import { GateFailure } from "./failure";
 import { doctrineFileOf, type GateDeps, resolveActorWith } from "./gate";
 import { liveGit } from "./git";
 import { GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateSubcommandPath } from "./index";
+import { doorSignoffMandateCommands } from "./mandate";
 import { remediateGate } from "./remediate-run";
 import { judgeGateMonotone } from "./sdk-helpers";
 
@@ -265,13 +267,18 @@ export function remediateHandler(defaults: GateDefaults, launch: LaunchRound, de
         }
         ok(`launched remediation round ${out.n}/${out.max} on ${f["--issue"]!} (${out.runtime}, session ${out.session})`, ctx.stderr);
         return 0;
-      case "hand-off":
+      case "hand-off": {
         ctx.stdout.write(`remediate\thand-off\t${out.max}/${out.max}\t${out.comment}\n`);
+        const cmds = doorSignoffMandateCommands({ gate: REMEDIATE_GATE, issue: f["--issue"]!, door: REMEDIATE_GATE, verdict: "PASS", artifact: "<note>" });
+        const fix = out.mandateRequired
+          ? `A human reads the rounds and signs off with a direct-root passkey mandate:\n  ${cmds.requestCmd}\n  ${cmds.recordCmd}`
+          : `A human reads the rounds and signs off: eris gate record remediate --issue ${f["--issue"]!} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"`;
         return yield* ErisError.precondition("gate-remediate-exhausted", {
           what: `${f["--issue"]!}: remediation stopped at max_rounds ${out.max}${out.recorded ? "" : " (hand-off already recorded)"}; receipt ${out.comment} lists every round's report`,
-          fix: `A human reads the rounds and signs off: eris gate record remediate --issue ${f["--issue"]!} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"`,
+          fix,
           docs: "docs/ERRORS.md#gate-remediate-exhausted",
         });
+      }
     }
   });
   return (args, ctx) => runForGate(remediateEff(args, ctx));

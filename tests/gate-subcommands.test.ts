@@ -1451,4 +1451,111 @@ describe("eris gate remediate", () => {
     expect(releaseRes.kind).toBe("launched");
     expect(existsSync(lock3)).toBe(false);
   });
+
+  // admits: integration: under mandate_active: true or past prose_cutover_at, remediate hand-off must print exact eris mandate request and eris gate record remediate --mandate commands in gate-remediate-exhausted fix, remediate-handoff.md, and the blocking ask, without prompting retired prose --authorized.
+  it("prints exact mandate commands (not retired prose --authorized) on remediate hand-off under Mandate or prose cutover", async () => {
+    /** When remediate hand-off prompts --authorized under mandate_active: true, operators follow a dead command that record immediately refuses as prose-grant-retired — observed across gate-remediate-exhausted stderr, remediate-handoff.md, and the blocking ask question. */
+    const { doorSignoffScope } = await import("eris/gates-contract");
+    const d = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d, { "doctrine.md": DOCTRINE("remediate: { on: [final-gates-fail], loop: fixer, max_rounds: 1, runtime: { default: claude } }") });
+    const store: StoredReceipt[] = [];
+    append(store, review(head(1), "session:rev1", "session:author", true));
+    append(store, {
+      schema: "gate-receipt@v2",
+      gate: "remediate",
+      issue: ISSUE,
+      verdict: "AMENDED",
+      artifact: { _tag: "file", path: "/r1", sha256: sha256Hex("r1") },
+      actor: "op@example.com",
+      evidence: [
+        {
+          kind: "text",
+          name: "remediate-round",
+          content: JSON.stringify({
+            round: 1,
+            max_rounds: 1,
+            loop: "fixer",
+            runtime: "claude",
+            session: "ses_1",
+            head: head(1),
+            findings: ["finding-1"],
+            report: "c0",
+          }),
+          sha256: sha256Hex(
+            JSON.stringify({
+              round: 1,
+              max_rounds: 1,
+              loop: "fixer",
+              runtime: "claude",
+              session: "ses_1",
+              head: head(1),
+              findings: ["finding-1"],
+              report: "c0",
+            }),
+          ),
+        },
+      ],
+      recorded_at: "2026-11-18T12:00:01.000Z",
+    });
+    append(store, review(head(2), "session:rev2", "session:ses_1", true));
+    const asks = fakeAsks();
+    const reg = await startRegistry((r) => {
+      if (r.path.startsWith("/v1/asks")) {
+        const a = asks.answer(r.method, r.body);
+        return { status: a.status, body: JSON.stringify(a.body) };
+      }
+      if (r.method === "GET" && r.path.startsWith("/v1/gates/receipts")) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            issue: ISSUE,
+            receipts: store.map((x) => ({ ...x, marker_version: "v2", source: "olympus" })),
+            invalid: 0,
+            mandate_active: true,
+            contract_version: V1,
+          }),
+        };
+      }
+      if (r.method === "POST" && r.path === "/v1/gates/receipts") {
+        const b = JSON.parse(r.body);
+        store.push({ comment_id: b.comment_id, created_at: `2026-11-18T12:00:0${store.length}.000Z`, payload: b.receipt });
+        return {
+          status: 201,
+          body: JSON.stringify({ comment_id: b.comment_id, issue: b.issue, gate: b.receipt.gate, created_at: store.at(-1)!.created_at, record_sha256: sha256Hex(JSON.stringify(b.receipt)), contract_version: V1 }),
+        };
+      }
+      return { status: 404, body: JSON.stringify({ code: "not_found" }) };
+    });
+    cleanups.push(() => reg.close());
+
+    const res = await gate(d, reg, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d, "doctrine.md")], async () => ({ session: "ses_never" }), { raiseAsk: raiseNotice });
+    const scope = doorSignoffScope("remediate", ISSUE)!;
+    const reqCmd = `eris mandate request --scope "${scope}" --wait`;
+    const recCmd = `eris gate record remediate --issue ${ISSUE} --verdict PASS --artifact <note> --mandate <handle>`;
+
+    expect(res.rc).toBe(3);
+    expect(res.stderr).toContain("slug: gate-remediate-exhausted");
+    expect(res.stderr).toContain(reqCmd);
+    expect(res.stderr).toContain(recCmd);
+    expect(res.stderr).not.toContain("--authorized");
+
+    const handoffFile = join(git(d, "rev-parse", "--path-format=absolute", "--git-dir"), "eris", "remediate-handoff.md");
+    const handoffText = readFileSync(handoffFile, "utf8");
+    expect(handoffText).toContain(reqCmd);
+    expect(handoffText).toContain(recCmd);
+    expect(handoffText).not.toContain("--authorized");
+
+    expect(asks.rows).toHaveLength(1);
+    expect(asks.rows[0]!.question).toContain(reqCmd);
+    expect(asks.rows[0]!.question).toContain(recCmd);
+    expect(asks.rows[0]!.question).not.toContain("--authorized");
+
+    // Re-running once hand-off is already recorded (plan.kind === "handed-off") must also emit mandate commands.
+    const rerun = await gate(d, reg, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d, "doctrine.md")], async () => ({ session: "ses_never" }), { raiseAsk: raiseNotice });
+    expect(rerun.rc).toBe(3);
+    expect(rerun.stderr).toContain("slug: gate-remediate-exhausted");
+    expect(rerun.stderr).toContain(reqCmd);
+    expect(rerun.stderr).toContain(recCmd);
+    expect(rerun.stderr).not.toContain("--authorized");
+  });
 });

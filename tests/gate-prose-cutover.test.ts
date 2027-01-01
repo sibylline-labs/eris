@@ -14,8 +14,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import {
   doorSignoffScope,
+  formatReviewReport,
   GATE_RECEIPT_SCHEMA_V3,
+  GATE_REVIEW_REPORT_SCHEMA,
   type GateReceipt,
+  type GateReviewReport,
   gateLowerImpactScope,
   gateSkipScope,
   gatesEndpoint,
@@ -32,7 +35,8 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
-import { doorSignoffMandateCommands, proseCutoverState } from "../plugins/gate/mandate";
+import { doorSignoffMandateCommands, lowerImpactMandateCommands, proseCutoverState } from "../plugins/gate/mandate";
+import { judgeMonotone } from "../plugins/gate/monotone";
 import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 import { sandbox as blackboxSandbox } from "./helpers/blackbox";
@@ -1968,5 +1972,378 @@ describe("check --unlock merge after the cutover", () => {
     } finally {
       sb.cleanup();
     }
+  });
+
+  // admits: integration: review-report verdict derivation must honor server Date and fail closed on missing Date against prose_cutover_at, refuse bulleted/backticked impact-floor-waived lines and --review-report + --impact lowerings past cutover, refuse prose review-stale overrides while allowing normal review-report and --mandate overrides, align check human-before missing-receipt prompt under Mandate/cutover, and sanitize bearer/malformed values in mandate commands and monotone fix hints.
+  it("enforces serverTime on review-report cutover, closes waiver/report-impact/review-stale bypasses, aligns check human-before prompt, and sanitizes bearer/issue echoes", async () => {
+    /** When review-report derivation ignores serverTime/missing Date, or hasFloorWaiver misses bulleted/backticked evidence, or --review-report bypasses impact lowering, or review-stale is unguarded, or check/mandate/monotone echo stale prose prompts or bearer tokens, callers bypass cutover or leak secrets — observed at derived verdicts, exit 3, 0 POSTs, and stderr/fix output. */
+    const git = (cwd: string, ...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: home },
+      });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-cutover-hardening-")));
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+    writeFileSync(join(repo, "signoff.md"), "# sign-off\n");
+    mkdirSync(join(repo, ".claude"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    audit_ttl: 30d\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "init");
+    const base = git(repo, "rev-parse", "HEAD");
+    git(repo, "update-ref", "refs/remotes/origin/main", base);
+
+    const runIn = async (
+      args: string[],
+      opts?: { readonly cwd?: string; readonly now?: Date; readonly fetch?: typeof globalThis.fetch; readonly defaults?: GateDefaults; readonly env?: Record<string, string> },
+    ) => {
+      let stdout = "";
+      let stderr = "";
+      const handler = gateHandler(opts?.defaults ?? {}, {
+        cwd: opts?.cwd ?? repo,
+        home,
+        now: () => opts?.now ?? NOW,
+        sleep: async () => undefined,
+        jitter: () => 0,
+        ...(opts?.fetch !== undefined ? { fetch: opts.fetch } : {}),
+      });
+      let rc: number;
+      try {
+        rc = await handler(args, {
+          erisDir: REPO,
+          env: { ...baseEnv(), ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}`, ...(opts?.env ?? {}) },
+          stdout: { write: (s: string) => ((stdout += s), true) },
+          stderr: { write: (s: string) => ((stderr += s), true) },
+          format: "text",
+        });
+      } catch (e) {
+        if (!(e instanceof CliExit)) throw e;
+        rc = e.code;
+      }
+      return { rc, stdout, stderr };
+    };
+
+    const writeReview = (name: string, findings: GateReviewReport["findings"], reviewer = SESSION): string => {
+      const report: GateReviewReport = {
+        schema: GATE_REVIEW_REPORT_SCHEMA,
+        target: { repo: "acme/app", pr: 12, head_sha: base, diff_sha256: "b".repeat(64) },
+        surface: "auth",
+        effort: "high",
+        reviewer: {
+          actor: reviewer,
+          model: "model-alpha",
+          fresh_context: true,
+          skill: { name: "adversarial-review", harness_sha: "c".repeat(40), sha256: "d".repeat(64) },
+          vocabulary: { path: "vocab/auth.md", sha256: "e".repeat(64) },
+        },
+        author: { actor: "author@example.com" },
+        classes_checked: ["A1"],
+        findings,
+      };
+      const file = join(workdir, name);
+      writeFileSync(file, formatReviewReport(report, "Reviewed."));
+      return file;
+    };
+
+    const cleanReport = writeReview("clean-review.md", []);
+    const refutedReport = writeReview("refuted-review.md", [
+      {
+        id: "f-1",
+        severity: "major",
+        class: "A1",
+        file: "src/auth/login.ts",
+        line: 5,
+        status: "refuted",
+        evidence: "false positive",
+        agreed_by: ["human@example.com"],
+      },
+    ]);
+
+    // 1. review-report cutover derivation honors HTTP Date serverTime (even with skewed local clock and only pre-cutover prior receipts) and fails closed when Date is missing.
+    const priorHumanGrant: StoredRow = {
+      comment_id: "c-pre-human",
+      created_at: "2026-11-18T08:00:00.000Z",
+      marker_version: "v2",
+      payload: {
+        schema: "gate-receipt@v2",
+        gate: "plan-review",
+        issue: ISSUE,
+        verdict: "PASS",
+        artifact: { _tag: "file", path: join(repo, "signoff.md"), sha256: sha256Hex("# sign-off\n") },
+        authorized: "alice asked: endorse refutation",
+        actor: "human@example.com",
+        evidence: [],
+        recorded_at: "2026-11-18T08:00:00.000Z",
+      },
+      record_sha256: "",
+    };
+    store = { [ISSUE]: [priorHumanGrant] };
+    mandateActive = false;
+    cutoverAt = "2026-11-18T10:00:00.000Z";
+    responseDate = "Wed, 18 Nov 2026 12:00:00 GMT";
+    const skewedNow = new Date("2020-01-01T00:00:00.000Z");
+    const serverPastDerive = await runIn(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedReport],
+      { now: skewedNow, env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(serverPastDerive.rc, serverPastDerive.stderr).toBe(0);
+    expect(store[ISSUE]!.at(-1)!.payload.verdict).toBe("BLOCKING");
+
+    store = { [ISSUE]: [priorHumanGrant] };
+    const stripDateFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.delete("date");
+      return new Response(await res.arrayBuffer(), { status: res.status, headers });
+    }) as typeof globalThis.fetch;
+    const missingDateDerive = await runIn(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedReport],
+      { now: skewedNow, fetch: stripDateFetch, env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(missingDateDerive.rc, missingDateDerive.stderr).toBe(0);
+    expect(store[ISSUE]!.at(-1)!.payload.verdict).toBe("BLOCKING");
+
+    // Genuine pre-cutover (server Date 09:00Z < 10:00Z, local now 09:00Z < 10:00Z): prose refutation still derives PASS.
+    store = { [ISSUE]: [priorHumanGrant] };
+    responseDate = "Wed, 18 Nov 2026 09:00:00 GMT";
+    const preCutoverDerive = await runIn(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", refutedReport],
+      { now: new Date("2026-11-18T09:00:00.000Z"), env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(preCutoverDerive.rc, preCutoverDerive.stderr).toBe(0);
+    expect(store[ISSUE]!.at(-1)!.payload.verdict).toBe("PASS");
+
+    // 2. bulleted and backticked `impact-floor-waived:` evidence cannot bypass cutover refusal.
+    store = {};
+    mandateActive = true;
+    cutoverAt = undefined;
+    const floorDefaults: GateDefaults = { changeImpact: async () => ({ floor: "U2", ingress: [], refusals: [], reason: "reaches billing" }) };
+    const beforeWaiver = posts().length;
+    for (const ev of ["- impact-floor-waived: U2", "* impact-floor-waived: U2", "`impact-floor-waived: U2`", "- `impact-floor-waived: U2`"]) {
+      const r = await runIn(
+        [
+          "record",
+          "final-gates",
+          "--issue",
+          ISSUE,
+          "--verdict",
+          "PASS",
+          "--artifact",
+          "signoff.md",
+          "--impact",
+          "U1",
+          "--authorized",
+          "alice asked: waive U2",
+          "--evidence",
+          ev,
+          "--actor",
+          "alice@example.com",
+        ],
+        { defaults: floorDefaults },
+      );
+      expect({ ev, rc: r.rc }).toEqual({ ev, rc: 3 });
+      expect(r.stderr).toContain("slug: gate-impact-below-floor");
+      expect(r.stderr).toContain(`eris mandate request --scope "${gateLowerImpactScope("U1", ISSUE)!}" --wait`);
+    }
+    expect(posts().length).toBe(beforeWaiver);
+
+    // 3. --review-report + --impact lowering cannot bypass cutover refusal (both prior U2 and computed floor U2).
+    store = {
+      [ISSUE]: [
+        {
+          comment_id: "c-u2-for-report",
+          created_at: "2026-11-18T11:59:00.000Z",
+          marker_version: "v2",
+          payload: {
+            schema: "gate-receipt@v2",
+            gate: "understand-scope",
+            issue: ISSUE,
+            verdict: "PASS",
+            user_impact: "U2",
+            artifact: { _tag: "file", path: join(repo, "signoff.md"), sha256: sha256Hex("# sign-off\n") },
+            actor: "op@example.com",
+            evidence: [],
+            recorded_at: "2026-11-18T11:59:00.000Z",
+          },
+          record_sha256: "",
+        },
+      ],
+    };
+    const beforeReportLower = posts().length;
+    const reportPriorLower = await runIn(
+      [
+        "record",
+        "adversarial-review",
+        "--issue",
+        ISSUE,
+        "--review-report",
+        cleanReport,
+        "--impact",
+        "U1",
+        "--authorized",
+        "alice asked: lower via review",
+      ],
+      { env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(reportPriorLower.rc).toBe(3);
+    expect(reportPriorLower.stderr).toContain("slug: gate-impact-below-floor");
+    expect(reportPriorLower.stderr).toContain(`eris mandate request --scope "${gateLowerImpactScope("U1", ISSUE)!}" --wait`);
+
+    store = {};
+    const reportFloorLower = await runIn(
+      [
+        "record",
+        "adversarial-review",
+        "--issue",
+        ISSUE,
+        "--review-report",
+        cleanReport,
+        "--impact",
+        "U1",
+        "--authorized",
+        "alice asked: waive floor via review",
+      ],
+      { defaults: floorDefaults, env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(reportFloorLower.rc).toBe(3);
+    expect(reportFloorLower.stderr).toContain("slug: gate-impact-below-floor");
+    expect(posts().length).toBe(beforeReportLower);
+
+    // 4. review-stale prose override refuses under mandate_active: true and past prose_cutover_at, while normal --review-report and --mandate pass.
+    store = {};
+    mandateActive = true;
+    cutoverAt = undefined;
+    const beforeStale = posts().length;
+    const staleScope = doorSignoffScope("review-stale:adversarial-review", ISSUE)!;
+    const staleRefused = await runIn(
+      [
+        "record",
+        "adversarial-review",
+        "--issue",
+        ISSUE,
+        "--review-report",
+        cleanReport,
+        "--evidence",
+        "door: review-stale:adversarial-review",
+        "--authorized",
+        "alice asked: accept stale review",
+      ],
+      { env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(staleRefused.rc).toBe(3);
+    expect(staleRefused.stdout).toBe("");
+    expect(staleRefused.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(staleRefused.stderr).toContain(`eris mandate request --scope "${staleScope}" --wait`);
+    expect(staleRefused.stderr).toContain(
+      `eris gate record adversarial-review --issue ${ISSUE} --verdict PASS --review-report <file> --evidence "door: review-stale:adversarial-review" --mandate <handle>`,
+    );
+    expect(posts().length).toBe(beforeStale);
+
+    const normalReport = await runIn(
+      ["record", "adversarial-review", "--issue", ISSUE, "--review-report", cleanReport],
+      { env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(normalReport.rc).toBe(0);
+
+    const staleWithMandate = await runIn(
+      [
+        "record",
+        "adversarial-review",
+        "--issue",
+        ISSUE,
+        "--review-report",
+        cleanReport,
+        "--evidence",
+        "door: review-stale:adversarial-review",
+        "--mandate",
+        HANDLE,
+      ],
+      { env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(staleWithMandate.rc).toBe(0);
+
+    // 5. check.ts missing human-before door-signoff names v3 door:signoff mandate stamp (not human --authorized grant) under mandate_active: true.
+    const HUMAN_BEFORE = RUNGS[0];
+    const ladder = join(repo, "human-before-ladder.yaml");
+    writeFileSync(ladder, `classes:\n  U0: ${HUMAN_BEFORE}\n`);
+    store = {
+      [ISSUE]: [
+        {
+          comment_id: "c-fg-u0",
+          created_at: "2026-11-18T12:00:00.000Z",
+          marker_version: "v2",
+          payload: {
+            schema: "gate-receipt@v2",
+            gate: "final-gates",
+            issue: ISSUE,
+            verdict: "PASS",
+            user_impact: "U0",
+            artifact: { _tag: "file", path: join(repo, "signoff.md"), sha256: sha256Hex("# sign-off\n") },
+            actor: "op@example.com",
+            evidence: [],
+            recorded_at: "2026-11-18T12:00:00.000Z",
+          },
+          record_sha256: "",
+        },
+      ],
+    };
+    mandateActive = true;
+    cutoverAt = undefined;
+    const missingDoorCheck = await runIn(["check", "--issue", ISSUE, "--gates", "final-gates", "--ladder", ladder]);
+    expect(missingDoorCheck.rc).toBe(3);
+    expect(missingDoorCheck.stderr).toContain(`door ${HUMAN_BEFORE} (U0): no passing door-signoff receipt with a v3 door:signoff mandate stamp for U0 (missing)`);
+    expect(missingDoorCheck.stderr).not.toContain("door-signoff receipt with a human --authorized grant");
+
+    // 6. bearer/issue-echo hygiene in doorSignoffMandateCommands, lowerImpactMandateCommands, and judgeMonotone.
+    const fakeSib = ["sib", ORG, "Y".repeat(43)].join("_");
+    const fakeGhp = ["ghp", "Z".repeat(36)].join("_");
+    const fakeMnd = ["mnd", ORG, "W".repeat(43)].join("_");
+    const badIssue = `${fakeSib}; id`;
+
+    for (const token of [fakeSib, fakeGhp, fakeMnd]) {
+      const dsDoor = doorSignoffMandateCommands({ gate: "door-signoff", issue: ISSUE, door: token });
+      expect(`${dsDoor.scope}\n${dsDoor.requestCmd}\n${dsDoor.recordCmd}`).not.toContain(token);
+      expect(dsDoor.scope).toBe(`sr:us:mandate:door:signoff?door=<door>&work_ref=linear:${ISSUE}`);
+
+      const dsIssue = doorSignoffMandateCommands({ gate: "door-signoff", issue: token, door: "merge", hardRule: token, artifact: token });
+      expect(`${dsIssue.scope}\n${dsIssue.requestCmd}\n${dsIssue.recordCmd}`).not.toContain(token);
+      expect(dsIssue.scope).toBe("sr:us:mandate:door:signoff?door=merge&work_ref=linear:<KEY>");
+      expect(dsIssue.recordCmd).not.toContain("hard-rule:");
+
+      const dsReview = doorSignoffMandateCommands({ gate: token, issue: badIssue, reviewReport: true });
+      expect(`${dsReview.scope}\n${dsReview.requestCmd}\n${dsReview.recordCmd}`).not.toContain(token);
+      expect(`${dsReview.scope}\n${dsReview.requestCmd}\n${dsReview.recordCmd}`).not.toContain(fakeSib);
+      expect(dsReview.recordCmd).toContain("eris gate record <gate> --issue <KEY>");
+
+      const liCmds = lowerImpactMandateCommands({ gate: token, issue: token, impact: "U1", artifact: token });
+      expect(`${liCmds.scope}\n${liCmds.requestCmd}\n${liCmds.recordCmd}`).not.toContain(token);
+      expect(liCmds.scope).toBe("sr:us:mandate:gate:lower_impact?impact=U1&work_ref=linear:<KEY>");
+      expect(liCmds.recordCmd).toContain("eris gate record <gate> --issue <KEY>");
+    }
+
+    // judgeMonotone must never echo bearer-shaped or malformed --issue in what or fix.
+    writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/auth/**\n    audit_ttl: 90d\n");
+    let monoErr: GateFailure | undefined;
+    try {
+      await judgeMonotone({
+        cwd: repo,
+        base,
+        registry: ".claude/surfaces.yml",
+        issue: fakeSib,
+        g: memoReads(liveGit(baseEnv())),
+        out: () => {},
+        err: () => {},
+      });
+    } catch (e) {
+      if (e instanceof GateFailure) monoErr = e;
+      else throw e;
+    }
+    expect(monoErr?.failure.slug).toBe("gate-monotone-wider");
+    expect(monoErr!.failure.what).not.toContain(fakeSib);
+    expect(monoErr!.failure.fix).not.toContain(fakeSib);
+    expect(monoErr!.failure.fix).toContain('sr:us:mandate:door:signoff?door=surface-widen&work_ref=linear:<KEY>');
   });
 });

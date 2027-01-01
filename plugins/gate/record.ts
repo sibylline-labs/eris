@@ -626,8 +626,13 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   let verdict: GateVerdict | undefined = input.verdict;
   if (derive || endorsement !== undefined) {
     const prior = await loadPrior();
-    const serverPastCutover = [...prior.receiptAt.values()].some((at) => isAtOrAfterCutover(at, prior.proseCutoverAt));
-    const mandateEnforced = prior.mandateActive === true || isAtOrAfterCutover(run.now.toISOString(), prior.proseCutoverAt) || serverPastCutover;
+    const mandateEnforced = proseCutoverState({
+      mandateActive: prior.mandateActive,
+      proseCutoverAt: prior.proseCutoverAt,
+      serverTime: prior.serverTime,
+      receiptCreatedAt: prior.receiptAt.values(),
+      now: run.now,
+    }).active;
     const recordingActor = { actor: input.actor, actor_info: input.actorInfo };
     const humanGrantAllowed =
       prior.proseCutoverAt === undefined
@@ -803,7 +808,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
             `  ${cmds.recordCmd}${multiNote}`,
         );
       }
-    } else if (input.impact !== undefined && input.impact !== "U3" && isHumanGrant(authorized) && reports.length === 0) {
+    } else if (input.impact !== undefined && input.impact !== "U3" && isHumanGrant(authorized)) {
       const prior = await loadPrior();
       const cutover = proseCutoverState({
         mandateActive: prior.mandateActive,
@@ -813,7 +818,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
         now: run.now,
       });
       if (cutover.active) {
-        const hasFloorWaiver = textsOf(read).some((t) => t.split(/\r\n|\r|\n/).some((l) => /^impact-floor-waived:/i.test(l.trim())));
+        const hasFloorWaiver = evidenceLines(textsOf(read).flatMap((t) => t.split(/\r\n|\r|\n/))).some((l) => /^impact-floor-waived:/i.test(l));
         const priorCls = effectiveClass(prior.receipts, {
           issue: input.issue,
           receiptAt: prior.receiptAt,

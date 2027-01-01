@@ -115,6 +115,7 @@ export type RemediateOutcome = {
     readonly max: number;
     readonly comment: string;
     readonly recorded: boolean;
+    readonly mandateRequired?: boolean | undefined;
 };
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export declare const LOCK_STALE_MS: number;
