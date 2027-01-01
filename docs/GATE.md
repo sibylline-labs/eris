@@ -336,7 +336,7 @@ the default branch while the work is on another), the `off` holds and a `WARN` s
 with an `--authorized` grant recorded before the org's [prose cutover](#cutover-off-prose-skip-authority).
 
 A `--profile` that lists `final-gates` but not `plan-review` gains a `plan-review` row when the change touches a
-registered surface, unless the profile forbids it; when the change cannot be read, a `WARN` says so. The merge is judged separately: a posture's `gates` never lower a
+registered surface or has [several merge-bases](#several-merge-bases), unless the profile forbids it; when the change cannot be read, a `WARN` says so. The merge is judged separately: a posture's `gates` never lower a
 surface's [unlock bar](#unlock---unlock), so `--unlock merge` still asks for the reviews it names.
 
 **Adopting it.** A repo with a manifest and no registry adds one with `eris gates init`, then replaces the
@@ -1038,7 +1038,7 @@ surface, or whose base is not the default branch, needs a human sign-off.
 Two branches that have merged each other (a criss-cross) can have more than one merge-base, and each shows
 a different change: from one of them, a merge that throws the base's work away looks like no change at all.
 git lists them by commit date, so eris picks none. A gate that measures a change from its base refuses
-(exit 3), and a posture's `off` on a tier-1 review does not hold. In the merge commit CI checks out, the base's tip is
+(exit 3), a posture's `off` on a tier-1 review does not hold, and a `final-gates` profile that leaves `plan-review` out gains it. In the merge commit CI checks out, the base's tip is
 the one merge-base of the two, so a leg that reads the checkout judges what the merge lands. Merge the base into
 the branch, which leaves one merge-base, and run the check again. A stacked branch meets this when it and its parent
 have each merged the default branch: merge the parent in. A review report recorded before that merge does not carry over it.

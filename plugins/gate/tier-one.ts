@@ -38,9 +38,13 @@ const DEFAULT_REGISTRY = ".claude/surfaces.yml";
 const ESTATE_FILES = ["eris.config.ts", "eris.yaml", "pragma.ts"] as const;
 const SHOWN = 3;
 
-/** Why the two reviews cannot be turned off for a change: it touches a registered surface, nothing says which paths are tier-1, or it cannot be read. `empty` holds nothing. */
+/**
+ * Why the two reviews cannot be turned off for a change: it touches a registered surface, its base and head have
+ * several merge-bases (`ambiguous`: one of them may show a crossing another hides), nothing says which paths are
+ * tier-1, or it cannot be read. `empty` holds nothing.
+ */
 export interface TierOneHold {
-  readonly kind: "crossed" | "unregistered" | "unread" | "empty";
+  readonly kind: "crossed" | "ambiguous" | "unregistered" | "unread" | "empty";
   readonly why: string;
 }
 
@@ -89,7 +93,7 @@ async function readHold(input: Pick<CheckInput, "g" | "cwd" | "head" | "registry
   const at = await revParse(g, head?.headSha ?? "HEAD", top);
   if (at === null) return held(`${head?.headSha ?? "HEAD"} names no commit in this checkout`);
   const left = await forkOf(g, top, tip, at);
-  if (left.sha === undefined) return held(`the base ${left.why}${left.fix === undefined ? " in this checkout" : ": merge the base into the branch"}`);
+  if (left.sha === undefined) return left.fix === undefined ? held(`the base ${left.why} in this checkout`) : { kind: "ambiguous", why: `the base ${left.why}: merge the base into the branch` };
   const fork = left.sha;
 
   const [committed, ...uncommitted] = await Promise.all([changedBetween(g, top, fork, at), ...(head?.headSha !== undefined ? [] : [changedPaths(g, top, fork), untrackedFiles(g, top)])]);

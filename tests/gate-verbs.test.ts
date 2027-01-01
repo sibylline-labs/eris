@@ -1113,6 +1113,31 @@ describe("profiles and doctrine", () => {
     expect(unread.err).toContain("WARN plan-review: whether this profile owes it is not checked:");
   });
 
+  // admits: integration: with several merge-bases the crossing shows from only one, and read as merely unreadable it dropped a plan-review row a lean profile owed; observed at the row under both commit orders.
+  it.each(["fix", "feat"] as const)("adds plan-review to a final-gates profile on a change with two merge-bases, the %s commit listed first", async (later) => {
+    const dir = branch({ ".claude/surfaces.yml": SURFACES }, { "README.md": "bye\n" });
+    const on = (day: number, ...args: string[]) => {
+      const date = `2026-11-0${day}T00:00:00Z`;
+      const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    };
+    on(later === "feat" ? 3 : 2, "commit", "-q", "--amend", "--no-edit", "--reset-author");
+    const feat = git(dir, "rev-parse", "HEAD");
+    git(dir, "checkout", "-q", "main");
+    writeFileSync(join(dir, "src/auth/login.ts"), "fixed\n");
+    on(later === "fix" ? 3 : 2, "commit", "-q", "-am", "fix");
+    const fix = git(dir, "rev-parse", "HEAD");
+    on(4, "merge", "-q", "--no-ff", "--no-edit", feat);
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(dir, "checkout", "-q", "feat");
+    on(4, "merge", "-q", "--no-edit", "-s", "ours", fix);
+    const held = await quick(dir, { gates: "final-gates", off: "sdk-check" });
+    expect({ code: held.code, rows: held.out.startsWith("final-gates\tmissing\t-\nplan-review\tmissing\t-\n") }).toEqual({ code: 3, rows: true });
+    expect(held.err).toContain("has 2 merge-bases with");
+    const off = await quick(dir);
+    expect({ code: off.code, out: off.out }).toEqual({ code: 3, out: "plan-review\tmissing\t-\n" });
+  });
+
   // admits: integration: under --profile --dry-run, define-future in a git checkout with no root eris.yaml must print its repo:no-eris-yaml skip reason and record no receipt; observed at stdout, exit code and POST log.
   it("observes the define-future repo:no-eris-yaml skip under --profile --dry-run without writing", async () => {
     const repo = checkout("acme/no-eris", { "README.md": "hi\n" });

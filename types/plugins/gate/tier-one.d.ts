@@ -21,9 +21,13 @@ import * as Effect from "effect/Effect";
 import type { CheckInput } from "./check";
 /** The gates no posture may turn off on a tier-1 change. */
 export declare const TIER_ONE_GATES: ReadonlyArray<string>;
-/** Why the two reviews cannot be turned off for a change: it touches a registered surface, nothing says which paths are tier-1, or it cannot be read. `empty` holds nothing. */
+/**
+ * Why the two reviews cannot be turned off for a change: it touches a registered surface, its base and head have
+ * several merge-bases (`ambiguous`: one of them may show a crossing another hides), nothing says which paths are
+ * tier-1, or it cannot be read. `empty` holds nothing.
+ */
 export interface TierOneHold {
-    readonly kind: "crossed" | "unregistered" | "unread" | "empty";
+    readonly kind: "crossed" | "ambiguous" | "unregistered" | "unread" | "empty";
     readonly why: string;
 }
 /** Why the change keeps `TIER_ONE_GATES` whatever the posture says, or null when a posture may turn them off. */
