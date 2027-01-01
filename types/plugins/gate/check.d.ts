@@ -6,7 +6,7 @@
  *   an evidence digest that does not hold        → bad-digest        (fails)
  *   review-report evidence                       → blocking (public default with no reviews seam), or judged via reviews (blocking / drift / review-stale / pass)
  *   BLOCKING                                     → blocking          (fails)
- *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)`, else `unauthorized-skip` (fails)
+ *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)` or a covering role mandate bound to `issue`, else `unauthorized-skip` (fails)
  *   SKIPPED created at or after the org's prose cutover, not v3-stamped and not `repo:no-eris-yaml`
  *                                                → unauthorized-skip (fails)
  *   SKIPPED on a `doctrine:<posture>` grant      → skipped, or doctrine-stale when the posture no longer bears it out

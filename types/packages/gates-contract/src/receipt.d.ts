@@ -575,7 +575,14 @@ export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
     readonly issue?: string | undefined;
     readonly directRootOnly?: boolean | undefined;
 }): boolean;
-/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+/**
+ * Whether `raw` is a canonical covering role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`)
+ * bound to the exact expected `issue`. Fails closed on non-strings, non-canonical scopes, non-`role` domains,
+ * unversioned or malformed role actions, missing/wrong/multi-value `work_ref`, legacy `issue=` parameters, or
+ * extra unverified query parameters.
+ */
+export declare function isCoveringRoleScope(raw: unknown, issue: string): raw is string;
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)` or a covering versioned role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`) bound to that exact issue. */
 export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
 /** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {

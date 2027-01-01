@@ -16,8 +16,9 @@ import { raiseNotice } from "../plugins/ask/notice";
 import { fakeAsks } from "./helpers/asks-fake";
 import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
-import { hardRule, ttlMs } from "../plugins/gate/unlock";
+import { carriesLine, hardRule, mergeDoor, ttlMs } from "../plugins/gate/unlock";
 import { type FakeGh, fakeGh } from "./helpers/fake-gh";
+import { ERIS, oracleEnv } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
@@ -2242,5 +2243,144 @@ describe("gate check --unlock", () => {
     });
     expect(floatBudgetRes.kind).toBe("budget-exhausted");
     expect((store[LEDGER] ?? []).filter((r) => r.payload.gate === "unlocked-deploy")).toHaveLength(0);
+  });
+
+  // admits: boundary-io: CRLF (\r\n) and bare CR (\r) line endings in door-signoff evidence must match door: and hard-rule: lines identically to check.ts & Gates (and bare CR in define-future must not hide door: one-way), while whitespace-padded, substring, and non-text spoof lines fail closed — observed via runGate, mergeDoor, and the real ERIS / ERIS_BIN CLI binary.
+  it("splits door-signoff and define-future evidence lines on CRLF and bare CR across unlock and the compiled CLI binary while rejecting spoofed lines", async () => {
+    /** When unlock.ts carriesLine splits on '\\n' only, CRLF/CR door-signoff evidence for door: and hard-rule: fails with wrong-action or missing hard-rule, and bare CR in define-future hides door: one-way — observed through runGate, mergeDoor, and the real ERIS / ERIS_BIN subprocess. */
+    const f = makeRepoWithSurface("crlf-carries-line");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+
+    const runErisCli = async (args: string[], cwd: string) => {
+      const head = git(cwd, ["rev-parse", "HEAD"]);
+      gh.list([[1, head, [head]]]);
+      const proc = Bun.spawn([ERIS, ...args], {
+        cwd,
+        env: {
+          PATH: gh.path,
+          HOME: home,
+          GIT_CEILING_DIRECTORIES: sandbox,
+          NO_COLOR: "1",
+          ...oracleEnv(),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, out, err };
+    };
+
+    // 0. Direct carriesLine unit checks across LF, CRLF, bare CR, and spoofed/non-text inputs.
+    const mkTextReceipt = (content: string, kind: "text" | "log" = "text") =>
+      ({
+        schema: "gate-receipt@v2" as const,
+        gate: "door-signoff",
+        issue: ISSUE,
+        verdict: "PASS" as const,
+        artifact: f.loginArtifact as unknown as Parameters<typeof carriesLine>[0]["artifact"],
+        actor: "ada@example.com",
+        evidence: [{ kind, content, sha256: sha256Hex(content) }],
+        recorded_at: "2026-11-17T10:00:00.000Z",
+      }) as Parameters<typeof carriesLine>[0];
+    expect(carriesLine(mkTextReceipt("door: merge"), "door: merge")).toBe(true);
+    expect(carriesLine(mkTextReceipt("note\r\ndoor: merge\r\n"), "door: merge")).toBe(true);
+    expect(carriesLine(mkTextReceipt("note\rdoor: merge\r"), "door: merge")).toBe(true);
+    expect(carriesLine(mkTextReceipt("door: merge\r\nhard-rule: foreign-deploy"), "hard-rule: foreign-deploy")).toBe(true);
+    expect(carriesLine(mkTextReceipt(" door: merge\r\n"), "door: merge")).toBe(false);
+    expect(carriesLine(mkTextReceipt("door: merge \r\n"), "door: merge")).toBe(false);
+    expect(carriesLine(mkTextReceipt("door: merge-extra\r\n"), "door: merge")).toBe(false);
+    expect(carriesLine(mkTextReceipt("door: merge\r\n", "log"), "door: merge")).toBe(false);
+
+    // 1. CRLF and bare-CR door-signoff evidence (both door: effect and hard-rule: data-destroying-effect) pass in runGate AND the compiled binary.
+    for (const [label, evText] of [
+      ["CRLF", "note\r\ndoor: effect\r\nhard-rule: data-destroying-effect\r\n"],
+      ["bare CR", "note\rdoor: effect\rhard-rule: data-destroying-effect"],
+      ["mixed CR/CRLF", "door: effect\r\nhard-rule: data-destroying-effect\rtrailer"],
+    ] as const) {
+      store[ISSUE] = [];
+      seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+      seedReceipt(ISSUE, "door-signoff", f.loginArtifact, {
+        authorized: "Ada asked: run drop",
+        evidence: [{ kind: "text", content: evText, sha256: sha256Hex(evText) }],
+      });
+      const inProc = await runGate(
+        ["check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "table-drop", "--doctrine", f.doctrineFile],
+        {},
+        { cwd: f.repo },
+      );
+      expect({ label, code: inProc.code }, label).toEqual({ label, code: 0 });
+      expect(inProc.out, label).toContain("@hard-rule\toverridden\tdata-destroying-effect\n");
+      expect(inProc.out, label).toContain("@unlock\thuman-signed\teffect\n");
+
+      const bin = await runErisCli(
+        ["gate", "check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "table-drop", "--doctrine", f.doctrineFile],
+        f.repo,
+      );
+      expect({ label, code: bin.code }, `${label} binary`).toEqual({ label, code: 0 });
+      expect(bin.out, `${label} binary`).toContain("@hard-rule\toverridden\tdata-destroying-effect\n");
+      expect(bin.out, `${label} binary`).toContain("@unlock\thuman-signed\teffect\n");
+    }
+
+    // 2. Spoofing / non-exact lines and non-text evidence must fail closed even with CRLF/CR.
+    for (const [label, evidence, expectedErr] of [
+      [
+        "leading space on door",
+        [{ kind: "text", content: " door: effect\r\nhard-rule: data-destroying-effect", sha256: sha256Hex(" door: effect\r\nhard-rule: data-destroying-effect") }],
+        "no 'door: effect' evidence line",
+      ],
+      [
+        "trailing space on hard-rule",
+        [{ kind: "text", content: "door: effect\r\nhard-rule: data-destroying-effect \r\n", sha256: sha256Hex("door: effect\r\nhard-rule: data-destroying-effect \r\n") }],
+        "no 'hard-rule: data-destroying-effect' evidence line",
+      ],
+      [
+        "substring suffix on door",
+        [{ kind: "text", content: "door: effect-extra\r\nhard-rule: data-destroying-effect", sha256: sha256Hex("door: effect-extra\r\nhard-rule: data-destroying-effect") }],
+        "no 'door: effect' evidence line",
+      ],
+      [
+        "non-text log evidence",
+        [{ kind: "log", content: "door: effect\r\nhard-rule: data-destroying-effect", sha256: sha256Hex("door: effect\r\nhard-rule: data-destroying-effect") }],
+        "no 'door: effect' evidence line",
+      ],
+    ] as const) {
+      store[ISSUE] = [];
+      seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+      seedReceipt(ISSUE, "door-signoff", f.loginArtifact, {
+        authorized: "Ada asked: run drop",
+        evidence,
+      });
+      const spoofed = await runErisCli(
+        ["gate", "check", "--issue", ISSUE, "--unlock", "effect", "--base", f.baseSha, "--effect-kind", "table-drop", "--doctrine", f.doctrineFile],
+        f.repo,
+      );
+      expect({ label, code: spoofed.code }, label).toEqual({ label, code: 3 });
+      expect(spoofed.out, label).toContain("@unlock\tnever\teffect\n");
+      expect(spoofed.err, label).toContain(expectedErr);
+    }
+
+    // 3. Bare CR in define-future evidence must not smuggle a one-way door past mergeDoor.
+    const crOneWay = "summary: two-way\rdoor: one-way (+0 -1 ~0)";
+    const dfReceipt = {
+      schema: "gate-receipt@v2" as const,
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS" as const,
+      artifact: f.loginArtifact as unknown as Parameters<typeof mergeDoor>[0]["classed"][number]["artifact"],
+      actor: "ada@example.com",
+      evidence: [{ kind: "text" as const, content: crOneWay, sha256: sha256Hex(crOneWay) }],
+      recorded_at: "2026-11-17T10:00:00.000Z",
+      user_impact: "U1" as const,
+    };
+    expect(
+      mergeDoor({
+        defineFuture: { receipt: dfReceipt, status: "pass" },
+        classed: [dfReceipt],
+        policy: { signoff: { "one-way": "human", "two-way": "self" } },
+        posture: "auto",
+        crossings: ["auth"],
+      }),
+    ).toEqual({ door: "one-way", source: "define-future" });
   });
 });

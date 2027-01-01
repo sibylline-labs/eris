@@ -6,7 +6,7 @@
  *   an evidence digest that does not hold        → bad-digest        (fails)
  *   review-report evidence                       → blocking (public default with no reviews seam), or judged via reviews (blocking / drift / review-stale / pass)
  *   BLOCKING                                     → blocking          (fails)
- *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)`, else `unauthorized-skip` (fails)
+ *   SKIPPED stamped with a mandate (v3)          → skipped when `mandate.scope` matches `gate:skip` for `(gate, issue)` or a covering role mandate bound to `issue`, else `unauthorized-skip` (fails)
  *   SKIPPED created at or after the org's prose cutover, not v3-stamped and not `repo:no-eris-yaml`
  *                                                → unauthorized-skip (fails)
  *   SKIPPED on a `doctrine:<posture>` grant      → skipped, or doctrine-stale when the posture no longer bears it out
@@ -662,7 +662,7 @@ async function judge(c: Checking, latest: Latest | undefined, doctrine: Doctrine
     if (hasValidSkipMandateStamp(r, c.input.issue)) return { status: "skipped" };
     return {
       status: "unauthorized-skip",
-      why: `v3 mandate stamp scope does not match gate:skip for ${r.gate} on ${c.input.issue}; re-record the skip with 'eris gate skip --mandate'`,
+      why: `v3 mandate stamp scope does not match gate:skip or a covering role mandate for ${r.gate} on ${c.input.issue}; re-record the skip with 'eris gate skip --mandate'`,
     };
   }
   const retired = proseRetiredAt(r, latest.at, c.input.proseCutoverAt, c.input.issue);

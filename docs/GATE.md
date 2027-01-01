@@ -170,8 +170,10 @@ no cutover for the org). Past it:
   ([`gate-skip-prose-retired`](ERRORS.md#gate-skip-prose-retired)) and store nothing; `--mandate`
   stores `gate-receipt@v3` as before;
 - `check` verifies every v3 `SKIPPED` receipt's `mandate.scope` against canonical
-  `sr:us:mandate:gate:skip?gate=<gate>&work_ref=linear:<issue>` (mismatched scopes always read
-  `unauthorized-skip`, never falling back to prose `authorized` or `repo:no-eris-yaml`); an
+  `sr:us:mandate:gate:skip?gate=<gate>&work_ref=linear:<issue>` or a canonical covering versioned
+  role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`) bound to the
+  exact expected issue (mismatched, non-role, unversioned, unbound, or extra-parameter scopes always
+  read `unauthorized-skip`, never falling back to prose `authorized` or `repo:no-eris-yaml`); an
   unstamped SKIPPED created (by the store's time) at or after `prose_cutover_at` reads
   `unauthorized-skip`, while one created before it keeps the verdict it had;
 - `check` and `check --unlock` accept a server-stamped direct-root (`id === root_id`) v3
@@ -241,7 +243,7 @@ rebuild `--expect` from the fourth column of non-`@`, non-`burden` rows without 
 | `unresolved` | the artifact's repo has no checkout here, in `~/.eris/clones.json` or the harness clone and no stored copy verifies, or a review report's target head/diff cannot be resolved from a local checkout or explicit `--head-sha` / `--diff-sha256` | no |
 | `drift` | the artifact or review-report target changed after it passed | no |
 | `other-branch` | a `final-gates` receipt passes, but it was recorded on another branch, or at a commit that is not the checked branch's own ([Slices](#one-issue-several-pull-requests)) | no |
-| `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` does not match `gate:skip` for `(gate, issue)`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
+| `unauthorized-skip` | SKIPPED with no grant, a v3 `SKIPPED` whose `mandate.scope` matches neither `gate:skip` for `(gate, issue)` nor a covering versioned role mandate bound to `issue`, or an unstamped one created at or after the org's [prose cutover](#cutover-off-prose-skip-authority) | no |
 | `doctrine-stale` | a doctrine or `repo:no-eris-yaml` skip the posture or repo no longer bears out, or a doctrine skip of a [review no posture can turn off](#reviews-a-posture-cannot-turn-off), or of a gate the posture's `profile_gates` raises on the `--profile` checked | no |
 | `forbidden` | a profile's forbidden gate that has a receipt | no |
 
