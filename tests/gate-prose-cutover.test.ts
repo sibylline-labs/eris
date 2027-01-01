@@ -35,6 +35,7 @@ import { lockState } from "../plugins/gate/ledger";
 import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 import { type FakeGh, fakeGh } from "./helpers/fake-gh";
+import { ERIS, oracleEnv } from "./helpers/blackbox";
 
 setDefaultTimeout(60_000);
 
@@ -333,6 +334,15 @@ describe("statusOf: the cutover rule", () => {
     ["doctrine grant the posture bears out, created after", { authorized: "doctrine:fast" }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["doctrine grant the posture bears out, created before", { authorized: "doctrine:fast" }, "e2e", AFTER_ROWS, "skipped"],
     ["v3 mandate stamp matching (gate, issue), created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
+    ["v3 mandate stamp with covering role:tpm@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "skipped"],
+    ["v3 mandate stamp with non-skip role:builder@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:builder@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with non-skip role:reviewer@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:reviewer@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with non-skip role:readonly@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:readonly@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with unregistered role:tpm@2 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm@2?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with covering role:tpm@1 bound to wrong issue, created before + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-99" } }, "e2e", AFTER_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with unbound role:tpm@1 (no work_ref), created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: "sr:us:mandate:role:tpm@1" } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with unversioned role:tpm, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with role:tpm@1 carrying extra gate param, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm@1?gate=other-gate&work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with wrong gate, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: gateSkipScope("other-gate", ISSUE)! } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with wrong issue, created before + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: gateSkipScope("e2e", "ABC-99")! } }, "e2e", AFTER_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with legacy issue= param, no cutover + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: `sr:us:mandate:gate:skip?gate=e2e&issue=${ISSUE}` } }, "e2e", undefined, "unauthorized-skip"],
@@ -1305,5 +1315,71 @@ describe("check --unlock merge after the cutover", () => {
     expect(staleBleed.rc).toBe(3);
     expect(staleBleed.stdout).toContain(`@door\t${HUMAN_BEFORE}\tU0\n`);
     expect(staleBleed.stderr).toContain("stale-head");
+  });
+});
+
+describe("binary oracle: covering role mandate skip stamps via CLI", () => {
+  async function runErisCli(args: string[]): Promise<{ rc: number; stdout: string; stderr: string }> {
+    const proc = Bun.spawn([ERIS, ...args], {
+      cwd: workdir,
+      env: {
+        ...baseEnv(),
+        ...oracleEnv(),
+        NO_COLOR: "1",
+        ERIS_YAKS_TOKEN: LOGIN,
+        ERIS_YAKS_URL: `http://127.0.0.1:${server.port}`,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, rc] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { rc, stdout, stderr };
+  }
+
+  // admits: boundary-io: exercises the compiled binary (ERIS_BIN) and real loopback HTTP on `eris gate check` with covering role mandate v3 SKIPPED stamps (valid vs spoofed).
+  it("accepts a covering role:tpm@1 skip stamp bound to the issue and rejects spoofed role/non-role scopes through the real CLI binary", async () => {
+    /** When the compiled binary rejects a valid role:tpm@1?work_ref=linear:<ISSUE> v3 SKIPPED stamp or accepts a spoofed role scope, loop skip checks break or fail open — observed via the real ERIS / ERIS_BIN subprocess over loopback HTTP. */
+    cutoverAt = BEFORE_ROWS;
+    const seedSkip = (scope: string, extra: Record<string, unknown> = {}) => {
+      store = {
+        [ISSUE]: [
+          {
+            comment_id: "c-role-skip",
+            created_at: "2026-11-18T12:00:05.000Z",
+            marker_version: "v2",
+            payload: receipt({
+              schema: GATE_RECEIPT_SCHEMA_V3,
+              gate: "e2e",
+              verdict: "SKIPPED",
+              mandate: { ...STAMP, scope },
+              ...extra,
+            }) as unknown as Record<string, unknown>,
+            record_sha256: "",
+          },
+        ],
+      };
+    };
+
+    seedSkip(`sr:us:mandate:role:tpm@1?work_ref=linear:${ISSUE}`);
+    const valid = await runErisCli(["gate", "check", "--issue", ISSUE, "--gates", "e2e"]);
+    expect({ rc: valid.rc, stdout: valid.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
+
+    for (const spoof of [
+      `sr:us:mandate:role:builder@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:reviewer@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:readonly@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:tpm@2?work_ref=linear:${ISSUE}`,
+      "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-99",
+      "sr:us:mandate:role:tpm@1",
+      `sr:us:mandate:role:tpm?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:tpm@1?gate=other-gate&work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:roles:tpm@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:review:endorse?finding=f1&work_ref=linear:${ISSUE}`,
+    ]) {
+      seedSkip(spoof, { authorized: "alice asked: fallback" });
+      const bad = await runErisCli(["gate", "check", "--issue", ISSUE, "--gates", "e2e"]);
+      expect({ spoof, rc: bad.rc, stdout: bad.stdout }).toEqual({ spoof, rc: 3, stdout: "e2e\tunauthorized-skip\tSKIPPED\n" });
+      expect(bad.stderr, spoof).toContain("slug: gate-check-failed");
+    }
   });
 });

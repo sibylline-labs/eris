@@ -272,6 +272,8 @@ export declare function announceCommand(input: Pick<UnlockInput, "issue" | "acti
  * repos, and git errors all fail closed (AU1, AU3).
  */
 export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
+/** Whether `receipt` carries a text evidence line exactly `line`. */
+export declare const carriesLine: (receipt: GateReceipt, line: string) => boolean;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
 export interface HumanSignoffHead {
     readonly headSha: string;

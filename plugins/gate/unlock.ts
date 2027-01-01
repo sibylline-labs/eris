@@ -228,7 +228,7 @@ export function mergeDoor(input: {
 /** A receipt's inline evidence lines (text, log, test-run, e2e), trimmed. */
 function doorLines(r: GateReceipt): string[] {
   const inline: ReadonlyArray<string> = GATE_INLINE_KINDS;
-  return r.evidence.flatMap((e) => (inline.includes(e.kind) && "content" in e && typeof e.content === "string" ? e.content.split("\n").map((l) => l.trim()) : []));
+  return r.evidence.flatMap((e) => (inline.includes(e.kind) && "content" in e && typeof e.content === "string" ? e.content.split(/\r\n|\r|\n/).map((l) => l.trim()) : []));
 }
 
 /**
@@ -665,7 +665,8 @@ function externalBoundToHead(g: Git, top: string, gate: string, receipt: GateRec
 }
 
 /** Whether `receipt` carries a text evidence line exactly `line`. */
-const carriesLine = (receipt: GateReceipt, line: string): boolean => receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.content.split("\n").includes(line));
+export const carriesLine = (receipt: GateReceipt, line: string): boolean =>
+  receipt.evidence.some((e) => e.kind === "text" && "content" in e && typeof e.content === "string" && e.content.split(/\r\n|\r|\n/).includes(line));
 
 /** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 function latestByGate(issue: string, receipts: ReadonlyArray<ListedReceipt>): Map<string, Latest> {

@@ -323,6 +323,8 @@ const MandateAttestation = Schema.String.check(
 const SCOPE_PREFIX = "sr:us:mandate:";
 const SCOPE_SEGMENT = /^[a-z][a-z0-9_]*$/;
 const SCOPE_ACTION = /^[a-z][a-z0-9_]*(?:@[1-9][0-9]*)?$/;
+/** Known versioned role verbs (`role:<name>@<N>`) whose Mandate role grants `gate:skip`. Unregistered or non-skip roles fail closed. */
+export const GATE_SKIP_COVERING_ROLES: ReadonlySet<string> = new Set(["role:tpm@1"]);
 /** Values may hold `:`, `/` and `,` (a set's separator), but no `*`, `%`, `&`, `=`, `?` or space. */
 const SCOPE_VALUE = /^[A-Za-z0-9._:/,-]+$/;
 /** A single `door` parameter value for `door:signoff` (e.g. `merge`, `U1:auth`, `review-stale:adversarial-review`): non-empty `:`/`/`-separated alphanumeric segments, no `..`, commas, or query delimiters. */
@@ -343,9 +345,9 @@ export const SURFACE_UNLOCK_VERB = "surface:unlock";
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export const MANDATE_SESSION_RE = /^[A-Za-z0-9_:.-]{1,128}$/;
 
-/** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no handle-shaped value), or null. */
+/** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no bearer prefix anywhere in the literal), or null. */
 export function canonicalMandateScope(raw: unknown): string | null {
-  if (typeof raw !== "string" || raw.length > 512 || !raw.startsWith(SCOPE_PREFIX)) return null;
+  if (typeof raw !== "string" || raw.length > 512 || !raw.startsWith(SCOPE_PREFIX) || BEARER_PREFIX_RE.test(raw)) return null;
   const rest = raw.slice(SCOPE_PREFIX.length);
   const q = rest.indexOf("?");
   const verb = q === -1 ? rest : rest.slice(0, q);
@@ -361,7 +363,7 @@ export function canonicalMandateScope(raw: unknown): string | null {
     if (eq === -1) return null;
     const key = pair.slice(0, eq);
     const value = pair.slice(eq + 1);
-    if (!SCOPE_SEGMENT.test(key) || !SCOPE_VALUE.test(value) || BEARER_PREFIX_RE.test(value) || seen.has(key)) return null;
+    if (!SCOPE_SEGMENT.test(key) || !SCOPE_VALUE.test(value) || seen.has(key)) return null;
     seen.add(key);
     params.push([key, value]);
   }
@@ -565,7 +567,25 @@ export function hasValidMandateStamp(
   return scope === expected.scope;
 }
 
-/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)`. */
+/**
+ * Whether `raw` is a canonical covering role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`)
+ * for an allowlisted `gate:skip`-granting role (`GATE_SKIP_COVERING_ROLES`, currently `role:tpm@1`) bound to
+ * the exact expected `issue`. Fails closed on non-strings, non-canonical scopes, unregistered or non-skip
+ * roles, non-`role` domains, unversioned or malformed role actions, missing/wrong/multi-value `work_ref`,
+ * legacy `issue=` parameters, or extra unverified query parameters.
+ */
+export function isCoveringRoleScope(raw: unknown, issue: string): raw is string {
+  if (typeof raw !== "string" || typeof issue !== "string" || !MANDATE_ISSUE_KEY.test(issue)) return false;
+  if (canonicalMandateScope(raw) !== raw) return false;
+  const rest = raw.slice(SCOPE_PREFIX.length);
+  const q = rest.indexOf("?");
+  if (q === -1) return false;
+  const verb = rest.slice(0, q);
+  if (!GATE_SKIP_COVERING_ROLES.has(verb)) return false;
+  return rest.slice(q + 1) === `work_ref=linear:${issue}`;
+}
+
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)` or an allowlisted covering role mandate scope (`GATE_SKIP_COVERING_ROLES`, e.g. `sr:us:mandate:role:tpm@1?work_ref=linear:<issue>`) bound to that exact issue. */
 export function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean {
   if (typeof receipt !== "object" || receipt === null || Array.isArray(receipt)) return false;
   const rec = receipt as unknown as Record<string, unknown>;
@@ -573,7 +593,14 @@ export function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: s
   if (!Object.hasOwn(rec, "gate") || typeof rec.gate !== "string") return false;
   if (!Object.hasOwn(rec, "issue") || typeof rec.issue !== "string") return false;
   const issue = expectedIssue ?? rec.issue;
-  return hasValidMandateStamp(receipt, { scope: gateSkipScope(rec.gate, issue), issue });
+  const exactScope = gateSkipScope(rec.gate, issue);
+  if (exactScope === null) return false;
+  if (hasValidMandateStamp(receipt, { scope: exactScope, issue })) return true;
+  const rawMandate = Object.hasOwn(rec, "mandate") ? rec.mandate : undefined;
+  if (typeof rawMandate !== "object" || rawMandate === null || Array.isArray(rawMandate)) return false;
+  const rawScope = Object.hasOwn(rawMandate, "scope") ? (rawMandate as Record<string, unknown>).scope : undefined;
+  if (!isCoveringRoleScope(rawScope, issue)) return false;
+  return hasValidMandateStamp(receipt, { scope: rawScope, issue });
 }
 
 /** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
