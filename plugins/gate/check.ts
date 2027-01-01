@@ -130,6 +130,7 @@ import type { GateDefaults, GateReviews, Grandfathered, PulledTree } from "./ind
 import { activeReplaces, anyDeclaredIngress, judgeImpact, undeclaredReplaces } from "./impact";
 import { gateBoundToHead, type Landing } from "./landing";
 import { BLEED_REDUCING, type DoorLadder, DOOR_SIGNOFF, doorRungs, RUNG_MEANS } from "./ladder";
+import { proseCutoverState } from "./mandate";
 import { knownActors, skipGate, validateTarget } from "./record";
 import { gitSurfaceBar, remediateRow, stateOf, type SurfaceBar } from "./remediate";
 import type { Crossed } from "./surfaces";
@@ -1022,7 +1023,7 @@ const CHECK_FIX =
   "doctrine-stale: the active posture no longer turns the gate off, or the change is tier-1 and no posture can; run the gate and record it.\n" +
   "review-stale: the review skill or surface vocabulary moved on main after the report was written (or could not be verified);\n" +
   "  re-run the review on main's skill and vocabulary and record it, or (before Mandate) record with a human --authorized grant\n" +
-  "  (under Mandate, requires a direct-root v3 door:signoff mandate stamp for review-stale:<gate>).\n" +
+  '  (under Mandate, request scope "sr:us:mandate:door:signoff?door=review-stale:<gate>&work_ref=linear:<KEY>" with \'eris mandate request --scope ... --wait\' and record with --mandate <handle>).\n' +
   "unauthorized-skip: re-record the skip with 'eris gate skip <gate> --reason <why> --mandate <handle>' matching (gate, issue);\n" +
   "  before the org's prose cutover a human '--authorized <grant>' also records it.\n" +
   "forbidden: this profile must not run that gate; re-recording never clears it. Check the issue with the profile\n" +
@@ -1040,16 +1041,17 @@ const CHECK_FIX =
   "unclassified: apply user-impact@1 and record a gate (understand-scope) with --impact U0|U1|U2|U3.\n" +
   "@remediate violated: a re-review broke actor separation, reused the launch head, or the remediation diff widened a\n" +
   "  surface; a different reviewer re-reviews the new head, or a human signs the widening. hand-off: max_rounds reached;\n" +
-  "  a human signs off ('eris gate record remediate --verdict PASS --authorized \"<name> asked: <request>\"'; past the org's\n" +
-  "  prose cutover, requires a direct-root v3 door:signoff mandate stamp for door=remediate).\n" +
+  "  a human signs off (under Mandate / past prose cutover: 'eris mandate request --scope \"sr:us:mandate:door:signoff?door=remediate&work_ref=linear:<KEY>\" --wait',\n" +
+  "  then 'eris gate record remediate --issue <KEY> --verdict PASS --artifact <note> --mandate <handle>'; before cutover, --authorized \"<name> asked: <request>\").\n" +
   "asks: an open blocking ask holds the terminal gate: answer it or withdraw it;\n" +
   "  only a human withdraws a one-way ask. Answers are read live, so re-run check once it is answered.\n" +
   "  A held ask (blocking or not) holds it until withdrawn: 'eris ask withdraw <id> --note <direction>'.\n" +
-  "door R0: a human signs off every R0 door before the run closes: 'eris gate record door-signoff --issue <KEY> --verdict PASS\n" +
-  "  --artifact <plan> --evidence \"door: <door>\" --authorized \"<name> asked: <request>\"' (a doctrine: grant never signs a door; past the org's\n" +
-  "  prose cutover, each R0 door requires a server-stamped v3 door:signoff mandate stamp for that door and issue; when --head-sha is\n" +
+  "door R0: a human signs off every R0 door before the run closes (under Mandate / past prose cutover:\n" +
+  '  \'eris mandate request --scope "sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<KEY>" --wait\',\n' +
+  '  then \'eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <plan> --evidence "door: <door>" --mandate <handle>\';\n' +
+  '  before cutover: --authorized "<name> asked: <request>"; a doctrine: grant never signs a door; when --head-sha is\n' +
   "  supplied or a committed git artifact is checked in its own checkout, the sign-off commit must be bound to the head; a bleed-reducing\n" +
-  "  lift also requires a human grant or direct-root v3 door:signoff mandate stamp for bleed-reducing).";
+  "  lift also requires a human grant or direct-root v3 door:signoff mandate stamp for door=bleed-reducing).";
 
 /** The `@asks` row, one warn line per open ask, and (with `--asks`) the `{"asks":` JSON line. */
 function emitAsks(input: CheckInput, open: ReadonlyArray<AskRow>): void {
@@ -1536,6 +1538,13 @@ export async function checkGates(input: CheckInput): Promise<void> {
             }
             return j.status;
           };
+          const cutoverActive = proseCutoverState({
+            mandateActive,
+            proseCutoverAt,
+            serverTime: listing.serverTime,
+            receiptCreatedAt: receiptAt.values(),
+            now: input.now,
+          }).active;
           for (const r0 of r0Doors) {
             const signoff = signoffForDoor(orderedSignoffs, latestSignoff, r0.door, input.issue);
             const why = humanGrantGap(signoff, await judgeSignoff(signoff), {
@@ -1548,7 +1557,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
             const headGap = why === null && doorGap === null && signoff !== undefined ? await r0SignoffHeadGap(c, signoff) : null;
             if (why !== null) {
               const need =
-                why === "prose-grant-retired" || why === "mandate-scope-mismatch"
+                why === "prose-grant-retired" || why === "mandate-scope-mismatch" || cutoverActive
                   ? `a v3 door:signoff mandate stamp for ${r0.door}`
                   : "a human --authorized grant";
               failing.push(`door R0 (${r0.door}): no passing ${DOOR_SIGNOFF} receipt with ${need} (${why})`);

@@ -19,6 +19,7 @@ import {
   DEFAULT_CHANGE_BUDGET,
   DEFAULT_SEVERITY_FLOOR,
   type Dim,
+  doorSignoffScope,
   EFFORTS,
   type FileState,
   inSkillDir,
@@ -40,6 +41,7 @@ import {
 import { MANIFEST_FILES, type ManifestFileName, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "../../src/cli/plugin";
 import { precondition } from "./failure";
 import { changedPaths, forkOf, type Git, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { doorSignoffMandateCommands, SURFACE_WIDEN } from "./mandate";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
 
 export {
@@ -654,6 +656,7 @@ export async function judgeMonotone(input: {
   const wider = changed.filter((d) => d.verdict === "wider");
   input.err(`monotone: ${changed.length - wider.length} tighter, ${wider.length} wider (against ${sides.fork.slice(0, 12)})`);
   if (wider.length === 0) return;
+  const safeIssue = input.issue !== undefined && doorSignoffScope(SURFACE_WIDEN, input.issue) !== null ? input.issue : undefined;
   let gap = "no --issue";
   if (input.issue !== undefined && input.signoff !== undefined) {
     const dirty = input.headRev === undefined ? await dirtyMonotoneGoverned(input.g, sides, input.registry) : [];
@@ -662,20 +665,29 @@ export async function judgeMonotone(input: {
     } else {
       const s = await input.signoff(input.issue, { headSha: sides.headTip, base: input.base });
       const missed = s.why === null && s.bytes !== undefined ? uncovered(wider, new TextDecoder().decode(s.bytes)) : wider;
+      const issueLabel = safeIssue ?? "<KEY>";
       if (s.why === null && missed.length === 0) {
-        input.err(`WARN monotone: ${wider.length} wider row(s) approved by ${input.issue}'s surface-widen receipt (human grant)`);
+        input.err(`WARN monotone: ${wider.length} wider row(s) approved by ${issueLabel}'s surface-widen receipt (human grant)`);
         return;
       }
-      gap = s.why !== null ? `${input.issue}'s surface-widen receipt: ${s.why}` : `${input.issue}'s surface-widen artifact lacks ${missed.length} wider row(s)`;
+      gap = s.why !== null ? `${issueLabel}'s surface-widen receipt: ${s.why}` : `${issueLabel}'s surface-widen artifact lacks ${missed.length} wider row(s)`;
     }
   }
+  const cmds = doorSignoffMandateCommands({
+    gate: SURFACE_WIDEN,
+    issue: safeIssue ?? "<KEY>",
+    door: SURFACE_WIDEN,
+    verdict: "PASS",
+    artifact: "<that file>",
+  });
   precondition(
     "gate-monotone-wider",
     `${wider.length} dimension(s) widen the surface bar (${gap}): ${named(wider, "; ")}`,
     "Tighten instead, or have a human approve the widening:\n" +
       "  save the '@monotone' rows this run printed, without the '@monotone<TAB>' prefix, to a file, then commit and push it;\n" +
-      "  eris gate record surface-widen --issue <KEY> --verdict PASS --artifact <that file>\n" +
-      '    --authorized "<name> asked: <request>" (a doctrine: grant never approves a widening);\n' +
+      `  under Mandate / past prose cutover: ${cmds.requestCmd}\n` +
+      `  ${cmds.recordCmd}\n` +
+      '  (or before prose cutover: --authorized "<name> asked: <request>"; a doctrine: grant never approves a widening);\n' +
       "  then re-run the check.",
   );
 }

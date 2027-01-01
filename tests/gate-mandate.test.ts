@@ -218,14 +218,17 @@ beforeAll(() => {
       if (s.method === "GET" && s.path === "/v1/gates/receipts") {
         const issue = s.query.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "olympus", record_sha256: r.record_sha256 }));
-        return Response.json({
-          issue,
-          receipts,
-          invalid: 0,
-          ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
-          ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
-          contract_version: "gates-contract/v1",
-        });
+        return Response.json(
+          {
+            issue,
+            receipts,
+            invalid: 0,
+            ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+            ...(proseCutoverAt !== undefined ? { prose_cutover_at: proseCutoverAt } : {}),
+            contract_version: "gates-contract/v1",
+          },
+          { headers: { date: NOW.toUTCString() } },
+        );
       }
       if (s.method === "POST" && s.path === "/v1/gates/receipts") {
         return handleReceiptPost(JSON.parse(s.body));

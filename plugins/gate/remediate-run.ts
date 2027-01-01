@@ -45,6 +45,7 @@ import {
 import { fromOutcome, type GitCtx, type VerbContext } from "../../src/cli/gateway";
 import { GateFailure, invalidListingFailure } from "./failure";
 import { type GateDeps, verbFor } from "./gate";
+import { doorSignoffMandateCommands, proseCutoverState } from "./mandate";
 import { raiseOnce } from "./notice";
 import type { GateDefaults } from "./index";
 import { listGateReceipts, recordGateReceipt } from "./sdk-helpers";
@@ -242,7 +243,7 @@ export type RemediateOutcome =
       /** Set when an unset `runtime.default` fell back to `claude` because this build lacks that runtime. */
       readonly fallbackFrom?: string;
     }
-  | { readonly kind: "hand-off"; readonly max: number; readonly comment: string; readonly recorded: boolean };
+  | { readonly kind: "hand-off"; readonly max: number; readonly comment: string; readonly recorded: boolean; readonly mandateRequired?: boolean | undefined };
 
 function fromGateFailure(e: unknown): ErisError {
   if (e instanceof ErisError) return e;
@@ -303,7 +304,7 @@ interface HandOff {
   readonly comment: string;
   readonly max: number;
   readonly lines: ReadonlyArray<string>;
-  readonly mandateNote: string;
+  readonly signoffPrompt: string;
   readonly link?: string | undefined;
   readonly paused: boolean;
 }
@@ -320,8 +321,7 @@ const askHandOff = (input: RemediateInput, h: HandOff) =>
         {
           issue: input.issue,
           question:
-            `${title}: max_rounds ${h.max} reached with open findings. Sign off? The sign-off is recorded with ` +
-            `'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"'${h.mandateNote}.\n` +
+            `${title}: max_rounds ${h.max} reached with open findings. Sign off? ${h.signoffPrompt}\n` +
             // Newest first: a cut question loses the oldest round.
             [...h.lines].reverse().join("\n"),
           blocking: true,
@@ -909,12 +909,26 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       }
     }
   }
-  const mandateNote =
-    listing.mandateActive === true
-      ? " (under Mandate, requires a direct-root v3 door:signoff mandate stamp for door=remediate)"
-      : listing.proseCutoverAt !== undefined
-        ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)`
-        : "";
+  const cutover = proseCutoverState({
+    mandateActive: listing.mandateActive,
+    proseCutoverAt: listing.proseCutoverAt,
+    serverTime: listing.serverTime,
+    receiptCreatedAt: listing.receipts.map((r) => r.createdAt),
+    now: input.now,
+  });
+  const signoffCmds = doorSignoffMandateCommands({
+    gate: REMEDIATE_GATE,
+    issue: input.issue,
+    door: REMEDIATE_GATE,
+    verdict: "PASS",
+    artifact: "<note>",
+  });
+  const signoffPrompt = cutover.active
+    ? `A human signs off with a direct-root passkey mandate:\n  ${signoffCmds.requestCmd}\n  ${signoffCmds.recordCmd}`
+    : `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"'` +
+      (listing.proseCutoverAt !== undefined
+        ? ` (at or after prose cutover ${listing.proseCutoverAt}, request a direct-root passkey mandate: ${signoffCmds.requestCmd} && ${signoffCmds.recordCmd}).`
+        : ".");
   const plan = planRound(eff, state, input.trigger, {
     runtimes: input.runtimes,
     runtimeDefaultExplicit: posture?.policy?.remediate?.runtime?.default !== undefined,
@@ -932,8 +946,8 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     case "pending":
       return { kind: "pending", n: plan.n, max: plan.max, session: plan.session } as RemediateOutcome;
     case "handed-off":
-      yield* askHandOff(input, { comment: plan.comment, max: plan.max, lines: reportLines(state), mandateNote, paused: asksPaused });
-      return { kind: "hand-off", max: plan.max, comment: plan.comment, recorded: false } as RemediateOutcome;
+      yield* askHandOff(input, { comment: plan.comment, max: plan.max, lines: reportLines(state), signoffPrompt, paused: asksPaused });
+      return { kind: "hand-off", max: plan.max, comment: plan.comment, recorded: false, ...(cutover.active ? { mandateRequired: true } : {}) } as RemediateOutcome;
     case "exhausted": {
       const dir = join(yield* gitDir(input.git, input.cwd), "eris");
       const artifact = join(dir, "remediate-handoff.md");
@@ -944,8 +958,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
           writeAtomicText(
             artifact,
             `# Remediation hand-off — ${input.issue}\n\nmax_rounds ${plan.max} reached; the latest review (${plan.report.comment}) still has open findings.\n` +
-              `A human signs off: 'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: …"'` +
-              `${mandateNote}.\n\n` +
+              `${signoffPrompt}\n\n` +
               lines.map((l) => `- ${l}`).join("\n") +
               "\n",
           ),
@@ -971,8 +984,8 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
           ),
         catch: fromGateFailure,
       });
-      yield* askHandOff(input, { comment: written.commentId, max: plan.max, lines, mandateNote, link: written.linkUrl, paused: asksPaused });
-      return { kind: "hand-off", max: plan.max, comment: written.commentId, recorded: true } as RemediateOutcome;
+      yield* askHandOff(input, { comment: written.commentId, max: plan.max, lines, signoffPrompt, link: written.linkUrl, paused: asksPaused });
+      return { kind: "hand-off", max: plan.max, comment: written.commentId, recorded: true, ...(cutover.active ? { mandateRequired: true } : {}) } as RemediateOutcome;
     }
     case "launch": {
       const seenExcluded = new Set<string>();

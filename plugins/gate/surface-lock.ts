@@ -14,7 +14,6 @@ import { resolve } from "node:path";
 import type * as Redacted from "effect/Redacted";
 import {
   type GateActor,
-  isAtOrAfterCutover,
   isBlankGrant,
   isHumanGrant,
   listReceipts,
@@ -27,7 +26,7 @@ import { shownWord } from "../../src/cli/plugin";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
-import { assertMandateSurfaceUnlockTarget } from "./mandate";
+import { assertMandateSurfaceUnlockTarget, proseCutoverState } from "./mandate";
 import { type EvidenceInput, recordGate, refuseSecretFlags, type WriteRun } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 
@@ -150,19 +149,20 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   }
   if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
   if (input.to === "open" && !hasMandate) {
-    const serverTimeMissing = listing.proseCutoverAt !== undefined && (listing.serverTime === undefined || listing.serverTime === "");
-    const serverPastCutover =
-      (listing.serverTime !== undefined && listing.serverTime !== "" && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
-      listing.receipts.some((r) => isAtOrAfterCutover(r.createdAt, listing.proseCutoverAt));
-    const clientTime = Number.isFinite(run.now.getTime()) ? run.now.toISOString() : "";
-    const clientPastCutover = isAtOrAfterCutover(clientTime, listing.proseCutoverAt);
-    if (listing.mandateActive === true || serverTimeMissing || serverPastCutover || clientPastCutover) {
+    const cutover = proseCutoverState({
+      mandateActive: listing.mandateActive,
+      proseCutoverAt: listing.proseCutoverAt,
+      serverTime: listing.serverTime,
+      receiptCreatedAt: listing.receipts.map((r) => r.createdAt),
+      now: run.now,
+    });
+    if (cutover.active) {
       const why =
-        listing.mandateActive === true
+        cutover.reason === "mandate-active"
           ? `surface unlock ${input.name}: Mandate is active on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
-          : serverTimeMissing
-            ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${listing.proseCutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
-            : `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`;
+          : cutover.reason === "server-time-missing"
+            ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${cutover.cutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
+            : `surface unlock ${input.name}: prose surface-lock lifts retired at ${cutover.cutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`;
       const scope = surfaceUnlockScope(input.name, ledger);
       const covering = scope !== null ? `scope ${scope}` : "surface:unlock";
       return precondition(

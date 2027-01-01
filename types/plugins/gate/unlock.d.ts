@@ -77,9 +77,10 @@ import { type CommitBound, type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { linkedDoors, registryAt } from "./landing";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { SURFACE_WIDEN } from "./mandate";
 import { type Signoff } from "./monotone";
 import { type MatchedSurface } from "./registry";
-export { linkedDoors, registryAt, UNLOCKED_GATES, type UnlockAction };
+export { linkedDoors, registryAt, SURFACE_WIDEN, UNLOCKED_GATES, type UnlockAction };
 /** Every bar holds posture-check: the diff itself passed the surface posture gate. */
 export declare const ALWAYS_UNLOCK_GATES: readonly ["posture-check"];
 /** The gate an audit-surfaces baseline is recorded under, on the surface's ledger issue. */
@@ -93,8 +94,6 @@ export declare const HARD_RULE_IDS: {
 };
 /** The qualifier that requires a strict `PASS`: an `AMENDED` pass is not clean. */
 export declare const CLEAN_QUALIFIER = "clean";
-/** The R0 gate whose human-granted artifact approves the wider monotone rows it carries verbatim. */
-export declare const SURFACE_WIDEN = "surface-widen";
 /** The gate whose receipt names the change's door (`door: one-way (+1 -0 ~1)`). */
 export declare const DEFINE_FUTURE = "define-future";
 /** The review loop a one-way merge dispatches when its bar lacks it. */

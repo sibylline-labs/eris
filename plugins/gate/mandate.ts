@@ -27,7 +27,9 @@ import {
   extractReviewEndorseFinding,
   GATE_BLOCKING_SEVERITIES,
   GATE_LOWER_IMPACT_VERB,
+  GATE_NAME,
   GATE_SKIP_VERB,
+  GATE_USER_IMPACTS,
   type GateActor,
   type GateReviewFinding,
   type GateReviewReport,
@@ -36,6 +38,7 @@ import {
   gateLowerImpactScope,
   gateSkipScope,
   independenceFailure,
+  isAtOrAfterCutover,
   isSubagentActor,
   MANDATE_SESSION_RE,
   type MandateHandle,
@@ -46,10 +49,143 @@ import {
   SURFACE_NAME,
   SURFACE_UNLOCK_VERB,
   surfaceUnlockScope,
+  UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
-import { SURFACE_WIDEN } from "./unlock";
+
+/** The gate whose passing human-signed receipt approves wider monotone rows. */
+export const SURFACE_WIDEN = "surface-widen";
+
+/** Whether Mandate or prose cutover is active for a receipt write or unlock fix hint (fail-closed on missing/malformed server Date). */
+export type ProseCutoverState =
+  | { readonly active: false }
+  | { readonly active: true; readonly reason: "mandate-active" }
+  | { readonly active: true; readonly reason: "server-time-missing"; readonly cutoverAt: string }
+  | { readonly active: true; readonly reason: "past-cutover"; readonly cutoverAt: string };
+
+/**
+ * Evaluate whether prose-only `--authorized` grants are retired on this org.
+ * Fails closed when `mandateActive` is true, when any known server/receipt/client timestamp is at
+ * or after `proseCutoverAt`, or when `proseCutoverAt` is set without a valid HTTP `Date` header.
+ */
+export function proseCutoverState(input: {
+  readonly mandateActive?: boolean | undefined;
+  readonly proseCutoverAt?: string | undefined;
+  readonly serverTime?: string | undefined;
+  readonly receiptCreatedAt?: Iterable<string> | undefined;
+  readonly now: Date;
+}): ProseCutoverState {
+  if (input.mandateActive === true) return { active: true, reason: "mandate-active" };
+  const cutover = input.proseCutoverAt;
+  if (cutover === undefined) return { active: false };
+  const serverTimeMissing = input.serverTime === undefined || input.serverTime === "";
+  let receiptPast = false;
+  if (input.receiptCreatedAt !== undefined) {
+    for (const at of input.receiptCreatedAt) {
+      if (isAtOrAfterCutover(at, cutover)) {
+        receiptPast = true;
+        break;
+      }
+    }
+  }
+  const serverPast = (!serverTimeMissing && isAtOrAfterCutover(input.serverTime, cutover)) || receiptPast;
+  const clientTime = Number.isFinite(input.now.getTime()) ? input.now.toISOString() : "";
+  const clientPast = isAtOrAfterCutover(clientTime, cutover);
+  if (serverTimeMissing && !receiptPast) return { active: true, reason: "server-time-missing", cutoverAt: cutover };
+  if (serverPast || clientPast) return { active: true, reason: "past-cutover", cutoverAt: cutover };
+  return { active: false };
+}
+
+const MANDATE_ISSUE_KEY_RE = /^[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,8}$/;
+const KNOWN_HARD_RULES: ReadonlySet<string> = new Set(["foreign-deploy", "data-destroying-effect"]);
+const UNSAFE_CMD_CHARS_RE = /[\r\n\t"'`$\\;\p{Cc}]/u;
+
+function safeIssueKey(issue: string): string {
+  return MANDATE_ISSUE_KEY_RE.test(issue) ? issue : "<KEY>";
+}
+
+function safeArtifactToken(artifact: string | undefined, fallback: string): string {
+  if (artifact === undefined || artifact === "" || BEARER_PREFIX_RE.test(artifact) || UNSAFE_CMD_CHARS_RE.test(artifact)) return fallback;
+  return artifact;
+}
+
+/** Exact `eris mandate request` and `eris gate record --mandate` commands for a `door:signoff` cutover gate. */
+export function doorSignoffMandateCommands(input: {
+  readonly gate: string;
+  readonly issue: string;
+  readonly door?: string | undefined;
+  readonly verdict?: "PASS" | "AMENDED" | undefined;
+  readonly artifact?: string | undefined;
+  readonly hardRule?: string | undefined;
+  readonly reviewReport?: boolean | undefined;
+}): { readonly scope: string; readonly requestCmd: string; readonly recordCmd: string } {
+  const verdict = input.verdict ?? "PASS";
+  const issueKey = safeIssueKey(input.issue);
+  const doorCandidate = input.door !== undefined && !BEARER_PREFIX_RE.test(input.door) ? input.door : undefined;
+  const validScope = doorCandidate !== undefined && issueKey !== "<KEY>" ? doorSignoffScope(doorCandidate, issueKey) : null;
+  const doorName =
+    validScope !== null
+      ? doorCandidate
+      : doorCandidate !== undefined && doorSignoffScope(doorCandidate, "ABC-1") !== null
+        ? doorCandidate
+        : undefined;
+  const scope = validScope ?? `sr:us:mandate:${DOOR_SIGNOFF_VERB}?door=${doorName ?? "<door>"}&work_ref=linear:${issueKey}`;
+  const requestCmd = `eris mandate request --scope "${scope}" --wait`;
+
+  // Direct self-named doors and review-stale doors to the gate `acceptanceOf` actually accepts.
+  if (doorName !== undefined && SELF_NAMED_DOORS.has(doorName)) {
+    const targetVerdict = doorName === REMEDIATE_GATE ? "PASS" : verdict;
+    const art = safeArtifactToken(input.artifact, doorName === SURFACE_WIDEN ? "<committed-note-on-pr-branch>" : "<artifact>");
+    return {
+      scope,
+      requestCmd,
+      recordCmd: `eris gate record ${doorName} --issue ${issueKey} --verdict ${targetVerdict} --artifact ${art} --mandate <handle>`,
+    };
+  }
+  if (input.reviewReport === true || (doorName !== undefined && doorName.startsWith(STALE_REVIEW))) {
+    const rawGate = doorName !== undefined && doorName.startsWith(STALE_REVIEW) ? doorName.slice(STALE_REVIEW.length) : input.gate;
+    const reviewGate = GATE_NAME.test(rawGate) && !BEARER_PREFIX_RE.test(rawGate) ? rawGate : "<gate>";
+    const staleDoor = `${STALE_REVIEW}${reviewGate}`;
+    return {
+      scope,
+      requestCmd,
+      recordCmd: `eris gate record ${reviewGate} --issue ${issueKey} --verdict ${verdict} --review-report <file> --evidence "door: ${staleDoor}" --mandate <handle>`,
+    };
+  }
+  const doorDisplay = doorName ?? "<door>";
+  const isUnlockAction = doorName !== undefined && (UNLOCK_ACTIONS as readonly string[]).includes(doorName);
+  const art = safeArtifactToken(input.artifact, isUnlockAction ? "<committed-note-on-pr-branch>" : "<artifact>");
+  const hardRulePart = input.hardRule !== undefined && KNOWN_HARD_RULES.has(input.hardRule) ? ` --evidence "hard-rule: ${input.hardRule}"` : "";
+  return {
+    scope,
+    requestCmd,
+    recordCmd: `eris gate record ${DOOR_SIGNOFF} --issue ${issueKey} --verdict ${verdict} --artifact ${art} --evidence "door: ${doorDisplay}"${hardRulePart} --mandate <handle>`,
+  };
+}
+
+/** Exact `eris mandate request` and `eris gate record --mandate` commands for a `gate:lower_impact` cutover lowering. */
+export function lowerImpactMandateCommands(input: {
+  readonly gate: string;
+  readonly issue: string;
+  readonly impact: GateUserImpact;
+  readonly verdict?: "PASS" | "AMENDED" | undefined;
+  readonly artifact?: string | undefined;
+}): { readonly scope: string; readonly requestCmd: string; readonly recordCmd: string } {
+  const verdict = input.verdict ?? "PASS";
+  const issueKey = safeIssueKey(input.issue);
+  const safeGate = GATE_NAME.test(input.gate) && !BEARER_PREFIX_RE.test(input.gate) ? input.gate : "<gate>";
+  const safeImpact = (GATE_USER_IMPACTS as readonly string[]).includes(input.impact) ? input.impact : "<impact>";
+  const scope =
+    (issueKey !== "<KEY>" ? gateLowerImpactScope(safeImpact, issueKey) : null) ??
+    `sr:us:mandate:${GATE_LOWER_IMPACT_VERB}?impact=${safeImpact}&work_ref=linear:${issueKey}`;
+  const art = safeArtifactToken(input.artifact, "<artifact>");
+  return {
+    scope,
+    requestCmd: `eris mandate request --scope "${scope}" --wait`,
+    recordCmd: `eris gate record ${safeGate} --issue ${issueKey} --verdict ${verdict} --artifact ${art} --impact ${safeImpact} --mandate <handle>`,
+  };
+}
 
 /** The authority verb `eris gate skip --mandate` presents. */
 export const MANDATE_VERB = GATE_SKIP_VERB;
