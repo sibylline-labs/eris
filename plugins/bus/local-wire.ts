@@ -19,14 +19,16 @@ import { HeraSchema } from "@sibylline-labs/hera/core";
 import { ANCESTRY_MAX } from "./ancestry";
 import { BusEnvelope, SUBJECT_MAX } from "eris/bus-contract";
 import { BUS_CHANNEL_SUBS_MAX, BUS_SESSION_RUNTIMES, BusActiveWithinSeconds, BusAgentName, BusChannelMessage, BusPublishId, BusIssueKey, BusLaneSlug, BusRepo, BusSessionId, ChannelSubjectPattern } from "eris/bus-contract";
-import { BUS_ROSTER_MAX, BusServerFrameV3 } from "eris/bus-contract";
+import { BUS_EVENT_SESSIONS_MAX, BUS_ROSTER_MAX, BusServerFrameV3 } from "eris/bus-contract";
 
 /** The longest request line, in UTF-8 bytes, newline excluded. */
 export const LOCAL_LINE_MAX = 4096;
 /** The longest reply line, in UTF-8 bytes: an `event` line carries a whole envelope. */
 export const LOCAL_REPLY_MAX = 64 * 1024;
-/** The longest `status` reply line: up to 64 sessions of 32 patterns of 255 characters (and a key). */
-export const LOCAL_STATUS_MAX = 1024 * 1024;
+/** The most sessions a daemon may be set to hold: the most one member's event sessions the hub keeps. */
+export const SESSIONS_CEILING = BUS_EVENT_SESSIONS_MAX;
+/** The longest `status` reply line: up to `SESSIONS_CEILING` sessions of 32 patterns of 255 characters (and a key). */
+export const LOCAL_STATUS_MAX = 4 * 1024 * 1024;
 /** The longest `roster` reply line: `BUS_ROSTER_MAX` sessions at the widest legal fields are about 180 KB (a test pins it). */
 export const LOCAL_ROSTER_MAX = 512 * 1024;
 /** The most distinct patterns one session may hold at once. */
@@ -261,6 +263,8 @@ export const LocalStatus = Schema.Struct({
   /** Present while another machine keeps taking this machine id's hub socket. */
   hub_contested: Schema.optionalKey(Schema.Struct({ since: Schema.String.check(Schema.isMaxLength(64)) })),
   sessions: Schema.Array(LocalSessionStatus),
+  /** The most sessions the daemon holds; absent from an older daemon, which holds 64. */
+  max_sessions: Schema.optionalKey(PositiveId),
   /** Absent from an older daemon: never read as "no bindings". */
   channel_sessions: Schema.optionalKey(Schema.Array(LocalChannelBindingStatus)),
   /** The paused and away sessions; absent when there are none, and from an older daemon. */

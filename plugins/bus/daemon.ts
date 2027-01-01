@@ -299,6 +299,8 @@ export interface StartBusOptions {
   readonly deviceId?: string | null | undefined;
   /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
   readonly newMachineId?: boolean | undefined;
+  /** Hold at most this many sessions from now on (`eris bus run --max-sessions`); the store's remembered limit, else `SESSIONS_MAX`, when absent. */
+  readonly maxSessions?: number | undefined;
   /** The host name a first start mints the machine id from; `os.hostname()` when absent. */
   readonly hostname?: string | undefined;
   /** Opens the store; `openBusStore` when absent. */
@@ -357,18 +359,19 @@ export interface BusHandle {
  *    A keyed lookup whose ancestry misses lands on the key's sole session, never on one of several.
  *  - An event goes to a session at most once, whichever path (dispatch or catch-up) sends it, and
  *    never once it is handled.
- *  - At most `SESSIONS_MAX` sessions and `PATTERNS_PER_SESSION_MAX` distinct patterns each.
+ *  - At most `max` sessions and `PATTERNS_PER_SESSION_MAX` distinct patterns each.
  *  - A session's sent set holds only seqs some path could still offer it: an ack (the store then
  *    hides the seq from its catch-up) or a prune (the row is gone) removes the seq, so the set is
  *    bounded by the store's retained rows, not by the session's lifetime.
  */
 
+/** The sessions a daemon holds when its store remembers no other limit. */
 export const SESSIONS_MAX = 64;
 export { PATTERNS_PER_SESSION_MAX };
 
 export interface SessionTable<C> {
   /** Register `conn` as `ref`'s session; `replaced` is the connection it displaced, for the caller
-   *  to close. `"full"` when a new ref would pass `SESSIONS_MAX`. */
+   *  to close. `"full"` when a new ref would pass the table's `max`. */
   attach(ref: SessionRef, conn: C): { readonly replaced?: C } | "full";
   /** Forget whatever session `conn` owns; a no-op for a connection that owns none. */
   detach(conn: C): void;
@@ -439,7 +442,7 @@ function patternKey(like: TermLike): string {
   return formatTerm(termOf(like));
 }
 
-export function createSessionTable<C>(): SessionTable<C> {
+export function createSessionTable<C>(max: number = SESSIONS_MAX): SessionTable<C> {
   const sessions = new Map<string, Session<C>>();
   const idByConn = new Map<C, string>();
 
@@ -454,7 +457,7 @@ export function createSessionTable<C>(): SessionTable<C> {
     attach(ref, conn) {
       const id = idOf(ref);
       const previous = sessions.get(id);
-      if (previous === undefined && sessions.size >= SESSIONS_MAX) return "full";
+      if (previous === undefined && sessions.size >= max) return "full";
       detach(conn);
       if (previous !== undefined) idByConn.delete(previous.conn);
       sessions.set(id, { ref: { pid: ref.pid, key: ref.key }, conn, patterns: new Map(), sent: new Set() });
@@ -813,7 +816,8 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     const { id: machineId, replaced } = store.claimMachineId(options.deviceId ?? null, options.newMachineId === true);
     const log: BusLog = createBusLog(options.stderr).child({ machine_id: machineId });
     if (replaced !== null) log.warn("bus.machine_rekeyed", { replaced, reason: options.newMachineId === true ? "asked" : "device" });
-    const sessions: SessionTable<Conn> = createSessionTable<Conn>();
+    const maxSessions = store.claimMaxSessions(options.maxSessions) ?? SESSIONS_MAX;
+    const sessions: SessionTable<Conn> = createSessionTable<Conn>(maxSessions);
     const clock = options.now ?? (() => new Date());
     const startedAt = clock().toISOString();
     const restoreFrom = (): string => new Date(clock().getTime() - RESTORE_WINDOW_MS).toISOString();
@@ -1170,6 +1174,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           const oldest = store.oldestUnhandledAt(subjects, ref);
           return { pid, ...keyField(key), patterns, pending: store.countUnhandled(subjects, ref), ...(oldest === null ? {} : { oldest_pending_at: oldest }) };
         }),
+        max_sessions: maxSessions,
         channel_sessions: store.channelBindings(channelSince()).map((b) => ({
           session: b.attach.session,
           runtime: b.attach.runtime,

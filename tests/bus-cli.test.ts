@@ -817,6 +817,35 @@ describe("one machine daemon", () => {
     60_000,
   );
 
+  // admits: boundary-io: the limit never reaches the detached daemon, a later daemon started without the flag goes back to
+  // 64, or a store copied to another machine carries a limit set for the first; argv, the store and the device id are runtime.
+  it(
+    "run --max-sessions is remembered by later daemons, forgotten on another device, and refused out of range",
+    async () => {
+      const dir = join(sb.home, ".eris");
+      const run = (...args: string[]) => sb.run(["bus", "run", "--detach", ...args], { env: login(), timeoutMs: BOOT_MS });
+      const limit = async (): Promise<unknown> => JSON.parse((await sb.run(["bus", "status", "--output", "json"], { timeoutMs: BOOT_MS })).stdout).max_sessions;
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(join(dir, "device-id"), "device-a\n");
+      expect((await run()).status).toBe(0);
+      expect(await limit()).toBe(64);
+
+      const pid = lockPid(dir);
+      for (const bad of ["0", "257", "1.5", "many"]) expect((await run("--max-sessions", bad)).status, bad).toBe(2);
+      expect(lockPid(dir)).toBe(pid);
+
+      expect((await run("--max-sessions", "256")).status).toBe(0);
+      expect(await limit()).toBe(256);
+      expect((await run("--replace")).status).toBe(0);
+      expect(await limit()).toBe(256);
+
+      writeFileSync(join(dir, "device-id"), "device-b\n");
+      expect((await run("--replace")).status).toBe(0);
+      expect(await limit()).toBe(64);
+    },
+    60_000,
+  );
+
   // admits: a relative ERIS_BUS_DIR re-resolves inside the detached daemon's cwd (the bus directory), so
   // the daemon binds <dir>/<dir>/bus.sock and the starter never sees it answer; cwd is runtime
   it(

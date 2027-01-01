@@ -74,7 +74,7 @@ import { BusEnvelope, matchSubject } from "eris/bus-contract";
 import type { SubjectPattern } from "eris/bus-contract";
 import { BusMachineId } from "eris/bus-contract";
 import { daemonMachineId } from "./machine-id";
-import { LocalChannelFrame } from "./local-wire";
+import { LocalChannelFrame, SESSIONS_CEILING } from "./local-wire";
 import type { ChannelPendingFilter, SessionRef } from "./local-wire";
 import { decodeBusClientFrameV3 } from "eris/bus-contract";
 import type { BusChannelClientFrame } from "eris/bus-contract";
@@ -218,9 +218,12 @@ export interface BusStore {
   /**
    * `machineId`, bound to this machine's `device` id. An id bound to another device came with a copied store, so a
    * new one is minted, as `fresh` asks for outright; `replaced` is the old one. The channel bindings go with it: they
-   * are the other machine's sessions. A null `device`, or a store bound to none yet, never replaces the id.
+   * are the other machine's sessions. A store from another device also forgets its session limit, which was set for
+   * that machine. A null `device`, or a store bound to none yet, never replaces the id.
    */
   claimMachineId(device: string | null, fresh: boolean): { readonly id: BusMachineId; readonly replaced: BusMachineId | null };
+  /** The session limit this store remembers, after storing `asked` when given; null when none was ever set or it is unusable. */
+  claimMaxSessions(asked: number | undefined): number | null;
   setHubPosition(cursor: number, head?: number): void;
   /** Keep `pattern` (as written) for `session`; a repeat is a no-op. */
   savePattern(session: SessionRef, pattern: string): void;
@@ -519,6 +522,7 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
 
   const now = options.now ?? (() => new Date());
   const getMeta = db.query<{ v: string }, [string]>("SELECT v FROM meta WHERE k = ?");
+  const dropMeta = db.query<null, [string]>("DELETE FROM meta WHERE k = ?");
   const putMeta = db.query<null, [string, string]>(
     "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
   );
@@ -1000,9 +1004,18 @@ export function openBusStore(path: string, options: OpenBusStoreOptions = {}): B
       const replace = fresh || (device !== null && bound !== null && bound !== device);
       if (replace) for (const row of liveBindings.all("")) this.dropChannelBinding(row.session_id);
       return writing(db, () => {
-        if (device !== null && bound !== device) putMeta.run("machine_device", device);
+        if (device !== null && bound !== device) {
+          putMeta.run("machine_device", device);
+          if (bound !== null) dropMeta.run("max_sessions");
+        }
         return replace ? { id: mintMachineId(), replaced: current } : { id: current, replaced: null };
       });
+    },
+
+    claimMaxSessions(asked) {
+      if (asked !== undefined) putMeta.run("max_sessions", String(asked));
+      const stored = Number(getMeta.get("max_sessions")?.v);
+      return Number.isInteger(stored) && stored >= 1 && stored <= SESSIONS_CEILING ? stored : null;
     },
 
     setHubPosition(cursor, head) {

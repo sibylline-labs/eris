@@ -211,12 +211,15 @@ export interface BusStore {
     /**
      * `machineId`, bound to this machine's `device` id. An id bound to another device came with a copied store, so a
      * new one is minted, as `fresh` asks for outright; `replaced` is the old one. The channel bindings go with it: they
-     * are the other machine's sessions. A null `device`, or a store bound to none yet, never replaces the id.
+     * are the other machine's sessions. A store from another device also forgets its session limit, which was set for
+     * that machine. A null `device`, or a store bound to none yet, never replaces the id.
      */
     claimMachineId(device: string | null, fresh: boolean): {
         readonly id: BusMachineId;
         readonly replaced: BusMachineId | null;
     };
+    /** The session limit this store remembers, after storing `asked` when given; null when none was ever set or it is unusable. */
+    claimMaxSessions(asked: number | undefined): number | null;
     setHubPosition(cursor: number, head?: number): void;
     /** Keep `pattern` (as written) for `session`; a repeat is a no-op. */
     savePattern(session: SessionRef, pattern: string): void;

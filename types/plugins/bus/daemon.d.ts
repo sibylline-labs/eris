@@ -215,6 +215,8 @@ export interface StartBusOptions {
     readonly deviceId?: string | null | undefined;
     /** Take a new machine id, whatever the store holds (`eris bus run --new-machine-id`). */
     readonly newMachineId?: boolean | undefined;
+    /** Hold at most this many sessions from now on (`eris bus run --max-sessions`); the store's remembered limit, else `SESSIONS_MAX`, when absent. */
+    readonly maxSessions?: number | undefined;
     /** The host name a first start mints the machine id from; `os.hostname()` when absent. */
     readonly hostname?: string | undefined;
     /** Opens the store; `openBusStore` when absent. */
@@ -263,11 +265,12 @@ export interface BusHandle {
     /** How many seqs `ref`'s session holds as sent (`SessionTable.sentCount`); for tests. */
     sentCount(ref: SessionRef): number;
 }
+/** The sessions a daemon holds when its store remembers no other limit. */
 export declare const SESSIONS_MAX = 64;
 export { PATTERNS_PER_SESSION_MAX };
 export interface SessionTable<C> {
     /** Register `conn` as `ref`'s session; `replaced` is the connection it displaced, for the caller
-     *  to close. `"full"` when a new ref would pass `SESSIONS_MAX`. */
+     *  to close. `"full"` when a new ref would pass the table's `max`. */
     attach(ref: SessionRef, conn: C): {
         readonly replaced?: C;
     } | "full";
@@ -320,7 +323,7 @@ export interface SessionTable<C> {
 }
 /** A subscription term, or a bare subject pattern (a subject term). */
 export type TermLike = SubscriptionTerm | SubjectPattern;
-export declare function createSessionTable<C>(): SessionTable<C>;
+export declare function createSessionTable<C>(max?: number): SessionTable<C>;
 /**
  * Bind a unix socket at `path` that never exists with wider bits than 0600: `bind` binds at a
  * staging path inside a fresh 0700 directory beside `path`, the socket is chmodded 0600 there, then

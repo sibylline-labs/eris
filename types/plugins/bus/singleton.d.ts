@@ -156,6 +156,7 @@ export declare const startDetached: (paths: BusPaths, env: Readonly<Record<strin
     readonly hub_contested?: {
         readonly since: string;
     } | undefined;
+    readonly max_sessions?: number | undefined;
     readonly channel_sessions?: readonly {
         readonly runtime: "opencode" | "claude-code" | "sdk";
         readonly session: string;
@@ -227,6 +228,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly hub_contested?: {
             readonly since: string;
         } | undefined;
+        readonly max_sessions?: number | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";
             readonly session: string;
@@ -269,6 +271,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly hub_contested?: {
             readonly since: string;
         } | undefined;
+        readonly max_sessions?: number | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";
             readonly session: string;
@@ -311,6 +314,7 @@ export declare const ensureBus: (opts: EnsureOptions) => Effect.Effect<{
         readonly hub_contested?: {
             readonly since: string;
         } | undefined;
+        readonly max_sessions?: number | undefined;
         readonly channel_sessions?: readonly {
             readonly runtime: "opencode" | "claude-code" | "sdk";
             readonly session: string;

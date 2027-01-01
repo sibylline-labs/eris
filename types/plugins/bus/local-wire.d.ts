@@ -17,7 +17,9 @@ import * as Schema from "effect/Schema";
 export declare const LOCAL_LINE_MAX = 4096;
 /** The longest reply line, in UTF-8 bytes: an `event` line carries a whole envelope. */
 export declare const LOCAL_REPLY_MAX: number;
-/** The longest `status` reply line: up to 64 sessions of 32 patterns of 255 characters (and a key). */
+/** The most sessions a daemon may be set to hold: the most one member's event sessions the hub keeps. */
+export declare const SESSIONS_CEILING = 256;
+/** The longest `status` reply line: up to `SESSIONS_CEILING` sessions of 32 patterns of 255 characters (and a key). */
 export declare const LOCAL_STATUS_MAX: number;
 /** The longest `roster` reply line: `BUS_ROSTER_MAX` sessions at the widest legal fields are about 180 KB (a test pins it). */
 export declare const LOCAL_ROSTER_MAX: number;
@@ -325,6 +327,8 @@ export declare const LocalStatus: Schema.Struct<{
         readonly pending: Schema.optionalKey<Schema.Number>;
         readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
+    /** The most sessions the daemon holds; absent from an older daemon, which holds 64. */
+    readonly max_sessions: Schema.optionalKey<Schema.Number>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
@@ -565,6 +569,8 @@ export declare const LocalReply: Schema.Union<readonly [Schema.Struct<{
         readonly pending: Schema.optionalKey<Schema.Number>;
         readonly oldest_pending_at: Schema.optionalKey<Schema.String>;
     }>>;
+    /** The most sessions the daemon holds; absent from an older daemon, which holds 64. */
+    readonly max_sessions: Schema.optionalKey<Schema.Number>;
     /** Absent from an older daemon: never read as "no bindings". */
     readonly channel_sessions: Schema.optionalKey<Schema.$Array<Schema.Struct<{
         readonly session: Schema.String;
