@@ -288,13 +288,17 @@ export declare function announceCommand(input: Pick<UnlockInput, "issue" | "acti
  */
 export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
 /**
- * Whether a passing `understand-scope` receipt is bound to this repository and head ancestry:
+ * Whether a passing `understand-scope` receipt is bound to this PR (`fork..head` and branch):
  * a `git` artifact with a full 40-hex commit matching `expectedRepo`, or a `file` artifact carrying
- * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit equals or is an ancestor
- * of `head` (and on an earlier commit naming a branch, matches the checked branch). Unbound file
- * receipts, missing/malformed repos, wrong repos, off-branch commits, and git errors fail closed.
+ * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit lies strictly in
+ * `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the merge-base `fork`).
+ * When recorded on an earlier commit (`commit !== head`), it must carry branch provenance matching
+ * the checked branch (`isCheckedBranch === "yes"`): empty branches (detached earlier recording) and
+ * `"unknown"` (detached checkout without `headBranch`) fail closed. Unbound file receipts,
+ * missing/malformed repos, wrong repos, base/older-slice commits, off-branch commits, and git
+ * errors all fail closed (AU1, AU3).
  */
-export declare function understandScopeBound(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
+export declare function understandScopeBound(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
 /** Whether `receipt` carries a text evidence line exactly `line`. */
 export declare const carriesLine: (receipt: GateReceipt, line: string) => boolean;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */

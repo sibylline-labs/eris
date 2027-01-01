@@ -707,17 +707,22 @@ export async function defineFutureBoundToPr(
 }
 
 /**
- * Whether a passing `understand-scope` receipt is bound to this repository and head ancestry:
+ * Whether a passing `understand-scope` receipt is bound to this PR (`fork..head` and branch):
  * a `git` artifact with a full 40-hex commit matching `expectedRepo`, or a `file` artifact carrying
- * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit equals or is an ancestor
- * of `head` (and on an earlier commit naming a branch, matches the checked branch). Unbound file
- * receipts, missing/malformed repos, wrong repos, off-branch commits, and git errors fail closed.
+ * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit lies strictly in
+ * `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the merge-base `fork`).
+ * When recorded on an earlier commit (`commit !== head`), it must carry branch provenance matching
+ * the checked branch (`isCheckedBranch === "yes"`): empty branches (detached earlier recording) and
+ * `"unknown"` (detached checkout without `headBranch`) fail closed. Unbound file receipts,
+ * missing/malformed repos, wrong repos, base/older-slice commits, off-branch commits, and git
+ * errors all fail closed (AU1, AU3).
  */
 export async function understandScopeBound(
   g: Git,
   top: string,
   receipt: Pick<GateReceipt, "artifact" | "evidence">,
   head: string,
+  fork: string,
   expectedRepo: string,
   headBranch?: string,
 ): Promise<CommitBound> {
@@ -740,6 +745,7 @@ export async function understandScopeBound(
   }
   if (!SHA_40.test(commit)) return { bound: false, why: `recorded commit '${commit.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!SHA_40.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!SHA_40.test(fork)) return { bound: false, why: `merge-base '${fork.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!isValidTargetRepo(expectedRepo)) {
     const label = expectedRepo.replace(/\s+/g, " ").trim();
     return { bound: false, why: `expected repo ${label || "(none)"} is not a valid <owner>/<repo> slug` };
@@ -753,6 +759,10 @@ export async function understandScopeBound(
   }
   const lc = commit.toLowerCase();
   const lh = head.toLowerCase();
+  const lf = fork.toLowerCase();
+  if (lc === lf) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is already on the base ${lf.slice(0, 12)} (not a PR commit)` };
+  }
   if (lc !== lh) {
     const inHead = await run(g, top, ["merge-base", "--is-ancestor", lc, lh]);
     if (inHead.kind === "exit" && inHead.code === 1) {
@@ -761,11 +771,24 @@ export async function understandScopeBound(
     if (!ok(inHead)) {
       return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is an ancestor of the head ${lh.slice(0, 12)}` };
     }
-    if (branches.length > 0) {
-      const onBranch = await isCheckedBranch(g, top, lh, headBranch, branches);
-      if (onBranch === "no") {
-        return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, which is not the branch checked here` };
-      }
+  }
+  const inFork = await run(g, top, ["merge-base", "--is-ancestor", lc, lf]);
+  if (ok(inFork)) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is already on the base ${lf.slice(0, 12)} (not a PR commit)` };
+  }
+  if (!(inFork.kind === "exit" && inFork.code === 1)) {
+    return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is already on the base ${lf.slice(0, 12)}` };
+  }
+  if (lc !== lh) {
+    if (branches.length === 0) {
+      return { bound: false, why: `recorded at earlier commit ${lc.slice(0, 12)} with no branch provenance (detached HEAD cannot prove this PR branch)` };
+    }
+    const onBranch = await isCheckedBranch(g, top, lh, headBranch, branches);
+    if (onBranch === "no") {
+      return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, which is not the branch checked here` };
+    }
+    if (onBranch !== "yes") {
+      return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, and git could not verify the branch checked here` };
     }
   }
   return { bound: true };
@@ -1456,7 +1479,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let scopeStatus: string | undefined = judgedScope?.status;
   let scopeStaleWhy: string | undefined;
   if (scope !== undefined && scopeStatus === "pass") {
-    const b = await understandScopeBound(g, top, scope.receipt, head, expectedRepo, input.headBranch);
+    const b = await understandScopeBound(g, top, scope.receipt, head, fork, expectedRepo, input.headBranch);
     if (!b.bound) {
       scopeStatus = "stale-head";
       scopeStaleWhy = b.why;

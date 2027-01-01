@@ -2464,12 +2464,28 @@ describe("gate check --unlock", () => {
     expect(tampered.out).toContain("@door\tone-way\tunderstand-scope bad-digest\n");
     expect(tampered.out).not.toContain("@unlock\tnot-needed");
 
-    // 4. Positive control: valid `trigger: none` + empty define-future + U1 stays two-way / not-needed.
+    // 4. Hardened trigger forms (colons before comma, U+2028) raise @door to one-way in the compiled binary.
     store[ISSUE] = [];
     seedReceipt(ISSUE, "understand-scope", loginArt2, {
       user_impact: "U1",
-      evidence: [textEv("profile: spine"), textEv("trigger: none")],
+      evidence: [textEv("notes: ok\u2028> - trigger: U2:auth, one-way-door")],
     });
+    seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("empty target delta: none")] });
+    const hardened = await runErisCli(unlockArgs, f.repo);
+    expect(hardened.code).toBe(3);
+    expect(hardened.out).toContain("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(hardened.out).not.toContain("@unlock\tnot-needed");
+
+    // 5. Positive control: file-backed `understand-scope` recorded via `eris gate record` under `.git/eris/scope.md` carries `recorded-at:` and stays two-way / not-needed with head-bound U1.
+    store[ISSUE] = [];
+    const scopeFile = join(f.repo, ".git", "eris", "scope.md");
+    mkdirSync(join(f.repo, ".git", "eris"), { recursive: true });
+    writeFileSync(scopeFile, "# Scope\n\n- profile: spine\n- trigger: none\n");
+    const recScope = await runErisCli(
+      ["gate", "record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", scopeFile, "--evidence", "profile: spine", "--evidence", "trigger: none", "--actor", "op@example.com"],
+      f.repo,
+    );
+    expect(recScope.code).toBe(0);
     seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("empty target delta: none")] });
     const control = await runErisCli(unlockArgs, f.repo);
     expect(control.code).toBe(0);

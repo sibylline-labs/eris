@@ -153,56 +153,222 @@ export function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead {
 export const ONE_WAY_DOOR_TRIGGER = "one-way-door" as const;
 
 const PROFILE_LINE = /^[*_]{0,3}profile[*_]{0,3}:\s*(.+)$/i;
-const TRIGGER_LINE = /^[*_]{0,3}triggers?[*_]{0,3}:\s*(.+)$/i;
-const INLINE_TRIGGER = /(?:[\s(,;|—–]+|[\s(,;|—–]-+\s*)[*_]{0,3}triggers?[*_]{0,3}:\s*(.+)$/i;
+const KEY_VALUE_LINE = /^[*_]{0,3}([a-z][a-z0-9_-]*)[*_]{0,3}[ \t]*:[ \t]*[*_]{0,3}(.+)$/i;
+const INLINE_TRIGGER_KEY = /(^|[^a-z0-9_-])[*_]{0,3}triggers?[*_]{0,3}[ \t]*:[ \t]*[*_]{0,3}/gi;
+const FIELD_SEPARATOR_BEFORE = /(?:[,;|—–(]|\s+--?)[ \t*_]*$/;
+const LINE_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const NEGATION_WORDS = new Set(["no", "none", "not", "never", "without", "neither", "nor", "false", "isn't", "doesn't", "don't", "won't", "aren't", "wasn't"]);
+const TRIGGER_CONNECTORS = new Set(["and"]);
+const SEMI_DELIMS = new Set([";"]);
+const LIST_DELIMS = new Set([",", "+", "&", "|", "/"]);
 
-/** Strip balanced `(...)` parentheticals iteratively and any trailing unmatched `)`. */
-function stripParentheticals(s: string): string {
-  let prev = s;
+/** Strip Markdown blockquote/list prefixes, backticks, and symmetric outer quotes or parens from one trigger-candidate line. */
+function normalizeTriggerLine(line: string): string {
+  let cur = line.replace(/`/g, "").trim();
   for (;;) {
-    const next = prev.replace(/\([^()]*\)/g, " ");
-    if (next === prev) break;
-    prev = next;
+    const next = cur
+      .replace(/^>\s*/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d+[.)]\s+/, "")
+      .trim();
+    if (next === cur) break;
+    cur = next;
   }
-  return prev.replace(/\)+$/g, "");
+  for (;;) {
+    if ((cur.startsWith('"') && cur.endsWith('"')) || (cur.startsWith("'") && cur.endsWith("'"))) {
+      cur = cur.slice(1, -1).trim();
+      continue;
+    }
+    const unwrapped = unwrapOuterParens(cur);
+    if (unwrapped !== cur) {
+      cur = unwrapped;
+      continue;
+    }
+    break;
+  }
+  return cur;
 }
 
-/** Parse kebab-case trigger tokens from the payload after `trigger:` / `triggers:`. */
-function parseTriggerValue(raw: string): string[] {
-  const withoutParens = stripParentheticals(raw);
-  const head = (withoutParens.split(/—|–|\s+--?\s+|:|\./)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
-  if (head === "") return [];
-  const out: string[] = [];
-  let sawAny = false;
-  for (const part of head.split(/[,;+&|/]+/)) {
-    const cleaned = part.replace(/^[\s*_["']+/, "");
-    const tok = (cleaned.split(/\s+/)[0] ?? "").replace(/[*_\])"']+$/, "").toLowerCase();
-    if (tok === "") continue;
-    if (!sawAny && (tok === "none" || tok === "no")) return [];
-    sawAny = true;
-    if (KEBAB_NAME.test(tok)) out.push(tok);
+/** Drop unmatched trailing `)` characters and any trailing unclosed `(...` fragment left by an inline split. */
+function cleanUnbalancedParens(s: string): string {
+  let depth = 0;
+  let out = "";
+  for (const ch of s) {
+    if (ch === "(") {
+      depth++;
+      out += ch;
+    } else if (ch === ")") {
+      if (depth > 0) {
+        depth--;
+        out += ch;
+      }
+    } else {
+      out += ch;
+    }
+  }
+  if (depth > 0) {
+    const openIdx = out.lastIndexOf("(");
+    if (openIdx !== -1) out = out.slice(0, openIdx);
   }
   return out;
 }
 
+/** Unwrap matching outer `(...)` in O(n) when the whole string is enclosed in balanced outer pairs. */
+function unwrapOuterParens(s: string): string {
+  const cur = s.trim();
+  if (!cur.startsWith("(") || !cur.endsWith(")")) return cur;
+  const stack: number[] = [];
+  const pair = new Map<number, number>();
+  for (let i = 0; i < cur.length; i++) {
+    if (cur[i] === "(") stack.push(i);
+    else if (cur[i] === ")" && stack.length > 0) pair.set(stack.pop()!, i);
+  }
+  let lo = 0;
+  let hi = cur.length - 1;
+  while (lo < hi && cur[lo] === "(" && pair.get(lo) === hi) {
+    lo++;
+    hi--;
+    while (lo <= hi && /\s/.test(cur[lo]!)) lo++;
+    while (hi >= lo && /\s/.test(cur[hi]!)) hi--;
+  }
+  return lo === 0 && hi === cur.length - 1 ? cur : cur.slice(lo, hi + 1);
+}
+
+/** Split `s` on single-character delimiters in `delims` only outside balanced `(...)`. */
+function splitTopLevel(s: string, delims: ReadonlySet<string>): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (depth === 0 && delims.has(ch)) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts;
+}
+
+/** Strip parenthetical `(...)` spans and any unmatched `)` in a single O(n) pass. */
+function stripParentheticals(s: string): string {
+  let depth = 0;
+  let out = "";
+  for (const ch of s) {
+    if (ch === "(") {
+      if (depth === 0) out += " ";
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/** Clean whitespace-separated words in one colon-free trigger segment. */
+function segmentWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/^[*_["'(]+/, "").replace(/[*_\])"']+$/, "").toLowerCase())
+    .filter((w) => w !== "");
+}
+
+/** Parse kebab-case trigger tokens from the payload after `trigger:` / `triggers:`. */
+function parseTriggerValue(raw: string): string[] {
+  const balanced = cleanUnbalancedParens(raw).trim();
+  const unwrapped = unwrapOuterParens(balanced.replace(/^[\s*_["']+|[\s*_\]["']+$/g, ""));
+  if (unwrapped === "") return [];
+  const out: string[] = [];
+  let sawAny = false;
+  const semiClauses = splitTopLevel(unwrapped, SEMI_DELIMS);
+  for (let ci = 0; ci < semiClauses.length; ci++) {
+    const clause = semiClauses[ci]!.trim();
+    if (clause === "") continue;
+    // A subsequent `;`-separated clause starting with another `<key>:` (e.g. `; note: ...`, `; surfaces: auth`) starts a new metadata field.
+    if (ci > 0 && KEY_VALUE_LINE.test(clause)) break;
+    for (const rawPart of splitTopLevel(clause, LIST_DELIMS)) {
+      const partUnwrapped = unwrapOuterParens(rawPart.trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, ""));
+      const withoutParens = stripParentheticals(partUnwrapped);
+      const beforeDash = withoutParens.split(/—|–|\s+--?\s+/)[0] ?? "";
+      const head = (beforeDash.split(/\.(?:\s|$)/)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+      if (head === "") continue;
+      const colonIdx = head.indexOf(":");
+      const pieces = colonIdx === -1 ? [head] : [head.slice(0, colonIdx), head.slice(colonIdx + 1)];
+      for (let pi = 0; pi < pieces.length; pi++) {
+        const words = segmentWords(pieces[pi]!);
+        if (words.length === 0) continue;
+        if (pi === 0 && !sawAny && (words[0] === "none" || words[0] === "no")) return [];
+        if (words.some((w) => NEGATION_WORDS.has(w))) {
+          sawAny = true;
+          continue;
+        }
+        sawAny = true;
+        for (const w of words) {
+          if (TRIGGER_CONNECTORS.has(w)) continue;
+          if (KEBAB_NAME.test(w)) out.push(w);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Collect every inline `trigger:` / `triggers:` match in `rest`, optionally requiring a preceding field separator. */
+function inlineTriggerMatches(rest: string, requireSeparator: boolean): Array<{ readonly start: number; readonly end: number }> {
+  const matches: Array<{ readonly start: number; readonly end: number }> = [];
+  INLINE_TRIGGER_KEY.lastIndex = 0;
+  for (;;) {
+    const m = INLINE_TRIGGER_KEY.exec(rest);
+    if (m === null) break;
+    const lead = m[1] ?? "";
+    const beforeTrigger = rest.slice(0, m.index + lead.length);
+    if (!requireSeparator || FIELD_SEPARATOR_BEFORE.test(beforeTrigger)) {
+      matches.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+  return matches;
+}
+
 /**
- * Parse held `trigger:` / `triggers:` declarations from already-cleaned evidence lines, including
- * standalone trigger lines and inline `profile: <name> — trigger: <triggers>` annotations.
+ * Parse held `trigger:` / `triggers:` declarations from evidence lines, including Markdown
+ * blockquotes/bullets/numbered/quoted/parenthesized lines, multi-trigger lists, and inline
+ * `trigger:` annotations on structured `key: value` lines (scanning every occurrence on a line).
  * Returns lowercased kebab-case trigger tokens; `trigger: none ...` / `trigger: no ...` yields none.
  */
 export function parseTriggerLines(lines: ReadonlyArray<string>): string[] {
   const triggers: string[] = [];
-  for (const line of lines) {
-    const direct = TRIGGER_LINE.exec(line);
-    if (direct !== null) {
-      triggers.push(...parseTriggerValue(direct[1]!));
-      continue;
-    }
-    const prof = PROFILE_LINE.exec(line);
-    if (prof !== null) {
-      const inline = INLINE_TRIGGER.exec(prof[1]!);
-      if (inline !== null) triggers.push(...parseTriggerValue(inline[1]!));
+  for (const rawLine of lines) {
+    for (const subLine of rawLine.split(LINE_SPLIT)) {
+      const norm = normalizeTriggerLine(subLine);
+      if (norm === "") continue;
+      const kv = KEY_VALUE_LINE.exec(norm);
+      if (kv === null) continue;
+      const key = kv[1]!.toLowerCase();
+      const rest = kv[2]!;
+      if (key === "trigger" || key === "triggers") {
+        const extra = inlineTriggerMatches(rest, true);
+        if (extra.length === 0) {
+          triggers.push(...parseTriggerValue(rest));
+        } else {
+          triggers.push(...parseTriggerValue(rest.slice(0, extra[0]!.start)));
+          for (let i = 0; i < extra.length; i++) {
+            const sliceEnd = i + 1 < extra.length ? extra[i + 1]!.start : rest.length;
+            triggers.push(...parseTriggerValue(rest.slice(extra[i]!.end, sliceEnd)));
+          }
+        }
+        continue;
+      }
+      const inline = inlineTriggerMatches(rest, key !== "profile");
+      for (let i = 0; i < inline.length; i++) {
+        const sliceEnd = i + 1 < inline.length ? inline[i + 1]!.start : rest.length;
+        triggers.push(...parseTriggerValue(rest.slice(inline[i]!.end, sliceEnd)));
+      }
     }
   }
   return triggers;

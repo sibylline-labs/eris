@@ -885,9 +885,9 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const rebuild = (copied === "too-large" || copied === "secret") && located._tag === "file" ? await timedStep(run, "the diff rebuild evidence", () => rebuildEvidence(run.g, run.cwd, input.artifact, artifactSha)) : null;
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   // Which branch and commit the gate ran on: `final-gates` uses it in `check.ts` `sliceGap`, and a file-backed
-  // `define-future` (e.g. a note under `<git-dir>/eris/`) carries it so `unlock.ts` can verify PR provenance.
+  // `define-future` or `understand-scope` (e.g. a note under `<git-dir>/eris/`) carries it so `unlock.ts` can verify PR provenance.
   const recordedAt =
-    input.gate === FINAL_GATES || (input.gate === DEFINE_FUTURE_GATE && located._tag === "file")
+    input.gate === FINAL_GATES || ((input.gate === DEFINE_FUTURE_GATE || input.gate === SCOPE_GATE) && located._tag === "file")
       ? await recordedAtEvidence(run.g, located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd)
       : null;
   // The names alone: beside the commit's sha, a repo named for a vendor reads as that vendor's key.

@@ -83,8 +83,9 @@ export declare function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead;
 /** The `understand-scope` escalation trigger that marks a change as a one-way door. */
 export declare const ONE_WAY_DOOR_TRIGGER: "one-way-door";
 /**
- * Parse held `trigger:` / `triggers:` declarations from already-cleaned evidence lines, including
- * standalone trigger lines and inline `profile: <name> — trigger: <triggers>` annotations.
+ * Parse held `trigger:` / `triggers:` declarations from evidence lines, including Markdown
+ * blockquotes/bullets/numbered/quoted/parenthesized lines, multi-trigger lists, and inline
+ * `trigger:` annotations on structured `key: value` lines (scanning every occurrence on a line).
  * Returns lowercased kebab-case trigger tokens; `trigger: none ...` / `trigger: no ...` yields none.
  */
 export declare function parseTriggerLines(lines: ReadonlyArray<string>): string[];
