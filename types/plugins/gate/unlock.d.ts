@@ -47,9 +47,13 @@
  * refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
- * `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head (stale or
- * unbound receipts fail closed to one-way / uncovered while earlier `define-future` history and guarded
- * `U2`/`U3` classes remain monotonic). A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * `define-future` receipts must carry PR-range provenance (`defineFutureBoundToPr`): either a
+ * committed `git` artifact matching the repo on a commit of this PR (`fork..head`), or a verified
+ * `file` artifact (such as `<git-dir>/eris/...`) carrying a `recorded-at:` evidence line matching the
+ * repo on a commit of this PR (`fork..head`). `user_impact` and `surface-widen` receipts
+ * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
+ * one-way / uncovered while earlier `define-future` history and guarded `U2`/`U3` classes remain
+ * monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
  * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
  * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
@@ -69,7 +73,7 @@
  * else `gate-unlock-human`, naming every reason.
  */
 import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
-import { type Git } from "./git";
+import { type CommitBound, type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { linkedDoors, registryAt } from "./landing";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -163,6 +167,8 @@ export interface UnlockInput {
     readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
+    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+    readonly headBranch?: string | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -249,6 +255,23 @@ export declare function readLinkedDoors(linked: ReadonlyMap<string, string>, rea
  * the one checked out.
  */
 export declare function verifiedHeadSha(g: Git, top: string, headSha: string, checkout: string, tip: string, pr?: number): Promise<string>;
+/** The `eris gate check --unlock <action> ... --announce` command carrying the original check's required and non-default arguments. */
+export declare function announceCommand(input: Pick<UnlockInput, "issue" | "action" | "base" | "repo" | "headSha" | "pr" | "registry" | "registryExplicit" | "target" | "effectKind">): string;
+/**
+ * Whether a passing `define-future` receipt is bound to this PR.
+ *
+ * `define-future` is a planning-stage, strictly door-closing signal: its provenance comes either
+ * from a committed `git` artifact (`repo` + full 40-hex `commit`) or from a verified `file`
+ * artifact's `recorded-at:` evidence line (`repo` + full 40-hex `head`, attached by `gate record`
+ * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases `expectedRepo`
+ * and the recorded repo must be valid `<owner>/<repo>` slugs that match, the commit must lie
+ * strictly in `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the
+ * merge-base `fork`), and when recorded on an earlier commit naming a branch, that branch must
+ * match the checked branch (rejecting squash-merged parent slices on stacked branches). Unbound
+ * file receipts, missing/malformed repos, base/older-slice commits, off-branch commits, wrong
+ * repos, and git errors all fail closed (AU1, AU3).
+ */
+export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
 export interface HumanSignoffHead {
     readonly headSha: string;

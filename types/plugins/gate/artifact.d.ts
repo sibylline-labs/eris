@@ -46,6 +46,13 @@ export declare function checkedOutBranch(g: Git, top: string): Promise<{
 /** The names of the branches, local or on `origin`, whose tip is `head`; `where` narrows them. */
 export declare function branchesAt(g: Git, top: string, head: string, where?: readonly string[]): Promise<ReadonlyArray<string>>;
 /**
+ * Whether the branch being checked goes by one of `branches`: it is the event's (`headBranch`), else the
+ * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
+ * says: no branch is at the head, or one of `branches` is what the checked-out one tracks and `origin` has
+ * none of its own name, since a renamed checkout of that branch and a new branch cut from it look the same.
+ */
+export declare function isCheckedBranch(g: Git, top: string, head: string, headBranch: string | undefined, branches: ReadonlyArray<string>): Promise<"yes" | "no" | "unknown">;
+/**
  * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
  * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
  * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the
@@ -65,6 +72,8 @@ export interface RecordedAt {
     readonly commit: string;
     readonly branches: ReadonlyArray<string>;
 }
+/** The last `recorded-at:` evidence item on `r` (so one the caller passed is superseded by what `record` appended), or null when none is present. */
+export declare function recordedAtOf(r: Pick<GateReceipt, "evidence">): RecordedAt | null;
 /**
  * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
  * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.

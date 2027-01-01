@@ -115,7 +115,7 @@ import {
   retryRateLimited,
   vocabularyClasses,
 } from "eris/gates-contract";
-import { branchesAt, checkedOutBranch, FINAL_GATES, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
+import { FINAL_GATES, isCheckedBranch, rebuildDiff, recordedCommits, resolveArtifact, resolveTargetHead, targetRoot } from "./artifact";
 import { defaultTip } from "./contained";
 import { type BurdenRubric, burdenOf, type EvidenceKind, owedBy, owedWarning, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
@@ -921,7 +921,7 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
       continue;
     }
     if (commit.toLowerCase() === head) continue;
-    const onBranch = branches.length === 0 ? "unknown" : await isCheckedBranch(input, top, head, branches);
+    const onBranch = branches.length === 0 ? "unknown" : await isCheckedBranch(g, top, head, input.head?.branch, branches);
     if (onBranch === "no") return { kind: "other", why: `${at}, which is not the branch checked here` };
     if (!(await isAncestor(g, top, commit, head))) {
       if (complete) return { kind: "other", why: `${at}, which is not in the history of ${head.slice(0, 12)}` };
@@ -934,26 +934,6 @@ async function sliceGap(input: Pick<CheckInput, "g" | "cwd" | "head">, r: GateRe
     else if (bases.length === 0) unchecked = `${at}, and origin's default branch is not known here; pass --base`;
   }
   return unchecked !== undefined ? { kind: "unchecked", why: unchecked } : { kind: "same" };
-}
-
-/**
- * Whether the branch being checked goes by one of `branches`: it is the event's (`head.branch`), else the
- * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
- * says: no branch is at the head, or one of `branches` is what the checked-out one tracks and `origin` has
- * none of its own name, since a renamed checkout of that branch and a new branch cut from it look the same.
- */
-async function isCheckedBranch(input: Pick<CheckInput, "g" | "head">, top: string, head: string, branches: ReadonlyArray<string>): Promise<"yes" | "no" | "unknown"> {
-  const { g } = input;
-  if (input.head?.branch !== undefined) return branches.includes(input.head.branch) ? "yes" : "no";
-  const { local, upstream } = await checkedOutBranch(g, top);
-  if (local !== undefined && (await revParse(g, "HEAD", top)) === head) {
-    // A local name used again and pushed under a new one is the new one's.
-    const pushedAs = upstream !== undefined && upstream !== local && (await revParse(g, `refs/remotes/origin/${upstream}`, top)) === head ? upstream : local;
-    if (branches.includes(pushedAs)) return "yes";
-    return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
-  }
-  const names = await branchesAt(g, top, head);
-  return names.length === 0 ? "unknown" : names.some((n) => branches.includes(n)) ? "yes" : "no";
 }
 
 /** The issue's listing, re-read on `delays` until it holds every `expect` id, or `gate-receipt-unseen`. */

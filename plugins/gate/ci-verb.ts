@@ -333,6 +333,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         ...(repo !== undefined ? { repo } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
+        ...(pr.head.ref !== undefined ? { headBranch: pr.head.ref } : {}),
         ...(pr.number !== undefined ? { pr: pr.number, prHeadVerified: true } : {}),
         registry,
         registryExplicit,

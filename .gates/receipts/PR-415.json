@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-415",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-415",
+  "recorded_at": "2027-01-01T19:47:30.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-415.md",
+   "sha256": "10a36161bd6b6207dfb204e003e2eefae5366c6921fcef14513821766e1e4cad",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE21Sy5LaMBC871dMVS5AMGBjG7GcWKqSYyi82bNkaYS1a1uOJJMc9x+SL9wvyZjHJeFia6ZH090z+gTbXpkARe+0kOjh4/0P7A9RGmcPD9Et/Qhc9KHiMOLKSj9XeJr76435gMwaxafgK5FkOXBWohCaMYkxJrhm5Wq5SHOmk3Wc5qlg2WKJabLWWcqSVbbSiyyRUi2zPF6kWaaQj0G0CrhH6TB4TkJ2tfCe5MkK5RsqErT9HvOP99/0Z0TNi0tULIfqA54M/kQFFYqhVq4zFrMyXSUYx2Um02VSxpKtWJaXOVuQWU2CiZjufuuDtA1Znkz226KYTGCUgLN9qzxYDaZV2CF92gDiPDp7Qge8q/ujaf38KALO+7a28m1G0qf/IMIFQ2ML9zCH0jp1Dzm7vguYiNjLAdrAAsqB1rTHKZ0b8Wrd+WBa68CS6PGM/L2gM9qcR6hQmxa/9KF3+DQ4fLZ7x+EkaqOouwdu/MsQPAt3xHDAzo7wV4cyoBqCMb/s6f8qd0FL1NYhSQmyIlkb4BePX6k7Bx+c6Wiloq7RRb7vupp03WpQRSI8cqBV0rAlgtBhGLRD3Xssrk9jM7DvLo/iyYlW0iP9DHzY+y10+EqKQTrrfVSek+B/9MJXUYOkWEEnHK0z8rUhGmJH0wVPnaPINB0t62pTtC0NSeLONg0lOOhaHD10Dj26E6rZw1/JHVxHTgMAAA==",
+    "bytes": 846
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: c95818b472e11b5c432b1c87856b680415faafde",
+    "sha256": "73f5d3992310ee1b6216b8eb22bfbde1f5d890cebb11fe8fe970e5c8cf7f4bbf"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff, 2 rounds; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "4a91ce25c7e9beca46e76c39ca78e683292fc30b502dd06fa31bbc1aff5be3e2"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-415",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-415",
+  "recorded_at": "2027-01-01T19:47:30.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-415.md",
+   "sha256": "c6da7741aa761e6284ec079704acfe5102fcc2430d9dcc5c6ec6c72f8fb93085",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE1WRMY7bMBBF+z3FAGnWjmlLtChTm2qL9AsbSC2KHErESqRAUk7c5RA5YU6SkY1kkVLz+Wfe//oEr+aKMano1AhnvDr8Dr9//oK3M6tK8fTE4LJEqzS+QKuWPLTw3Jqg08Hg9ZAeUjqsyn4y7Q7SoLiooZUdKmWl1Fgix0Z2p2NR1dLypqzqSklRHLHijRWV5CdxsoXgWpujqMuiEsJguwHlDbQJdcScWgJ50GEkkj6EfsRDj5PzjlXMY/BEZiOmAXTwGX/kHaC1IWZoB9cPhMYhhsWbtPnYZWBAZWihboQsZVedOJZlJ3R15F2p5UmKuqtlQVVYikNY5P2G0TidX2C7fXu9XLZbeC4gzOjBOm+c79MXUOMIRziv91j5bw56DImOrsmodWcdfVydgtFdEeYYOkx38d2NI0n9oqKBackqu+BJ0jGkBF3Iw9+/8V9Jm/0Djxbru4WS5aSBMR++Ti5TCS1Vllm+zXSJMT2gfl+nKmXWR5whaUVNfiYfpkyV8ubAmw29mKPqp5XUZzKmHKmC1Zl0XLrHIpoPLuUQbyRkFXvMawiVEdZtaXen1WGa3Zquc17FG4So9Ij3xogA/f7pDwava1WVAgAA",
+    "bytes": 661
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: c95818b472e11b5c432b1c87856b680415faafde",
+    "sha256": "73f5d3992310ee1b6216b8eb22bfbde1f5d890cebb11fe8fe970e5c8cf7f4bbf"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff, 2 rounds; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "fd094875f2cf7fdba0f5d59326dac33432570cee923961c163e10286b2cd1ac8"
+   }
+  ]
+ }
+]

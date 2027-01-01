@@ -178,7 +178,7 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 /** The gate a slice's last proof is recorded under. */
 export const FINAL_GATES = "final-gates";
 
-/** The evidence item that says where a `final-gates` receipt was recorded: a branch pushed under another name carries both. */
+/** The evidence item that says where a `final-gates` or file-backed `define-future` receipt was recorded: a branch pushed under another name carries both. */
 const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ \x00-\x1f\x7f]+))?(?: pushed=([^ \x00-\x1f\x7f]+))?$/;
 
 /** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */
@@ -199,6 +199,32 @@ export async function branchesAt(g: Git, top: string, head: string, where: reado
   if (!ok(refs)) return [];
   const names = refs.stdout.toString("utf8").split("\n").map((x) => x.replace(/^refs\/(?:heads|remotes\/origin)\//, ""));
   return [...new Set(names.filter((x) => x !== "" && x !== "HEAD"))];
+}
+
+/**
+ * Whether the branch being checked goes by one of `branches`: it is the event's (`headBranch`), else the
+ * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
+ * says: no branch is at the head, or one of `branches` is what the checked-out one tracks and `origin` has
+ * none of its own name, since a renamed checkout of that branch and a new branch cut from it look the same.
+ */
+export async function isCheckedBranch(
+  g: Git,
+  top: string,
+  head: string,
+  headBranch: string | undefined,
+  branches: ReadonlyArray<string>,
+): Promise<"yes" | "no" | "unknown"> {
+  if (headBranch !== undefined) return branches.includes(headBranch) ? "yes" : "no";
+  const lh = head.toLowerCase();
+  const { local, upstream } = await checkedOutBranch(g, top);
+  if (local !== undefined && (await revParse(g, "HEAD", top)) === lh) {
+    // A local name used again and pushed under a new one is the new one's.
+    const pushedAs = upstream !== undefined && upstream !== local && (await revParse(g, `refs/remotes/origin/${upstream}`, top)) === lh ? upstream : local;
+    if (branches.includes(pushedAs)) return "yes";
+    return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
+  }
+  const names = await branchesAt(g, top, lh);
+  return names.length === 0 ? "unknown" : names.some((n) => branches.includes(n)) ? "yes" : "no";
 }
 
 /**
@@ -232,17 +258,25 @@ export interface RecordedAt {
   readonly branches: ReadonlyArray<string>;
 }
 
+/** The last `recorded-at:` evidence item on `r` (so one the caller passed is superseded by what `record` appended), or null when none is present. */
+export function recordedAtOf(r: Pick<GateReceipt, "evidence">): RecordedAt | null {
+  let last: RecordedAt | null = null;
+  for (const e of r.evidence) {
+    if (e.kind !== "text") continue;
+    const m = RECORDED_AT_LINE.exec(e.content);
+    if (m !== null) last = { repo: m[1]!, commit: m[2]!, branches: [m[3], m[4]].filter((b): b is string => b !== undefined) };
+  }
+  return last;
+}
+
 /**
  * Every place a receipt names: the `recorded-at:` evidence record appended (the last, so one the caller
  * passed is not it), else its `git` artifact's commit and ref and its `diff-rebuild:` line.
  */
 export function recordedCommits(r: GateReceipt): ReadonlyArray<RecordedAt> {
+  const at = recordedAtOf(r);
+  if (at !== null) return [at];
   const texts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
-  const at = texts.flatMap((t): RecordedAt[] => {
-    const m = RECORDED_AT_LINE.exec(t);
-    return m === null ? [] : [{ repo: m[1]!, commit: m[2]!, branches: [m[3], m[4]].filter((b): b is string => b !== undefined) }];
-  });
-  if (at.length > 0) return at.slice(-1);
   const a = r.artifact;
   const own: RecordedAt[] = a._tag === "git" && a.commit !== undefined ? [{ repo: a.repo, commit: a.commit, branches: /^[0-9a-f]{40}$/i.test(a.ref) ? [] : [a.ref] }] : [];
   const rebuilt = texts.flatMap((t): RecordedAt[] => {
