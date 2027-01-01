@@ -107,7 +107,7 @@ One tab-separated row per ask, oldest first:
 ```
 
 `--open` keeps open asks only; `--issue` keeps the asks bound to that issue. Every page of the
-listing is read.
+listing is read; a listing past 100 pages of 100 asks is refused (`asks-contract-mismatch`).
 
 ## withdraw
 

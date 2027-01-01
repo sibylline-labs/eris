@@ -52,6 +52,8 @@ import { AsksAdapter, type AsksAdapterShape } from "./service";
 export const ASKS_PATH = "/v1/asks";
 const TIMEOUT_MS = 20_000;
 const REPLY_MAX_BYTES = 1024 * 1024;
+/** A page is up to `ASKS_LIST_MAX` asks, each as large as a create body may be (64 KiB). */
+const LIST_REPLY_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface GatewayAsksOptions {
   readonly baseUrl: string;
@@ -149,7 +151,7 @@ function gatewayShape(opts: GatewayAsksOptions): AsksAdapterShape {
         const rows: Ask[] = [];
         const seen = new Set<string>();
         for (let page = 0; page < ASKS_MAX_PAGES; page += 1) {
-          const { data } = yield* Effect.mapError(HeraHttp.get(`${base}?${params.toString()}`, { ...common, schema: ManyAsks }), (e) =>
+          const { data } = yield* Effect.mapError(HeraHttp.get(`${base}?${params.toString()}`, { ...common, maxBytes: LIST_REPLY_MAX_BYTES, schema: ManyAsks }), (e) =>
             mapFailure("", "the asks listing", e),
           );
           rows.push(...data.asks);

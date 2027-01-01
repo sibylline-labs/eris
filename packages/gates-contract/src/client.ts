@@ -74,7 +74,8 @@ const ASSET_TIMEOUT_MS = 120_000;
 const ASSET_REPLY_MAX_BYTES = 64 * 1024;
 /** A stored copy is at most 1 MiB decoded (the server's cap), so its base64 reply stays under this. */
 const ARTIFACT_REPLY_MAX_BYTES = 4 * 1024 * 1024;
-const ASKS_REPLY_MAX_BYTES = 1024 * 1024;
+/** One asks page is up to 100 asks, each as large as a create body may be (64 KiB). */
+const ASKS_REPLY_MAX_BYTES = 8 * 1024 * 1024;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Where the gates API is and the bearer it takes; made only by `gatesEndpoint`. */

@@ -1285,7 +1285,7 @@ describe("floor, door, remediate and asks rows", () => {
     expect({ code: hand.code, out: hand.out }).toEqual({ code: 3, out: "plan-review\tpass\tPASS\n@remediate\thand-off\tround 1/2\n" });
   });
 
-  // admits: boundary-io: an open blocking ask must hold the terminal gate, including one past the first page; a one-page read or a dropped pr filter passes the gate over it. Observed at the @asks row.
+  // admits: boundary-io: an open blocking ask must hold the terminal gate, including one past the first page; a one-page read passes the gate over it, and a dropped pr filter lets an unrelated ask hold it. Observed at the @asks row.
   it("fails on an open blocking ask, reads PR-bound asks through the server pr filter, and follows next", async () => {
     const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: "Ship it?", door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });
     put(passing("final-gates", { user_impact: "U0" }));
@@ -1298,8 +1298,10 @@ describe("floor, door, remediate and asks rows", () => {
     expect(r.err).not.toContain("ask_3");
 
 
-    // The 101st PR-bound ask on another issue is reachable only through `pr=12` and its second page.
+    // The 101st PR-bound ask sits on the second page. `ask_unbound` is another issue's ask with no PR:
+    // a read that dropped `pr=12` would let it hold this gate.
     asks = Array.from({ length: 101 }, (_, i) => ({ ...ask(`ask_${i}`, { issue: "ABC-8", pr: 12 }), state: i === 100 ? "open" : "answered" }));
+    asks.push(ask("ask_unbound", { issue: "ABC-8" }));
     const paged = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--pr", "12"]);
     expect(paged.code).toBe(3);
     expect(paged.out).toContain("@asks\topen\t1\n");

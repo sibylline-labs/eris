@@ -376,4 +376,10 @@ describe("gatewayAsks paging", () => {
     const h = await live({ seed: Array.from({ length: 101 }, (_, i) => wireAsk({ id: `ask_${i}` })) });
     expect(value(await run(h.layer, (a) => a.list({}))).length).toBe(101);
   });
+
+  // admits: boundary-io: a full page of long asks is past a 1 MiB reply cap, and then no ask can be listed.
+  it("reads a page of long asks", async () => {
+    const h = await live({ seed: Array.from({ length: 100 }, (_, i) => wireAsk({ id: `ask_${i}`, question: "漢".repeat(4_000) })) });
+    expect(value(await run(h.layer, (a) => a.list({}))).length).toBe(100);
+  });
 });
