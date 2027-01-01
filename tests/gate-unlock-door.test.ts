@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { type GateReviewReportEvidence, gatesEndpoint, readDoctrine, reviewEndorseScope, reviewReportDigest, RUNGS, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { owedBy, targetChanges } from "../plugins/gate/burden";
+import { parseTriggerLines } from "../plugins/gate/ci";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
@@ -22,7 +23,8 @@ import { changedPaths, commitBoundToHead, liveGit, memoReads, netEntries, soleMe
 import { gateBoundToHead } from "../plugins/gate/landing";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
-import { announceCommand, checkUnlock, defineFutureBoundToPr, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
+import { evidenceLines } from "../plugins/gate/shape";
+import { announceCommand, checkUnlock, defineFutureBoundToPr, mergeDoor, oneWayDoorLine, reviewDispatch, understandScopeBound, unlockBar } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
@@ -3613,6 +3615,306 @@ ${REVIEW_SKILLS}`;
       rc: 0,
       door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
       last: "@unlock\tnot-needed\tmerge",
+    });
+  });
+
+  // admits: integration: an understand-scope receipt carrying a held one-way-door trigger must raise @door to one-way (never two-way / not-needed) even when define-future is empty and user_impact is U1, with fail-closed digest/verdict/binding verification; observed on stdout @door/@unlock/@dispatch rows and exit code.
+  it("raises @door to one-way when understand-scope carries a held one-way-door trigger, even with empty define-future and U1, and fails closed on tampered/invalid/unbound scope receipts", async () => {
+    /** When checkUnlock ignores understand-scope triggers or fails open on tampered/invalid/unbound scope receipts, a one-way change with empty define-future and U1 returns @door two-way and @unlock not-needed — observed on stdout @door/@unlock rows, @dispatch, stderr, and exit code. */
+    const { d, head, base } = shop();
+    const emptyDf = defineFuture(head, ["empty target delta: none"]);
+    const twoWayDf = defineFuture(head, ["door: two-way (+0 -0 ~0)"]);
+
+    // 1. Inline `trigger: one-way-door` on understand-scope with empty define-future and U1 raises @door to one-way and dispatches adversarial-review.
+    const inlineTrigger = bound("understand-scope", head, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("profile: deep"), line("trigger: one-way-door")],
+    });
+    const rInline = await unlock(d, { issue: [inlineTrigger, emptyDf] });
+    expect(rInline.rc).toBe(3);
+    expect(rInline.stdout).toStartWith("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(rInline.stdout).not.toContain("@door\ttwo-way");
+    expect(rInline.stdout).not.toContain("@unlock\tnot-needed");
+    expect(rInline.stdout).toContain("@dispatch\tadversarial-review\t");
+    expect(rInline.stdout).toEndWith("@unlock\thuman\tmerge\n");
+
+    // 2. Combined `Profile: Deep — trigger: one-way-door` line with two-way define-future and U1 also raises @door to one-way.
+    const combinedTrigger = bound("understand-scope", head, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("Profile: Deep — trigger: one-way-door")],
+    });
+    const rCombined = await unlock(d, { issue: [combinedTrigger, twoWayDf] });
+    expect(rCombined.rc).toBe(3);
+    expect(rCombined.stdout).toStartWith("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(rCombined.stdout).not.toContain("@unlock\tnot-needed");
+
+    // 3. Artifact-only `- trigger: one-way-door` (empty inline evidence) raises @door to one-way even with empty define-future and U1.
+    const scopeDoc = "# Scope\n\n- profile: deep\n- trigger: one-way-door (drops column)\n";
+    write(d, "thoughts/scope-one-way.md", scopeDoc);
+    git(d, "add", "thoughts/scope-one-way.md");
+    git(d, "commit", "-q", "-m", "add one-way scope note");
+    const head2 = git(d, "rev-parse", "HEAD");
+    const artifactTrigger = {
+      ...bound("understand-scope", head2, ISSUE, { user_impact: "U1", evidence: [] }),
+      artifact: { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit: head2, path: "thoughts/scope-one-way.md", sha256: sha256Hex(scopeDoc) },
+    };
+    const rArt = await unlock(d, { issue: [artifactTrigger, defineFuture(head2, ["empty target delta: none"])], headSha: head2 });
+    expect(rArt.rc).toBe(3);
+    expect(rArt.stdout).toStartWith("@door\tone-way\tunderstand-scope (one-way-door)\n");
+
+    // 4. Bare CR in inline evidence cannot smuggle `trigger: one-way-door` past unlock.
+    const crTrigger = bound("understand-scope", head2, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("profile: deep\rtrigger: one-way-door")],
+    });
+    const rCr = await unlock(d, { issue: [crTrigger, defineFuture(head2, ["empty target delta: none"])], headSha: head2 });
+    expect(rCr.rc).toBe(3);
+    expect(rCr.stdout).toStartWith("@door\tone-way\tunderstand-scope (one-way-door)\n");
+
+    // 5. Monotonicity: an earlier understand-scope carrying `trigger: one-way-door` holds even after a later understand-scope writes `trigger: none`.
+    const clearLater = bound("understand-scope", head2, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("profile: spine"), line("trigger: none")],
+    });
+    const rMono = await unlock(d, { issue: [inlineTrigger, clearLater, defineFuture(head2, ["empty target delta: none"])], headSha: head2 });
+    expect(rMono.rc).toBe(3);
+    expect(rMono.stdout).toStartWith("@door\tone-way\tunderstand-scope history (one-way-door)\n");
+
+    // 6. Full one-way bar unlocks cleanly when understand-scope raises @door to one-way.
+    const green = UNLOCKED(head2);
+    const review = reviewed(bound("adversarial-review", head2), { dir: d, base, head: head2, surface: "auth" });
+    const rUnlocked = await unlock(d, {
+      ...green,
+      headSha: head2,
+      issue: [artifactTrigger, defineFuture(head2, ["empty target delta: none"]), review, bound("posture-check", head2)],
+    });
+    expect(rUnlocked.rc).toBe(0);
+    expect(rUnlocked.stdout).toStartWith("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(rUnlocked.stdout).toEndWith("@unlock\tunlocked\tmerge\n");
+
+    // 7. Fail-closed verification: tampered digest, BLOCKING verdict, unauthorized SKIPPED, unverifiable history artifact, wrong repo, off-branch commit, and unbound file artifact all fail closed to one-way even when define-future is two-way with U1.
+    const df2 = defineFuture(head2, ["door: two-way (+0 -0 ~0)"]);
+    const tampered = bound("understand-scope", head2, ISSUE, {
+      user_impact: "U1",
+      evidence: [{ kind: "text", content: "trigger: none", sha256: sha256Hex("trigger: one-way-door") }],
+    });
+    const rTampered = await unlock(d, { issue: [tampered, df2], headSha: head2 });
+    expect(rTampered.rc).toBe(3);
+    expect(rTampered.stdout).toStartWith("@door\tone-way\tunderstand-scope bad-digest\n");
+
+    const blockingScope = bound("understand-scope", head2, ISSUE, { verdict: "BLOCKING", user_impact: "U1", evidence: [line("trigger: none")] });
+    const rBlocking = await unlock(d, { issue: [blockingScope, df2], headSha: head2 });
+    expect(rBlocking.rc).toBe(3);
+    expect(rBlocking.stdout).toStartWith("@door\tone-way\tunderstand-scope blocking\n");
+
+    const unauthSkip = bound("understand-scope", head2, ISSUE, { verdict: "SKIPPED", evidence: [] });
+    const rSkip = await unlock(d, { issue: [unauthSkip, df2], headSha: head2 });
+    expect(rSkip.rc).toBe(3);
+    expect(rSkip.stdout).toStartWith("@door\tone-way\tunderstand-scope unauthorized-skip\n");
+
+    const unverifiedEarlier = {
+      ...bound("understand-scope", head2, ISSUE, { user_impact: "U1", evidence: [] }),
+      artifact: { _tag: "file" as const, path: join(tmp(), "gone", "scope.md"), sha256: sha256Hex("lost bytes") },
+    };
+    const rUnverified = await unlock(d, { issue: [unverifiedEarlier, clearLater, df2], headSha: head2 });
+    expect(rUnverified.rc).toBe(3);
+    expect(rUnverified.stdout).toStartWith("@door\tone-way\tunderstand-scope history unverified\n");
+
+    const wrongRepoScope = {
+      ...bound("understand-scope", head2, ISSUE, { user_impact: "U1", evidence: [line("trigger: none")] }),
+      artifact: { _tag: "git" as const, repo: "other/repo", ref: "feat", commit: head2, path: "review.md", sha256: sha256Hex(REVIEW_DOC), copy: gzipCopy(REVIEW_DOC) },
+    };
+    const rWrongRepo = await unlock(d, { issue: [wrongRepoScope, df2], headSha: head2 });
+    expect(rWrongRepo.rc).toBe(3);
+    expect(rWrongRepo.stdout).toStartWith("@door\tone-way\tunderstand-scope stale-head\n");
+    expect(rWrongRepo.stderr).toContain("recorded on repo other/repo, not acme/shop");
+
+    const unboundFileScope = fileReceipt("understand-scope", ISSUE, { evidence: [line("trigger: none")] });
+    const rUnboundFile = await unlock(d, { issue: [unboundFileScope, df2], headSha: head2 });
+    expect(rUnboundFile.rc).toBe(3);
+    expect(rUnboundFile.stdout).toStartWith("@door\tone-way\tunderstand-scope stale-head\n");
+    expect(rUnboundFile.stderr).toContain("recorded-at");
+
+    // 8. Positive controls: clean trigger: none / non-one-way triggers / other-issue trigger: one-way-door stay two-way and not-needed.
+    const otherIssueScope = bound("understand-scope", head2, "ABC-99", {
+      user_impact: "U1",
+      evidence: [line("trigger: one-way-door")],
+    });
+    for (const ev of [
+      ["profile: spine", "trigger: none"],
+      ["profile: spine", "trigger: none (checked one-way-door)"],
+      ["profile: spine", "trigger: loop-pin (yak-expedite)"],
+      ["profile: deep", "trigger: cross-repo-seam (not a one-way-door)"],
+      ["we discussed trigger: one-way-door in planning"],
+    ]) {
+      const cleanScope = bound("understand-scope", head2, ISSUE, { user_impact: "U1", evidence: ev.map(line) });
+      const rClean = await unlock(d, { issue: [otherIssueScope, cleanScope, df2], headSha: head2 });
+      expect({ ev, rc: rClean.rc, door: rClean.stdout.split("\n")[0], last: rClean.stdout.split("\n").at(-2) }, ev.join(" | ")).toEqual({
+        ev,
+        rc: 0,
+        door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+        last: "@unlock\tnot-needed\tmerge",
+      });
+    }
+
+    // 9. Valid SKIPPED understand-scope defers cleanly; off-branch commit fails closed as understand-scope stale-head.
+    const validSkipScope = bound("understand-scope", head2, ISSUE, {
+      verdict: "SKIPPED",
+      authorized: "Pat asked: trivial",
+      reason: "waived",
+      evidence: [line("trigger: one-way-door")],
+    });
+    const rValidSkip = await unlock(d, { issue: [validSkipScope, df2], headSha: head2 });
+    expect({ rc: rValidSkip.rc, door: rValidSkip.stdout.split("\n")[0], last: rValidSkip.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    git(d, "checkout", "-q", "-b", "side-scope", base);
+    write(d, "side.md", "# side\n");
+    git(d, "add", "side.md");
+    git(d, "commit", "-q", "-m", "side commit");
+    const sideCommit = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "feat");
+    const offBranchScope = {
+      ...bound("understand-scope", sideCommit, ISSUE, { user_impact: "U1", evidence: [line("trigger: none")] }),
+      artifact: { _tag: "git" as const, repo: "acme/shop", ref: "side-scope", commit: sideCommit, path: "side.md", sha256: sha256Hex("# side\n") },
+    };
+    const rOffBranch = await unlock(d, { issue: [offBranchScope, df2], headSha: head2 });
+    expect(rOffBranch.rc).toBe(3);
+    expect(rOffBranch.stdout).toStartWith("@door\tone-way\tunderstand-scope stale-head\n");
+    expect(rOffBranch.stderr).toContain("not an ancestor of the head");
+  });
+
+  // admits: algorithmic: regex and token parsing in parseTriggerLines, fail-closed git/repo checks in understandScopeBound, and pure digest/issue/gate isolation in mergeDoor have branches no type checker sees.
+  it("parses trigger: lines accurately, fails closed in understandScopeBound, and enforces pure digest/issue/gate checks in mergeDoor", async () => {
+    /** When parseTriggerLines drops formatted trigger lines or false-positives on trigger: none (...), or understandScopeBound fails open on git errors, or mergeDoor skips inline digest/issue checks, one-way doors leak or two-way merges break — observed on return values directly. */
+    const cleaned = evidenceLines([
+      "trigger: one-way-door",
+      "- `trigger: one-way-door`",
+      "* **trigger:** **one-way-door** (drops legacy column)",
+      "**trigger**: _one-way-door_ — schema migration",
+      "Trigger: One-Way-Door - irreversible",
+      "triggers: [cross-repo-seam, one-way-door]",
+      'trigger: "one-way-door"',
+      "trigger: U2 / one-way-door",
+      "trigger: cross-repo-seam (A -> B), one-way-door (drops col)",
+      "Profile: Deep — trigger: one-way-door",
+      "profile: deep (trigger: one-way-door)",
+      "profile: deep; trigger: cross-repo-seam, one-way-door",
+      "**profile: deep — trigger: one-way-door**",
+      "profile: deep - trigger: one-way-door",
+      "line1\rtrigger: one-way-door",
+      // Non-matching / non-one-way lines:
+      "trigger: none",
+      "trigger: none (one-way-door not held)",
+      "trigger: none — one-way-door does not apply",
+      "trigger: none; one-way-door not held",
+      "trigger: no one-way-door",
+      "trigger: loop-pin (yak-expedite)",
+      "trigger: loop-pin (one-way-door not held)",
+      "trigger: cross-repo-seam (not a one-way-door)",
+      "trigger: one-way-door-extra",
+      "trigger: not-one-way-door",
+      "trigger: one-way-door=false",
+      "trigger: one-way-door*bad",
+      "trigger: <trigger>",
+      "we discussed trigger: one-way-door",
+      "my-trigger: one-way-door",
+      "profile: deep (my-trigger: one-way-door)",
+      "escalate_on: [one-way-door, U2, U3]",
+    ]);
+    const parsed = parseTriggerLines(cleaned);
+    expect(parsed.filter((t) => t === "one-way-door")).toHaveLength(15);
+    expect(parsed).toContain("cross-repo-seam");
+    expect(parsed).toContain("u2");
+    expect(parsed).toContain("loop-pin");
+    expect(parsed).not.toContain("none");
+    expect(parsed).not.toContain("no");
+
+    // understandScopeBound fail-closed checks on git errors, unbound file, wrong repo, forged recorded-at, and bad SHAs.
+    const c = "1".repeat(40);
+    const h = "2".repeat(40);
+    const art = { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit: c, path: "thoughts/scope.md", sha256: sha256Hex("x") };
+    const fileArt = { _tag: "file" as const, path: "/tmp/scope.md", sha256: sha256Hex("x") };
+    const errGit = {
+      env: {},
+      run: async () => ({ kind: "exit" as const, code: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: bad object") }),
+    };
+    const spawnErrGit = {
+      env: {},
+      run: async () => ({ kind: "spawn-failed" as const, errno: "ENOENT", message: "spawn git ENOENT", stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
+    };
+    const okAncestryGit = {
+      env: {},
+      run: async () => ({ kind: "ok" as const, code: 0 as const, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }),
+    };
+
+    expect((await understandScopeBound(errGit, "/tmp", { artifact: art, evidence: [] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(spawnErrGit, "/tmp", { artifact: art, evidence: [] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: fileArt, evidence: [] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: fileArt, evidence: [line(`recorded-at: repo=acme/shop head=${h}`)] }, h, "acme/shop")).bound).toBe(true);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: { ...art, repo: "other/repo" }, evidence: [] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: art, evidence: [] }, h, "")).bound).toBe(false);
+    expect((await understandScopeBound(errGit, "/tmp", { artifact: { ...art, commit: c }, evidence: [line(`recorded-at: repo=acme/shop head=${h}`)] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: { ...art, commit: "abc123" }, evidence: [] }, h, "acme/shop")).bound).toBe(false);
+    expect((await understandScopeBound(okAncestryGit, "/tmp", { artifact: art, evidence: [] }, "HEAD", "acme/shop")).bound).toBe(false);
+
+    // Direct mergeDoor checks: log evidence triggers one-way, tampered inline digest fails closed, other-issue/non-scope receipts are ignored, bytes: null fails closed.
+    const u1Receipt = bound("define-future", h, ISSUE, { user_impact: "U1", evidence: [line("door: two-way (+0 -0 ~0)")] }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    const baseOpts = {
+      defineFuture: { receipt: u1Receipt, status: "pass" },
+      classed: [u1Receipt],
+      issue: ISSUE,
+      policy: { signoff: { "one-way": "human" as const, "two-way": "self" as const } },
+      posture: "bau",
+      crossings: ["auth"],
+    };
+    const logScope = bound("understand-scope", h, ISSUE, {
+      user_impact: "U1",
+      evidence: [{ kind: "log", content: "trigger: one-way-door", sha256: sha256Hex("trigger: one-way-door") }],
+    }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    expect(mergeDoor({ ...baseOpts, understandScope: { receipt: logScope, status: "pass" } })).toEqual({
+      door: "one-way",
+      source: "understand-scope (one-way-door)",
+    });
+
+    const tamperedScope = bound("understand-scope", h, ISSUE, {
+      user_impact: "U1",
+      evidence: [{ kind: "text", content: "trigger: none", sha256: sha256Hex("trigger: one-way-door") }],
+    }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    expect(mergeDoor({ ...baseOpts, understandScope: { receipt: tamperedScope, status: "pass" } })).toEqual({
+      door: "one-way",
+      source: "understand-scope bad-digest",
+    });
+
+    const foreignIssueScope = bound("understand-scope", h, "ABC-99", {
+      user_impact: "U1",
+      evidence: [line("trigger: one-way-door")],
+    }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    const wrongGate = bound("plan-review", h, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("trigger: one-way-door")],
+    }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    expect(
+      mergeDoor({
+        ...baseOpts,
+        understandScope: { receipt: foreignIssueScope, status: "pass" },
+        understandScopes: [
+          { receipt: foreignIssueScope, bytes: new Uint8Array() },
+          { receipt: wrongGate, bytes: new Uint8Array() },
+        ],
+      }).door,
+    ).toBe("two-way");
+
+    const cleanScope = bound("understand-scope", h, ISSUE, {
+      user_impact: "U1",
+      evidence: [line("trigger: none")],
+    }) as unknown as Parameters<typeof mergeDoor>[0]["classed"][number];
+    expect(mergeDoor({ ...baseOpts, understandScope: { receipt: cleanScope, status: "pass", bytes: null } })).toEqual({
+      door: "one-way",
+      source: "understand-scope unverified",
     });
   });
 });

@@ -50,10 +50,14 @@
  * `define-future` receipts must carry PR-range provenance (`defineFutureBoundToPr`): either a
  * committed `git` artifact matching the repo on a commit of this PR (`fork..head`), or a verified
  * `file` artifact (such as `<git-dir>/eris/...`) carrying a `recorded-at:` evidence line matching the
- * repo on a commit of this PR (`fork..head`). `user_impact` and `surface-widen` receipts
+ * repo on a commit of this PR (`fork..head`). `understand-scope` receipts carrying a held
+ * `one-way-door` trigger (inline or in verified artifact bytes, monotonically across history) raise
+ * `@door` to `one-way` even when `define-future` is empty and `user_impact` is `U1`, and fail closed
+ * on tampered digests, failing/unauthorized verdicts, unverifiable artifact bytes, or unbound
+ * receipts (`understandScopeBound`). `user_impact` and `surface-widen` receipts
  * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
- * one-way / uncovered while earlier `define-future` history and guarded `U2`/`U3` classes remain
- * monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * one-way / uncovered while earlier `define-future` history, `understand-scope` `one-way-door`
+ * triggers, and guarded `U2`/`U3` classes remain monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
  * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
  * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
@@ -110,6 +114,7 @@ import {
   type RetryOpts,
   resolveReviewMechanism,
   retryRateLimited,
+  sha256Hex,
   U_CLASSES,
   type UClass,
   unlockReviewGates,
@@ -117,6 +122,7 @@ import {
 import { isCheckedBranch, recordedAtOf } from "./artifact";
 import { targetChanges } from "./burden";
 import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, openFindings, readListing, recordedBytes, statusOf } from "./check";
+import { ONE_WAY_DOOR_TRIGGER, parseTriggerLines, SCOPE_GATE } from "./ci";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
@@ -128,6 +134,7 @@ import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, bud
 import { doorSignoffMandateCommands, proseCutoverState, SURFACE_WIDEN } from "./mandate";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { type MatchedSurface, matchSurfaces, surfacesInvalid, vocabularyPath } from "./registry";
+import { evidenceLines } from "./shape";
 
 export { linkedDoors, registryAt, SURFACE_WIDEN, UNLOCKED_GATES, type UnlockAction };
 
@@ -162,7 +169,7 @@ export function linearReviewDispatch(issue: string, pr: number | undefined): str
 
 export interface MergeDoor {
   readonly door: "one-way" | "two-way";
-  /** What decided it: `define-future`, `define-future <status>`, `rung <R> (<class>)` or `unclassified`. */
+  /** What decided it: `define-future`, `define-future <status>`, `understand-scope (one-way-door)`, `understand-scope <status>`, `rung <R> (<class>)` or `unclassified`. */
   readonly source: string;
 }
 
@@ -174,6 +181,10 @@ export function mergeDoor(input: {
   readonly defineFuture: { readonly receipt: GateReceipt; readonly status: string; readonly bytes?: Uint8Array | undefined } | undefined;
   /** Every define-future receipt on the issue, with the bytes it was recorded over (null: none verifies; a skip records none). */
   readonly defineFutures?: ReadonlyArray<{ readonly receipt: GateReceipt; readonly bytes: Uint8Array | null }> | undefined;
+  /** Latest understand-scope receipt on the issue, its verified status, and its verified artifact bytes (null: unverified). */
+  readonly understandScope?: { readonly receipt: GateReceipt; readonly status: string; readonly bytes?: Uint8Array | null | undefined } | undefined;
+  /** Every understand-scope receipt on the issue, with its recorded bytes (null: none verifies; a skip records none) and whether any evidence digest failed. */
+  readonly understandScopes?: ReadonlyArray<{ readonly receipt: GateReceipt; readonly bytes: Uint8Array | null; readonly badDigest?: boolean | undefined }> | undefined;
   readonly classed: ReadonlyArray<GateReceipt>;
   /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
   readonly effectiveUClass?: { readonly cls: UClass | undefined; readonly stale?: boolean | undefined } | undefined;
@@ -204,6 +215,31 @@ export function mergeDoor(input: {
     if (delta !== null && delta.remove + delta.change > 0) return { door: "one-way", source: `${DEFINE_FUTURE} history (-${delta.remove} ~${delta.change})` };
     if (doorLines(h.receipt).some(oneWayDoorLine)) return { door: "one-way", source: `${DEFINE_FUTURE} history` };
   }
+  const matchingScope = (r: GateReceipt): boolean =>
+    r.gate === SCOPE_GATE && (input.issue === undefined || r.issue === input.issue);
+  const scope =
+    input.understandScope !== undefined &&
+    input.understandScope.status !== "skipped" &&
+    matchingScope(input.understandScope.receipt)
+      ? input.understandScope
+      : undefined;
+  const scopeHistory = (input.understandScopes ?? []).filter((h) => matchingScope(h.receipt));
+  if (scope !== undefined) {
+    if (scope.status === "bad-digest" || hasBadInlineDigest(scope.receipt)) {
+      return { door: "one-way", source: `${SCOPE_GATE} bad-digest` };
+    }
+    if (scope.receipt.verdict !== "SKIPPED" && scopeHasOneWayDoorTrigger(scope.receipt, scope.bytes ?? undefined)) {
+      return { door: "one-way", source: `${SCOPE_GATE} (${ONE_WAY_DOOR_TRIGGER})` };
+    }
+  }
+  for (const h of scopeHistory) {
+    if (h.badDigest === true || hasBadInlineDigest(h.receipt)) {
+      return { door: "one-way", source: `${SCOPE_GATE} history bad-digest` };
+    }
+    if (h.receipt.verdict !== "SKIPPED" && scopeHasOneWayDoorTrigger(h.receipt, h.bytes ?? undefined)) {
+      return { door: "one-way", source: `${SCOPE_GATE} history (${ONE_WAY_DOOR_TRIGGER})` };
+    }
+  }
   const resolved =
     input.effectiveUClass ?? {
       cls: effectiveClass(input.classed, {
@@ -219,7 +255,29 @@ export function mergeDoor(input: {
   const d = doorRung({ ladder: null, policy: input.policy, posture: input.posture, u: cls, crossings: input.crossings, bleedReducing: false });
   const rung = `rung ${d.rung} (${d.door})`;
   if (d.rung === "R0") return { door: "one-way", source: rung };
+  if (scope !== undefined) {
+    if (scope.status !== "pass") return { door: "one-way", source: `${SCOPE_GATE} ${scope.status}` };
+    if (scope.bytes === null) return { door: "one-way", source: `${SCOPE_GATE} unverified` };
+  }
+  for (const h of scopeHistory) {
+    if (h.receipt.verdict !== "SKIPPED" && h.bytes === null) {
+      return { door: "one-way", source: `${SCOPE_GATE} history unverified` };
+    }
+  }
   return { door: "two-way", source: df === undefined ? rung : `${DEFINE_FUTURE}, ${rung}` };
+}
+
+/** Whether any inline evidence item (`GATE_INLINE_KINDS`) on `r` fails its recorded sha256 digest. */
+function hasBadInlineDigest(r: GateReceipt): boolean {
+  const inline: ReadonlyArray<string> = GATE_INLINE_KINDS;
+  return r.evidence.some((e) => inline.includes(e.kind) && "content" in e && typeof e.content === "string" && sha256Hex(e.content) !== e.sha256);
+}
+
+/** Whether an `understand-scope` receipt carries a held `one-way-door` trigger in its inline evidence or verified artifact bytes. */
+function scopeHasOneWayDoorTrigger(r: GateReceipt, bytes?: Uint8Array | undefined): boolean {
+  const inline: ReadonlyArray<string> = GATE_INLINE_KINDS;
+  const texts = r.evidence.flatMap((e) => (inline.includes(e.kind) && "content" in e && typeof e.content === "string" ? [e.content] : []));
+  return parseTriggerLines(evidenceLines(texts, bytes)).includes(ONE_WAY_DOOR_TRIGGER);
 }
 
 /** A receipt's inline evidence lines (text, log, test-run, e2e), trimmed. */
@@ -643,6 +701,71 @@ export async function defineFutureBoundToPr(
     const onBranch = await isCheckedBranch(g, top, lh, headBranch, branches);
     if (onBranch === "no") {
       return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, which is not the branch checked here` };
+    }
+  }
+  return { bound: true };
+}
+
+/**
+ * Whether a passing `understand-scope` receipt is bound to this repository and head ancestry:
+ * a `git` artifact with a full 40-hex commit matching `expectedRepo`, or a `file` artifact carrying
+ * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit equals or is an ancestor
+ * of `head` (and on an earlier commit naming a branch, matches the checked branch). Unbound file
+ * receipts, missing/malformed repos, wrong repos, off-branch commits, and git errors fail closed.
+ */
+export async function understandScopeBound(
+  g: Git,
+  top: string,
+  receipt: Pick<GateReceipt, "artifact" | "evidence">,
+  head: string,
+  expectedRepo: string,
+  headBranch?: string,
+): Promise<CommitBound> {
+  let repo: string;
+  let commit: string;
+  let branches: ReadonlyArray<string>;
+  if (receipt.artifact._tag === "file") {
+    const at = recordedAtOf(receipt);
+    if (at === null) {
+      return { bound: false, why: "the file artifact carries no recorded-at PR provenance" };
+    }
+    repo = at.repo;
+    commit = at.commit;
+    branches = at.branches;
+  } else {
+    if (receipt.artifact.commit === undefined) return { bound: false, why: "the receipt names no commit" };
+    repo = receipt.artifact.repo;
+    commit = receipt.artifact.commit;
+    branches = SHA_40.test(receipt.artifact.ref) ? [] : [receipt.artifact.ref];
+  }
+  if (!SHA_40.test(commit)) return { bound: false, why: `recorded commit '${commit.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!SHA_40.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!isValidTargetRepo(expectedRepo)) {
+    const label = expectedRepo.replace(/\s+/g, " ").trim();
+    return { bound: false, why: `expected repo ${label || "(none)"} is not a valid <owner>/<repo> slug` };
+  }
+  if (!isValidTargetRepo(repo)) {
+    const label = repo.replace(/\s+/g, " ").trim();
+    return { bound: false, why: `recorded repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+  }
+  if (repo.toLowerCase() !== expectedRepo.toLowerCase()) {
+    return { bound: false, why: `recorded on repo ${repo}, not ${expectedRepo}` };
+  }
+  const lc = commit.toLowerCase();
+  const lh = head.toLowerCase();
+  if (lc !== lh) {
+    const inHead = await run(g, top, ["merge-base", "--is-ancestor", lc, lh]);
+    if (inHead.kind === "exit" && inHead.code === 1) {
+      return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is not an ancestor of the head ${lh.slice(0, 12)}` };
+    }
+    if (!ok(inHead)) {
+      return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is an ancestor of the head ${lh.slice(0, 12)}` };
+    }
+    if (branches.length > 0) {
+      const onBranch = await isCheckedBranch(g, top, lh, headBranch, branches);
+      if (onBranch === "no") {
+        return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, which is not the branch checked here` };
+      }
     }
   }
   return { bound: true };
@@ -1317,6 +1440,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
 
   const df = latest.get(DEFINE_FUTURE);
+  const scope = latest.get(SCOPE_GATE);
   const doored = input.action === "merge" && (crossings.length > 0 || doorFacts.changed.length > 0);
   const judgedDf = df === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue, atHead), df, read);
   let dfStatus: string | undefined = judgedDf?.status;
@@ -1328,12 +1452,28 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       dfStaleWhy = b.why;
     }
   }
+  const judgedScope = scope === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue, atHead), scope, read);
+  let scopeStatus: string | undefined = judgedScope?.status;
+  let scopeStaleWhy: string | undefined;
+  if (scope !== undefined && scopeStatus === "pass") {
+    const b = await understandScopeBound(g, top, scope.receipt, head, expectedRepo, input.headBranch);
+    if (!b.bound) {
+      scopeStatus = "stale-head";
+      scopeStaleWhy = b.why;
+    }
+  }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
+  const scopeHistory: { readonly receipt: GateReceipt; readonly bytes: Uint8Array | null; readonly badDigest?: boolean | undefined }[] = [];
   const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean }[] = [];
   let impactStaleWhy: string | undefined;
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
+    }
+    for (const r of gateReceiptsOf(input.issue, SCOPE_GATE, listing.receipts)) {
+      const digestBad = (await badDigest(judgeOn(input.issue, atHead), r.evidence)) !== null;
+      const bytes = r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry);
+      scopeHistory.push({ receipt: r, bytes, ...(digestBad ? { badDigest: true } : {}) });
     }
     for (const item of classedOf(input.issue, listing.receipts)) {
       const b = await boundToHead(g, top, item.receipt.artifact, head);
@@ -1358,6 +1498,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     : mergeDoor({
         defineFuture: df === undefined || dfStatus === undefined ? undefined : { receipt: df.receipt, status: dfStatus, bytes: judgedDf?.bytes },
         defineFutures: history,
+        understandScope:
+          scope === undefined || scopeStatus === undefined
+            ? undefined
+            : { receipt: scope.receipt, status: scopeStatus, bytes: judgedScope?.bytes ?? (scopeStatus === "pass" ? null : undefined) },
+        understandScopes: scopeHistory,
         classed: classedItems.map((i) => i.receipt),
         effectiveUClass: headClass,
         issue: input.issue,
@@ -1378,6 +1523,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     } else if (dfStatus !== undefined && dfStatus !== "pass" && dfStatus !== "skipped" && door.source === `${DEFINE_FUTURE} ${dfStatus}`) {
       doorWhy = `${DEFINE_FUTURE}: ${dfStatus}${judgedDf?.why !== undefined ? ` (${judgedDf.why})` : ""} (fell back to one-way)`;
       doorFix = `If this change is two-way, record a passing define-future receipt (or a valid skip) on ${input.issue} and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
+    } else if (door.source === `${SCOPE_GATE} stale-head`) {
+      doorWhy = `${SCOPE_GATE}: stale-head${scopeStaleWhy !== undefined ? ` (${scopeStaleWhy})` : ""} (fell back to one-way)`;
+      doorFix = `If this change is two-way, re-record understand-scope on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --impact U1'.`;
+    } else if (scopeStatus !== undefined && scopeStatus !== "pass" && scopeStatus !== "skipped" && door.source === `${SCOPE_GATE} ${scopeStatus}`) {
+      doorWhy = `${SCOPE_GATE}: ${scopeStatus}${judgedScope?.why !== undefined ? ` (${judgedScope.why})` : ""} (fell back to one-way)`;
+      doorFix = `If this change is two-way, record a passing understand-scope receipt on ${input.issue} and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --impact U1'.`;
+    } else if (door.source === `${SCOPE_GATE} history bad-digest` || door.source === `${SCOPE_GATE} history unverified`) {
+      doorWhy = `${SCOPE_GATE}: ${door.source.slice(SCOPE_GATE.length + 1)} (fell back to one-way)`;
     } else if (door.source === "user-impact stale-head") {
       doorWhy = `user-impact: stale-head${impactStaleWhy !== undefined ? ` (${impactStaleWhy})` : ""} (fell back to one-way)`;
       doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --impact U1'.`;

@@ -37,6 +37,9 @@ import {
 import { block, precondition, stop } from "./failure";
 import { effectiveClass } from "./floor";
 import { evidenceLines } from "./shape";
+import { SCOPE_GATE } from "./slice";
+
+export { SCOPE_GATE };
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: "a full 40-hex commit sha" }));
 
@@ -146,9 +149,64 @@ export function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead {
   return readDoctrine(renderBundle(bundle)["doctrine.md"] ?? "");
 }
 
-const SCOPE_GATE = "understand-scope";
+/** The `understand-scope` escalation trigger that marks a change as a one-way door. */
+export const ONE_WAY_DOOR_TRIGGER = "one-way-door" as const;
+
 const PROFILE_LINE = /^[*_]{0,3}profile[*_]{0,3}:\s*(.+)$/i;
+const TRIGGER_LINE = /^[*_]{0,3}triggers?[*_]{0,3}:\s*(.+)$/i;
+const INLINE_TRIGGER = /(?:[\s(,;|—–]+|[\s(,;|—–]-+\s*)[*_]{0,3}triggers?[*_]{0,3}:\s*(.+)$/i;
 const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Strip balanced `(...)` parentheticals iteratively and any trailing unmatched `)`. */
+function stripParentheticals(s: string): string {
+  let prev = s;
+  for (;;) {
+    const next = prev.replace(/\([^()]*\)/g, " ");
+    if (next === prev) break;
+    prev = next;
+  }
+  return prev.replace(/\)+$/g, "");
+}
+
+/** Parse kebab-case trigger tokens from the payload after `trigger:` / `triggers:`. */
+function parseTriggerValue(raw: string): string[] {
+  const withoutParens = stripParentheticals(raw);
+  const head = (withoutParens.split(/—|–|\s+--?\s+|:|\./)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+  if (head === "") return [];
+  const out: string[] = [];
+  let sawAny = false;
+  for (const part of head.split(/[,;+&|/]+/)) {
+    const cleaned = part.replace(/^[\s*_["']+/, "");
+    const tok = (cleaned.split(/\s+/)[0] ?? "").replace(/[*_\])"']+$/, "").toLowerCase();
+    if (tok === "") continue;
+    if (!sawAny && (tok === "none" || tok === "no")) return [];
+    sawAny = true;
+    if (KEBAB_NAME.test(tok)) out.push(tok);
+  }
+  return out;
+}
+
+/**
+ * Parse held `trigger:` / `triggers:` declarations from already-cleaned evidence lines, including
+ * standalone trigger lines and inline `profile: <name> — trigger: <triggers>` annotations.
+ * Returns lowercased kebab-case trigger tokens; `trigger: none ...` / `trigger: no ...` yields none.
+ */
+export function parseTriggerLines(lines: ReadonlyArray<string>): string[] {
+  const triggers: string[] = [];
+  for (const line of lines) {
+    const direct = TRIGGER_LINE.exec(line);
+    if (direct !== null) {
+      triggers.push(...parseTriggerValue(direct[1]!));
+      continue;
+    }
+    const prof = PROFILE_LINE.exec(line);
+    if (prof !== null) {
+      const inline = INLINE_TRIGGER.exec(prof[1]!);
+      if (inline !== null) triggers.push(...parseTriggerValue(inline[1]!));
+    }
+  }
+  return triggers;
+}
 
 /** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased, stripping surrounding Markdown emphasis). */
 export function parseProfileLines(lines: ReadonlyArray<string>): string[] {

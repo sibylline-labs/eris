@@ -16,6 +16,8 @@
  */
 import * as Schema from "effect/Schema";
 import { type DoctrineRead, type GateDoctrinePolicy, type GateProfile, type GateReceipt, type GatesCiSettings, type GatesOrgBundle } from "../../packages/gates-contract/src/index";
+import { SCOPE_GATE } from "./slice";
+export { SCOPE_GATE };
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export declare const PullRequestEvent: Schema.Struct<{
     readonly pull_request: Schema.Struct<{
@@ -78,6 +80,14 @@ export interface UntrackedDoorHits {
 export declare function untrackedSurface(author: string, hits: readonly string[], doors?: UntrackedDoorHits): never;
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */
 export declare function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead;
+/** The `understand-scope` escalation trigger that marks a change as a one-way door. */
+export declare const ONE_WAY_DOOR_TRIGGER: "one-way-door";
+/**
+ * Parse held `trigger:` / `triggers:` declarations from already-cleaned evidence lines, including
+ * standalone trigger lines and inline `profile: <name> — trigger: <triggers>` annotations.
+ * Returns lowercased kebab-case trigger tokens; `trigger: none ...` / `trigger: no ...` yields none.
+ */
+export declare function parseTriggerLines(lines: ReadonlyArray<string>): string[];
 /** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased, stripping surrounding Markdown emphasis). */
 export declare function parseProfileLines(lines: ReadonlyArray<string>): string[];
 /** Verified inline text evidence on a non-SKIPPED `understand-scope` receipt; fails closed (`gate-check-failed`) if any text item does not match its recorded sha256 digest. */
