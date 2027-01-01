@@ -51,7 +51,7 @@ let store: Record<string, StoredRow[]>;
 let seen: Seen[];
 let clock: number;
 let asks: unknown[];
-/** A `next` every page repeats, for a listing that never ends. */
+/** A `next` every page repeats, or `fresh` for one that differs on every page: a listing that never ends. */
 let asksCursor: string | undefined;
 let copies: Record<string, unknown>;
 let override: Record<string, (s: Seen) => Response | undefined>;
@@ -87,7 +87,7 @@ function route(s: Seen): Response {
     const rows = (asks as Array<{ binds: { issue: string; pr?: number } }>).filter((a) => (issue === null || a.binds.issue === issue) && (pr === null || a.binds.pr === Number(pr)));
     const from = Number(s.query.get("cursor") ?? "0");
     const end = from + Number(s.query.get("limit") ?? "50");
-    return Response.json({ asks: rows.slice(from, end), next: asksCursor ?? (rows.length > end ? String(end) : null) });
+    return Response.json({ asks: rows.slice(from, end), next: asksCursor === "fresh" ? String(from + 1) : (asksCursor ?? (rows.length > end ? String(end) : null)) });
   }
   return problem(404, "not_found");
 }
@@ -1312,6 +1312,15 @@ describe("floor, door, remediate and asks rows", () => {
   it("refuses a listing that repeats its page cursor", async () => {
     put(passing("final-gates", { user_impact: "U0" }));
     asksCursor = "stuck";
+    const r = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("slug: asks-contract-mismatch");
+  });
+
+  // admits: boundary-io: a listing still going at the page ceiling must refuse, never pass on the rows read so far.
+  it("refuses a listing that has not ended at the page ceiling", async () => {
+    put(passing("final-gates", { user_impact: "U0" }));
+    asksCursor = "fresh";
     const r = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
     expect(r.code).toBe(3);
     expect(r.err).toContain("slug: asks-contract-mismatch");
