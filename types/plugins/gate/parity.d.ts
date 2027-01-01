@@ -13,7 +13,11 @@
  *    per-command deadline (`--timeout`, default 30 s).
  *  - Any non-ok `RunResult` (non-zero exit, timeout, signal, spawn error) fails closed as
  *    `gate-parity-runner-failed` (exit 3), so two broken commands never pass as 0 diffs.
+ *  - A command that needs a shell (an operator, a redirect, an expansion, a glob) is refused as
+ *    `gate-usage` before anything runs: as plain arguments it would run some other command.
  *  - An empty corpus fails closed as `gate-parity-corpus-invalid` (exit 3).
+ *  - A side that prints nothing on every record fails closed as `gate-parity-empty-output` (exit 3)
+ *    and writes no artifact: two silent commands match without showing anything.
  *  - `--out` is written before exiting 3 on an `identical`-mode mismatch (`gate-parity-diff`), so the
  *    caller can inspect the diff report without committing any permanent shadow test.
  */
@@ -51,6 +55,8 @@ export interface ParityReport {
     readonly matched: number;
     readonly diffs: number;
     readonly status: "pass" | "diff";
+    /** Records on which both sides printed nothing: matched, but evidence of nothing beyond that. */
+    readonly silent: number;
     readonly out?: string | undefined;
     readonly records: readonly ParityRecordResult[];
 }
@@ -71,8 +77,9 @@ export interface RunParityInput {
     readonly runner: Runner;
 }
 /**
- * Tokenize a command string into argv without invoking a shell: POSIX single/double quotes and
- * backslash escapes. Refuses empty commands, unclosed quotes, and trailing escapes (`gate-usage`).
+ * Tokenize a command string into argv without invoking a shell: POSIX single/double quotes,
+ * backslash escapes and line continuations. Refuses empty commands, unclosed quotes, trailing
+ * escapes, and syntax only a shell would act on (`gate-usage`).
  */
 export declare function splitCommand(raw: string, flag: string): {
     readonly ok: true;

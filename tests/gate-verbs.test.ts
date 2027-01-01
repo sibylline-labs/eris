@@ -1602,6 +1602,80 @@ describe("evidence shapes: merged is not live", () => {
     expect([...activeReplaces([serverOlder, serverNewer], at)]).toEqual([]);
     expect(declaredReplaces([serverOlder, serverNewer], at).noneDeclared).toBe(true);
   });
+
+  // admits: integration: a re-recorded final-gates supersedes the receipt that declared the replaced targets, so record must declare them again or check reads @parity undeclared (and, where no detector names them, drops the parity obligation), observed at the posted evidence and the check rows.
+  it("keeps the replaced targets declared when final-gates is recorded again", async () => {
+    const replacing = { changeImpact: async () => ({ ingress: [], refusals: [], replaces: ["legacy/engine.ts", "legacy/view.ts"] }) } satisfies GateDefaults;
+    const record = (evidence: string[], defaults: GateDefaults = {}) =>
+      gate(
+        ["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", artifactFile(), "--actor", "a@example.com", ...evidence.flatMap((e) => ["--evidence", e])],
+        { defaults },
+      );
+    const last = () => declared(posts().at(-1)!.receipt.evidence).sort();
+
+    // Detected targets: the second receipt at a new head declares what the first did, plus the hand-declared one.
+    put(passing("understand-scope", [], { user_impact: "U0" }));
+    put(passing("final-gates", ["replaces: legacy/engine.ts", "replaces: legacy/view.ts", "replaces: legacy/by-hand.ts"]));
+    const again = await record([], replacing);
+    expect(again.code).toBe(0);
+    expect(last()).toEqual(["replaces: legacy/by-hand.ts", "replaces: legacy/engine.ts", "replaces: legacy/view.ts"]);
+    expect(again.err).toContain("replaces: legacy/by-hand.ts");
+    const held = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing });
+    expect(held.out).not.toContain("@parity\tundeclared");
+    expect(rows(held.out)).toContain("parity\tmissing\t-");
+
+    // No detector: a target declared by hand still survives the re-record.
+    store[ISSUE] = [];
+    put(passing("final-gates", ["replaces: legacy/by-hand.ts"]));
+    expect((await record([])).code).toBe(0);
+    expect(last()).toEqual(["replaces: legacy/by-hand.ts"]);
+
+    // `replaces: none <reason>` is how a target is withdrawn, and another gate's live declaration is not repeated.
+    expect((await record(["replaces: none (the module stays)"])).code).toBe(0);
+    expect(last()).toEqual(["replaces: none (the module stays)"]);
+    store[ISSUE] = [];
+    put(passing("understand-scope", ["replaces: legacy/engine.ts", "replaces: legacy/view.ts"], { user_impact: "U0" }));
+    put(passing("final-gates", []));
+    expect((await record([], replacing)).code).toBe(0);
+    expect(last()).toEqual([]);
+
+    // A `replaces: none <reason>` speaks for the change it was written about: superseded, it is not carried, and check asks again.
+    store[ISSUE] = [];
+    put(passing("final-gates", ["replaces: none (earlier diff)"]));
+    expect((await record([], replacing)).code).toBe(0);
+    expect(last()).toEqual([]);
+    expect((await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing })).out).toContain("@parity\tundeclared");
+
+    // Another floor gate's still stands, because its receipt is not superseded.
+    store[ISSUE] = [];
+    put(passing("user-impact", ["replaces: none (false positive)"], { user_impact: "U0" }));
+    put(passing("final-gates", []));
+    expect((await record([], replacing)).code).toBe(0);
+    expect(last()).toEqual([]);
+    expect((await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing })).out).not.toContain("@parity\tundeclared");
+  });
+
+  // admits: integration: record and check must judge a shaped gate's lines alike; a PASS that check reads as `incomplete` cannot be healed by the run that wrote it, observed at the exit code and at nothing having been posted.
+  it("refuses a passing receipt whose evidence check would read as incomplete", async () => {
+    const report = join(home, "parity.md");
+    writeFileSync(report, "# Parity\n\n- mode: identical\n- corpus: 95 inputs, c.jsonl\n- diff: 0 (95/95 matched)\n- waived: none\n");
+    const record = (name: string, verdict: string, evidence: string[], artifact = report) =>
+      gate(["record", name, "--issue", ISSUE, "--verdict", verdict, "--artifact", artifact, "--actor", "a@example.com", ...evidence.flatMap((e) => ["--evidence", e])]);
+    const rest = ["tests-transferred: 3 ported", "e2e: ran the replacement; observed the same rows"];
+
+    const folded = await record("parity", "PASS", ["mode: identical; corpus: 95; diff: 0; waived: none", ...rest]);
+    expect(folded.code).toBe(3);
+    expect(folded.err).toContain("slug: gate-evidence-incomplete");
+    expect(folded.err).toContain("'mode:' must be one of");
+    const skew = await record("zero-downtime", "AMENDED", ["skew old->new: ok"]);
+    expect(skew.code).toBe(3);
+    expect(skew.err).toContain("enforced-by");
+    expect(posts()).toEqual([]);
+
+    // A BLOCKING receipt claims nothing, so it records short; a whole one records and check passes it.
+    expect((await record("parity", "BLOCKING", [])).code).toBe(0);
+    expect((await record("parity", "PASS", rest)).code).toBe(0);
+  });
 });
 
 describe("burden", () => {

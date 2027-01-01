@@ -17,6 +17,11 @@
  *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
  *  - A passing `understand-scope` over more registered surfaces than one change may cross is refused
  *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
+ *  - A passing receipt whose evidence `check` would read as `incomplete` (shape.ts) is refused before
+ *    any upload, write or mandate use: the run that recorded it could not heal it.
+ *  - A passing floor-gate receipt keeps the replaced targets of the one it supersedes, unless it says
+ *    `replaces: none <reason>` itself: check reads only a gate's latest, so a dropped target would drop
+ *    the parity it owes.
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 
@@ -97,8 +102,10 @@ import { FINAL_GATES, locateArtifact, rebuildEvidence, recordedAtEvidence } from
 import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
+import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
 import type { AcceptanceVerb } from "./mandate";
+import { evidenceLines, shapeGap } from "./shape";
 import { refuseMegaSlice, SCOPE_GATE } from "./slice";
 import { SURFACE_WIDEN } from "./unlock";
 
@@ -526,6 +533,20 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
   };
 }
 
+const textsOf = (read: ReadonlyArray<ReadEvidence>): string[] => read.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+
+/**
+ * The targets `gate`'s latest passing receipt declares that `texts` neither names nor withdraws with
+ * `replaces: none <reason>`. A superseded `replaces: none` is left behind: it spoke for an earlier
+ * change, and carried onto this one it would clear a target nobody has judged.
+ */
+async function supersededReplaces(gate: string, texts: ReadonlyArray<string>, loadPrior: () => Promise<PriorListing>): Promise<string[]> {
+  const given = parseReplacesLines(evidenceLines(texts));
+  if (given.noneDeclared) return [];
+  const prior = await loadPrior();
+  return [...activeReplaces(prior.receipts.filter((r) => r.gate === gate), prior.receiptAt)].filter((target) => !given.targets.has(target));
+}
+
 /** Hash, snapshot, upload, and append one receipt. */
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
@@ -554,7 +575,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const reports = read.filter((e): e is Extract<ReadEvidence, { readonly kind: "review-report" }> => e.kind === "review-report");
   // A derived verdict judges each report as check will: bound to this record's actor, with the issue's known actors.
   const derive = reports.length > 0 && input.verdict === undefined;
-  // One listing serves the derived verdict's known actors.
+  // One listing serves the derived verdict's known actors and the replaced targets to keep.
   let priorMemo: PriorListing | undefined;
   const loadPrior = async (): Promise<PriorListing> => (priorMemo ??= await priorReceipts(run, input.issue));
   let activeMandate = input.mandate;
@@ -618,6 +639,23 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   }
   if (verdict === undefined) {
     usage("gate record: missing --verdict", "Pass --verdict PASS|AMENDED|BLOCKING, or pass --review-report <file> to derive it.");
+  }
+
+  if (isFloorGate(input.gate) && COPIED.has(verdict)) {
+    const kept = (await supersededReplaces(input.gate, textsOf(read), loadPrior)).map((target) => `replaces: ${target}`);
+    if (kept.length > 0) {
+      read.push(...readEvidence(run.cwd, kept.map((content): EvidenceInput => ({ kind: "text", content })), undefined, run.extraSecretRules));
+      run.progress?.(`WARN gate record: kept ${kept.join(", ")} from the ${input.gate} receipt this one supersedes; pass --evidence "replaces: none <reason>" to withdraw`);
+    }
+  }
+
+  const gap = COPIED.has(verdict) ? shapeGap(input.gate, textsOf(read), artifactBytes) : null;
+  if (gap !== null) {
+    return precondition(
+      "gate-evidence-incomplete",
+      `${input.gate} ${verdict}: 'eris gate check' would read this evidence as incomplete: ${gap}; nothing was recorded`,
+      "Give each key its own line, in the artifact or as its own --evidence '<key>: <value>'; keys the artifact already carries need no --evidence.",
+    );
   }
 
   if (input.mandateVerb !== undefined && verdict === "BLOCKING") {

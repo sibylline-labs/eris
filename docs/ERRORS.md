@@ -2012,7 +2012,8 @@ not `ABC-123`-shaped, a gate name that is not kebab-case, a `--verdict` other th
 `BLOCKING` (a skip is `eris gate skip`), an `--impact` other than `U0`-`U3`, an `--effort` other than
 `low`, `medium`, `high` or `max`, a blank `--authorized` or `--reason`, a `--reason` under 12
 characters, an unrecognised screenshot or video extension, a reserved `unlocked-*` gate, or an invalid
-`eris gate parity` `--mode`, `--input-mode`, `--timeout`, or unquoted/blank command (exit 2).
+`eris gate parity` `--mode`, `--input-mode`, `--timeout`, or command: blank, an unclosed quote, or
+syntax only a shell would act on, which runs as `sh -c '<line>'` (exit 2).
 Nothing was sent. The block's `fix:` names the usage ([GATE.md](GATE.md)).
 
 ### gate-profile-unknown
@@ -2103,6 +2104,14 @@ names on any `--evidence 'surfaces: <name>, ...'` line. Split the work into smal
 each one's scope, or pass `--evidence 'carve-override: <why>'` with a reason of 12 characters or more. On a
 branch stacked on another, pass `--base <that branch>`. It is also raised when git cannot list the branch's
 changes, or the branch and its base have [several merge-bases](GATE.md#several-merge-bases). Nothing was sent. Exit 3.
+
+### gate-evidence-incomplete
+
+`eris gate record` was given a passing verdict for a gate with an evidence shape (`parity`,
+`zero-downtime`, `first-contact`, `deployed`), and the lines in its evidence and artifact are short of
+it, so `eris gate check` would read the receipt as `incomplete`. The block names each missing or bad
+key. Put each key on its own line, in the artifact or as its own `--evidence '<key>: <value>'`
+([GATE.md](GATE.md#evidence-shapes)). Nothing was sent. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2361,6 +2370,13 @@ Exit 3.
 The `--corpus` file handed to `eris gate parity` held zero non-empty records. An empty corpus proves
 nothing and fails closed. Provide at least one JSON value or non-empty line in the corpus file and
 re-run. Exit 3.
+
+### gate-parity-empty-output
+
+`--old`, `--new`, or `--normalize` on one of them, printed nothing on every corpus record during
+`eris gate parity`, so a match would show nothing. No artifact was written. Run the named command by
+hand on one record and make it print what its consumers see. Where silence is the expected result, add
+a record that prints, or have the command print a marker. Exit 3.
 
 ### gate-parity-output-unwritable
 
