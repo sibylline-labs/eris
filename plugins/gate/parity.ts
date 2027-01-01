@@ -597,28 +597,39 @@ function renderTextSummary(report: ParityReport): string {
   return `${lines.join("\n")}\n`;
 }
 
-const isBlank = (out: string): boolean => out.trim() === "";
+type Printed = "nothing" | "blank" | "text";
 
-/** Which outputs of one record were blank: each command's own, then what was compared. */
-interface Blanks {
-  readonly oldRaw: boolean;
-  readonly newRaw: boolean;
-  readonly oldOut: boolean;
-  readonly newOut: boolean;
+const printedBy = (out: string): Printed => (out === "" ? "nothing" : out.trim() === "" ? "blank" : "text");
+
+/** What each command printed for one record, then what was compared. */
+interface RecordPrinted {
+  readonly oldRaw: Printed;
+  readonly newRaw: Printed;
+  readonly oldOut: Printed;
+  readonly newOut: Printed;
 }
 
+interface ComparedRecord {
+  readonly result: ParityRecordResult;
+  readonly printed: RecordPrinted;
+}
+
+/** Matched, with no visible character on either side. */
+const isSilentMatch = ({ result, printed: p }: ComparedRecord): boolean =>
+  result.matched && ((p.oldRaw !== "text" && p.newRaw !== "text") || (p.oldOut !== "text" && p.newOut !== "text"));
+
 /**
- * The first command that printed nothing on every record, or null: its side of the comparison shows
- * nothing. Two blank sides whose whitespace differs do show something, and are left to the diff.
+ * The commands whose silence leaves the comparison showing nothing, or null: one that printed nothing
+ * at all on every record, or both when every record is a silent match. Whitespace that differs from
+ * the other side's output is a difference, and is left to the diff.
  */
-function silentCommand(compared: ReadonlyArray<{ readonly result: ParityRecordResult; readonly blanks: Blanks }>): string | null {
-  const all = (key: keyof Blanks): boolean => compared.every((o) => o.blanks[key]);
-  if (all("oldOut") && all("newOut") && compared.some((o) => !o.result.matched)) return null;
-  if (all("oldRaw")) return "--old";
-  if (all("newRaw")) return "--new";
-  if (all("oldOut")) return "--normalize on --old";
-  if (all("newOut")) return "--normalize on --new";
-  return null;
+function silentCommand(compared: readonly ComparedRecord[]): string | null {
+  const never = (key: keyof RecordPrinted): boolean => compared.every((c) => c.printed[key] === "nothing");
+  if (never("oldRaw")) return "--old";
+  if (never("newRaw")) return "--new";
+  if (never("oldOut")) return "--normalize on --old";
+  if (never("newOut")) return "--normalize on --new";
+  return compared.every(isSilentMatch) ? "each side" : null;
 }
 
 /** Execute `--old` vs `--new` across the corpus, returning the deterministic `ParityReport`. */
@@ -668,7 +679,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
   };
 
   type Outcome =
-    | { readonly ok: true; readonly result: ParityRecordResult; readonly blanks: Blanks }
+    | { readonly ok: true; readonly compared: ComparedRecord }
     | { readonly ok: false; readonly error: string };
 
   const outcomes = yield* Effect.promise(() =>
@@ -697,8 +708,10 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
       }
       return {
         ok: true,
-        result: compareOutputs(index, oldOut, newOut),
-        blanks: { oldRaw: isBlank(oldRaw), newRaw: isBlank(newRaw), oldOut: isBlank(oldOut), newOut: isBlank(newOut) },
+        compared: {
+          result: compareOutputs(index, oldOut, newOut),
+          printed: { oldRaw: printedBy(oldRaw), newRaw: printedBy(newRaw), oldOut: printedBy(oldOut), newOut: printedBy(newOut) },
+        },
       };
     }),
   );
@@ -712,7 +725,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
     });
   }
 
-  const compared = outcomes.map((o) => o as Extract<Outcome, { readonly ok: true }>);
+  const compared = outcomes.map((o) => (o as Extract<Outcome, { readonly ok: true }>).compared);
   const silentCmd = silentCommand(compared);
   if (silentCmd !== null) {
     return yield* ErisError.precondition("gate-parity-empty-output", {
@@ -735,7 +748,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
     matched,
     diffs,
     status: diffs === 0 ? "pass" : "diff",
-    silent: compared.filter((o) => o.result.matched && o.blanks.oldOut && o.blanks.newOut).length,
+    silent: compared.filter(isSilentMatch).length,
     ...(input.outPath !== undefined ? { out: input.outPath } : {}),
     records,
   };

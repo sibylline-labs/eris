@@ -392,8 +392,11 @@ describe("eris gate parity", () => {
     const run = (oldCmd: string, newCmd: string, mode: string, extra: string[] = []) =>
       runParityVerb(dir, ["--old", oldCmd, "--new", newCmd, "--corpus", corpus, "--mode", mode, "--out", out, ...extra]);
 
+    const line = writeScript(dir, "line.ts", 'await Bun.stdin.text(); console.log("");\n');
     for (const [o, n, mode, extra, side] of [
       [silent, silent, "identical", [], "--old"],
+      [silent, line, "redesign", [], "--old"],
+      [line, line, "identical", [], "each side"],
       [echo, silent, "redesign", [], "--new"],
       [echo, echo, "identical", ["--normalize", `${BUN} ${silent}`], "--normalize"],
     ] as const) {
@@ -403,7 +406,6 @@ describe("eris gate parity", () => {
       expect(r.stderr).toContain(side);
     }
     // Blank is not silent when the two sides' whitespace differs: that is a difference to report.
-    const line = writeScript(dir, "line.ts", 'await Bun.stdin.text(); console.log("");\n');
     const gap = writeScript(dir, "gap.ts", 'await Bun.stdin.text(); console.log("  ");\n');
     const spaces = await run(`${BUN} ${line}`, `${BUN} ${gap}`, "identical");
     expect(spaces.rc).toBe(3);
