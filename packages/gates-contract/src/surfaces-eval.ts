@@ -84,6 +84,9 @@ export function expandBraces(pattern: string): string[] {
 
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 
+/** What `**` matches, as a class and not `.`, which stops at a newline: a file name may hold one. */
+const ANY = "[\\s\\S]*";
+
 /** A brace-expanded v1 surface glob (`*`, `**`, `?`) as an anchored regular expression. */
 export function globToRegex(pattern: string): string {
   // Collapse redundant consecutive `**` and `**/` runs so adjacent quantifiers cannot backtrack exponentially.
@@ -102,17 +105,17 @@ export function globToRegex(pattern: string): string {
         continue;
       }
       if (i + 2 === n) {
-        out += ".*";
+        out += ANY;
         i += 2;
         continue;
       }
     }
     if (ch === "/" && normalized.slice(i + 1) === "**") {
-      out += "(?:/.*)?";
+      out += `(?:/${ANY})?`;
       break;
     }
     if (normalized.startsWith("**", i)) {
-      out += ".*";
+      out += ANY;
       i += 2;
     } else if (ch === "*") {
       out += "[^/]*";

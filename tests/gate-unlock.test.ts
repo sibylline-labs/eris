@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { gatesEndpoint, globToRegex, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
+import { gatesEndpoint, globToRegex, matchSurfaces, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
 import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
@@ -869,6 +869,19 @@ describe("gate check --unlock", () => {
     const collapsed = new RegExp(globToRegex("**/**/**/**/**/**/**/**/y"));
     expect(collapsed.test("a/b/y")).toBe(true);
     expect(collapsed.test(`${"a/".repeat(25)}z`)).toBe(false);
+  });
+
+  // admits: algorithmic: `.` stops at a newline, so a file name holding one sat under a registered `**` glob and crossed nothing; only running the emitted pattern shows it.
+  it("matches a path that holds a newline under every form of `**`", () => {
+    const registry = (glob: string) => {
+      const v = validateSurfacesYaml(`surfaces:\n  auth:\n    paths:\n      - "${glob}"\n`);
+      if (!v.ok) throw new Error(glob);
+      return v.value;
+    };
+    for (const glob of ["**", "src/auth/**", "src/**/*.ts", "src/a**", "src/auth/*"]) {
+      expect(matchSurfaces(registry(glob), ["src/auth/a\nb.ts"]).map((s) => s.name), glob).toEqual(["auth"]);
+      expect(matchSurfaces(registry(glob), ["lib/a\nsrc/auth/b.ts"]).length, glob).toBe(glob === "**" ? 1 : 0);
+    }
   });
 
   // admits: when main holds a symlinked governance file or directory, a PR editing only the target escapes diff-path governance matching and reads not-needed.
