@@ -360,6 +360,8 @@ export declare const GateReceiptV2: Schema.Struct<{
     readonly recorded_at: Schema.String;
 }>;
 export type GateReceiptV2 = typeof GateReceiptV2.Type;
+/** Known versioned role verbs (`role:<name>@<N>`) whose Mandate role grants `gate:skip`. Unregistered or non-skip roles fail closed. */
+export declare const GATE_SKIP_COVERING_ROLES: ReadonlySet<string>;
 /** The Mandate verb covering `SKIPPED` gate receipts (`gate:skip`). */
 export declare const GATE_SKIP_VERB = "gate:skip";
 /** The Mandate verb covering user-impact class lowering and floor waivers (`gate:lower_impact`, `role_eligible: true`). */
@@ -370,7 +372,7 @@ export declare const DOOR_SIGNOFF_VERB = "door:signoff";
 export declare const SURFACE_UNLOCK_VERB = "surface:unlock";
 /** A harness session id (`session:<id>` or bare runtime id) a mandate can bind to. */
 export declare const MANDATE_SESSION_RE: RegExp;
-/** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no handle-shaped value), or null. */
+/** Parse `raw` as a mandate scope and return its canonical form (`sr:us:mandate:<domain>:<action>[?k=v(&k=v)*]`, keys sorted, at most 16, no bearer prefix anywhere in the literal), or null. */
 export declare function canonicalMandateScope(raw: unknown): string | null;
 /** Canonical `gate:skip` mandate scope for skipping `gate` on `issue`, or `null` when invalid. */
 export declare function gateSkipScope(gate: string, issue: string): string | null;
@@ -577,12 +579,13 @@ export declare function hasValidMandateStamp(receipt: GateReceipt, expected: {
 }): boolean;
 /**
  * Whether `raw` is a canonical covering role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`)
- * bound to the exact expected `issue`. Fails closed on non-strings, non-canonical scopes, non-`role` domains,
- * unversioned or malformed role actions, missing/wrong/multi-value `work_ref`, legacy `issue=` parameters, or
- * extra unverified query parameters.
+ * for an allowlisted `gate:skip`-granting role (`GATE_SKIP_COVERING_ROLES`, currently `role:tpm@1`) bound to
+ * the exact expected `issue`. Fails closed on non-strings, non-canonical scopes, unregistered or non-skip
+ * roles, non-`role` domains, unversioned or malformed role actions, missing/wrong/multi-value `work_ref`,
+ * legacy `issue=` parameters, or extra unverified query parameters.
  */
 export declare function isCoveringRoleScope(raw: unknown, issue: string): raw is string;
-/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)` or a covering versioned role mandate scope (`sr:us:mandate:role:<name>@<version>?work_ref=linear:<issue>`) bound to that exact issue. */
+/** Whether `receipt` is a `SKIPPED` receipt carrying a server-stamped v3 `gate:skip` `MandateStamp` matching `(receipt.gate, expectedIssue ?? receipt.issue)` or an allowlisted covering role mandate scope (`GATE_SKIP_COVERING_ROLES`, e.g. `sr:us:mandate:role:tpm@1?work_ref=linear:<issue>`) bound to that exact issue. */
 export declare function hasValidSkipMandateStamp(receipt: GateReceipt, expectedIssue?: string): boolean;
 /** Whether `receipt` is a `PASS`/`AMENDED` receipt carrying `user_impact === impact` and a server-stamped v3 `gate:lower_impact` `MandateStamp` matching `(impact, expectedIssue ?? receipt.issue)`. */
 export declare function hasValidLowerImpactStamp(receipt: GateReceipt, impact: GateUserImpact, expectedIssue?: string, opts?: {

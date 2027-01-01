@@ -666,7 +666,7 @@ function externalBoundToHead(g: Git, top: string, gate: string, receipt: GateRec
 
 /** Whether `receipt` carries a text evidence line exactly `line`. */
 export const carriesLine = (receipt: GateReceipt, line: string): boolean =>
-  receipt.evidence.some((e) => e.kind === "text" && "content" in e && e.content.split(/\r\n|\r|\n/).includes(line));
+  receipt.evidence.some((e) => e.kind === "text" && "content" in e && typeof e.content === "string" && e.content.split(/\r\n|\r|\n/).includes(line));
 
 /** The latest receipt per gate on `issue`'s listing, by the store's UTC epoch ns (ties go to the later row); fails closed on undecodable rows or unparseable timestamps. */
 function latestByGate(issue: string, receipts: ReadonlyArray<ListedReceipt>): Map<string, Latest> {

@@ -2291,6 +2291,13 @@ describe("gate check --unlock", () => {
     expect(carriesLine(mkTextReceipt("door: merge \r\n"), "door: merge")).toBe(false);
     expect(carriesLine(mkTextReceipt("door: merge-extra\r\n"), "door: merge")).toBe(false);
     expect(carriesLine(mkTextReceipt("door: merge\r\n", "log"), "door: merge")).toBe(false);
+    for (const badContent of [null, 123, undefined, { line: "door: merge" }]) {
+      const malformed = {
+        ...mkTextReceipt("placeholder"),
+        evidence: [{ kind: "text", content: badContent, sha256: sha256Hex("placeholder") }],
+      } as unknown as Parameters<typeof carriesLine>[0];
+      expect(carriesLine(malformed, "door: merge")).toBe(false);
+    }
 
     // 1. CRLF and bare-CR door-signoff evidence (both door: effect and hard-rule: data-destroying-effect) pass in runGate AND the compiled binary.
     for (const [label, evText] of [

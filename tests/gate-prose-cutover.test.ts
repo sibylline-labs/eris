@@ -335,6 +335,10 @@ describe("statusOf: the cutover rule", () => {
     ["doctrine grant the posture bears out, created before", { authorized: "doctrine:fast" }, "e2e", AFTER_ROWS, "skipped"],
     ["v3 mandate stamp matching (gate, issue), created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: STAMP }, "e2e", BEFORE_ROWS, "skipped"],
     ["v3 mandate stamp with covering role:tpm@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "skipped"],
+    ["v3 mandate stamp with non-skip role:builder@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:builder@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with non-skip role:reviewer@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:reviewer@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with non-skip role:readonly@1 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:readonly@1?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
+    ["v3 mandate stamp with unregistered role:tpm@2 bound to issue, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm@2?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with covering role:tpm@1 bound to wrong issue, created before + prose context", { schema: GATE_RECEIPT_SCHEMA_V3, authorized: "alice asked: skip", mandate: { ...STAMP, scope: "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-99" } }, "e2e", AFTER_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with unbound role:tpm@1 (no work_ref), created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: "sr:us:mandate:role:tpm@1" } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
     ["v3 mandate stamp with unversioned role:tpm, created after", { schema: GATE_RECEIPT_SCHEMA_V3, mandate: { ...STAMP, scope: `sr:us:mandate:role:tpm?work_ref=linear:${ISSUE}` } }, "e2e", BEFORE_ROWS, "unauthorized-skip"],
@@ -1361,6 +1365,10 @@ describe("binary oracle: covering role mandate skip stamps via CLI", () => {
     expect({ rc: valid.rc, stdout: valid.stdout }).toEqual({ rc: 0, stdout: "e2e\tskipped\tSKIPPED\n" });
 
     for (const spoof of [
+      `sr:us:mandate:role:builder@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:reviewer@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:readonly@1?work_ref=linear:${ISSUE}`,
+      `sr:us:mandate:role:tpm@2?work_ref=linear:${ISSUE}`,
       "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-99",
       "sr:us:mandate:role:tpm@1",
       `sr:us:mandate:role:tpm?work_ref=linear:${ISSUE}`,

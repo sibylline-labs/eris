@@ -470,15 +470,25 @@ describe("appendReceipt", () => {
 });
 
 describe("canonicalMandateScope", () => {
-  // admits: algorithmic: multi-rule scope parser must sort query parameters canonically and reject embedded mnd_ handles, duplicate keys, >16 params, or oversized scopes.
+  // admits: algorithmic: multi-rule scope parser must sort query parameters canonically and reject embedded mnd_/mct_ bearer prefixes anywhere in the literal, duplicate keys, >16 params, or oversized scopes.
   it("normalizes valid scopes and rejects malformed or handle-carrying inputs", () => {
+    /** When canonicalMandateScope checks bearer prefixes only on query values (not domain, action, or parameter keys) or admits >512-char role scopes, secret-shaped strings or oversized literals pass validation — observed directly on canonicalMandateScope. */
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?work_ref=linear:ABC-1&gate=e2e")).toBe("sr:us:mandate:gate:skip?gate=e2e&work_ref=linear:ABC-1");
     expect(canonicalMandateScope("sr:us:mandate:gate:skip")).toBe("sr:us:mandate:gate:skip");
     expect(canonicalMandateScope("sr:us:mandate:deploy:prod?apps=a,b")).toBe("sr:us:mandate:deploy:prod?apps=a,b");
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${MANDATE_RAW}`)).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:mnd_dom:act")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:mct_dom:act?k=v")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:role:mnd_foo@1?work_ref=linear:ABC-1")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:role:mct_bar@1")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:gate:skip?mnd_key=val")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:gate:skip?mct_key=val")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=MND_abc")).toBeNull();
+    expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=MCT_abc")).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=a&gate=b")).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?" + Array.from({ length: 17 }, (_, i) => `k${i}=v`).join("&"))).toBeNull();
     expect(canonicalMandateScope(`sr:us:mandate:gate:skip?gate=${"a".repeat(500)}`)).toBeNull();
+    expect(canonicalMandateScope(`sr:us:mandate:role:${"a".repeat(500)}@1?work_ref=linear:ABC-1`)).toBeNull();
     expect(canonicalMandateScope("sr:us:mandate:gate:skip?gate=bad value")).toBeNull();
   });
 
@@ -1343,30 +1353,37 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
     expect(hasValidSurfaceUnlockStamp(makeV3({ gate: "other-gate", issue: "ABC-90", verdict: "AMENDED", mandate: baseStamp(unlockScope) }), "auth", "ABC-90")).toBe(false);
   });
 
-  // admits: algorithmic: hasValidSkipMandateStamp must accept v3 SKIPPED receipts stamped with a canonical covering role scope bound to the exact expected issue/work_ref while failing closed on non-role, unversioned, unbound, wrong-issue, multi-value, extra-param, malformed, or inherited scopes, and direct-root human verifiers must never accept role scopes.
+  // admits: algorithmic: hasValidSkipMandateStamp must accept v3 SKIPPED receipts stamped with an allowlisted covering role scope (role:tpm@1) bound to the exact expected issue/work_ref while failing closed on unregistered/non-skip roles, non-role, unversioned, unbound, wrong-issue, wrong-prefix, oversized (>512), multi-value, extra-param, malformed, or inherited scopes, and direct-root human verifiers must never accept role scopes.
   it("accepts covering role mandate scopes in hasValidSkipMandateStamp while failing closed on spoofed or malformed scopes", () => {
-    /** When hasValidSkipMandateStamp rejects valid covering role scopes like role:tpm@1?work_ref=linear:ABC-1, loops using delegated role mandates fail gate check; if it accepts non-role, unversioned, unbound, wrong-issue, or extra-param scopes, skip authority can be spoofed — observed directly on hasValidSkipMandateStamp and human-only verifiers. */
+    /** When hasValidSkipMandateStamp rejects valid allowlisted covering role scopes like role:tpm@1?work_ref=linear:ABC-1, loops using delegated role mandates fail gate check; if it accepts unregistered/non-skip roles (builder@1, reviewer@1, readonly@1, tpm@2), wrong-prefix, >512-char, unversioned, unbound, wrong-issue, or extra-param scopes, skip authority can be spoofed — observed directly on isCoveringRoleScope, hasValidSkipMandateStamp, and human-only verifiers. */
     const makeV3 = (over: Record<string, unknown>) =>
       ({ ...receiptV2({ gate: "e2e", verdict: "SKIPPED" }), schema: "gate-receipt@v3", ...over }) as unknown as Parameters<typeof hasValidSkipMandateStamp>[0];
 
-    // Valid covering role scopes (delegated child and direct root, explicit and default issue).
-    for (const roleScope of [
-      "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-1",
-      "sr:us:mandate:role:tpm@2?work_ref=linear:ABC-1",
-      "sr:us:mandate:role:builder@1?work_ref=linear:ABC-1",
-      "sr:us:mandate:role:ops_lead@12?work_ref=linear:ABC-1",
-    ]) {
-      expect(isCoveringRoleScope(roleScope, "ABC-1"), `isCoveringRoleScope(${roleScope})`).toBe(true);
-      expect(isCoveringRoleScope(roleScope, "ABC-2"), `isCoveringRoleScope(${roleScope}, ABC-2)`).toBe(false);
-      expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(roleScope, { id: CHILD }) }), "ABC-1"), roleScope).toBe(true);
-      expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(roleScope) }), "ABC-1"), `${roleScope} root`).toBe(true);
-      expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(roleScope, { id: CHILD }) })), `${roleScope} default issue`).toBe(true);
-    }
+    // Valid allowlisted covering role scope (delegated child and direct root, explicit and default issue).
+    const tpmRole = "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-1";
+    expect(isCoveringRoleScope(tpmRole, "ABC-1"), `isCoveringRoleScope(${tpmRole})`).toBe(true);
+    expect(isCoveringRoleScope(tpmRole, "ABC-2"), `isCoveringRoleScope(${tpmRole}, ABC-2)`).toBe(false);
+    expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(tpmRole, { id: CHILD }) }), "ABC-1"), tpmRole).toBe(true);
+    expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(tpmRole) }), "ABC-1"), `${tpmRole} root`).toBe(true);
+    expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(tpmRole, { id: CHILD }) })), `${tpmRole} default issue`).toBe(true);
     expect(isCoveringRoleScope(null, "ABC-1")).toBe(false);
     expect(isCoveringRoleScope("sr:us:mandate:role:tpm@1?work_ref=linear:ABC-0", "ABC-0")).toBe(false);
 
-    // Spoofing / fail-closed cases: non-role, unversioned, invalid version, unbound, mismatched/multi-value work_ref, legacy issue=, extra params, non-canonical, malformed.
+    // Spoofing / fail-closed cases: unregistered/non-skip roles, wrong prefix, >512-char scopes, non-role, unversioned, invalid version, unbound, mismatched/multi-value work_ref, legacy issue=, extra params, non-canonical, malformed.
     for (const badScope of [
+      "sr:us:mandate:role:builder@1?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:reviewer@1?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:readonly@1?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:ops_lead@12?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:tpm@2?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:admin@1?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:__proto__@1?work_ref=linear:ABC-1",
+      "sr:us:mandate:role:constructor@1?work_ref=linear:ABC-1",
+      "xx:xx:xxxxxxx:role:tpm@1?work_ref=linear:ABC-1",
+      "sr:eu:mandate:role:tpm@1?work_ref=linear:ABC-1",
+      `sr:us:mandate:role:${"a".repeat(500)}@1?work_ref=linear:ABC-1`,
+      `sr:us:mandate:role:tpm@1?pad=${"a".repeat(500)}&work_ref=linear:ABC-1`,
+      "sr:us:mandate:role:mnd_tpm@1?work_ref=linear:ABC-1",
       "sr:us:mandate:role:tpm@1",
       "sr:us:mandate:role:tpm?work_ref=linear:ABC-1",
       "sr:us:mandate:role:tpm@0?work_ref=linear:ABC-1",
@@ -1395,11 +1412,11 @@ describe("Mandate scope builders, v3 stamp verifiers, and isAtOrAfterCutover", (
       "sr:us:mandate:gate:lower_impact?impact=U1&work_ref=linear:ABC-1",
       "sr:us:mandate:surface:unlock?surface=auth&work_ref=linear:ABC-1",
     ]) {
+      expect(isCoveringRoleScope(badScope, "ABC-1"), `isCoveringRoleScope(${badScope})`).toBe(false);
       expect(hasValidSkipMandateStamp(makeV3({ mandate: baseStamp(badScope, { id: CHILD }) }), "ABC-1"), badScope).toBe(false);
     }
 
     // Receipt/stamp structural invariants must still hold for covering role scopes.
-    const tpmRole = "sr:us:mandate:role:tpm@1?work_ref=linear:ABC-1";
     expect(hasValidSkipMandateStamp(makeV3({ verdict: "PASS", mandate: baseStamp(tpmRole, { id: CHILD }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ verdict: "BLOCKING", mandate: baseStamp(tpmRole, { id: CHILD }) }), "ABC-1")).toBe(false);
     expect(hasValidSkipMandateStamp(makeV3({ schema: "gate-receipt@v2", mandate: baseStamp(tpmRole, { id: CHILD }) }), "ABC-1")).toBe(false);
