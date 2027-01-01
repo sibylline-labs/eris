@@ -26,7 +26,7 @@ import {
   type AsksAdapterShape,
   type AsksError,
 } from "../plugins/ask/adapter";
-import { answerAsk, asksGatewayAnswer, asksGatewayState, wireAsk, type WireAsk } from "./helpers/asks-gateway";
+import { ASKS_DASH_ORIGIN, answerAsk, asksGatewayAnswer, asksGatewayState, wireAsk, type WireAsk } from "./helpers/asks-gateway";
 import { makeFakeAsks } from "./helpers/fake-asks";
 import { startRegistry, type Registry } from "./helpers/loopback";
 
@@ -111,6 +111,21 @@ const FREE_TEXT = Schema.decodeSync(AskCreate)({
   free_text: true,
   door: "two-way",
 });
+
+const signUrl = (last: string): string => `${ASKS_DASH_ORIGIN}/mandate/requests/${last.padStart(26, "0")}`;
+
+/** `CREATE` with every decision-identity field set. */
+const DECISION = {
+  ...CREATE,
+  door: "two-way",
+  timeout_hours: 8,
+  sign_url: signUrl("1"),
+  binds: { issue: "ABC-1", pr: 12, repo: "acme/app", head_sha: "aaaaaaa" },
+} as unknown as AskCreate;
+
+/** `DECISION` with `over` applied; an `undefined` value drops the key, as a caller who never set it. */
+const decision = (over: object): AskCreate =>
+  Object.fromEntries(Object.entries({ ...DECISION, ...over }).filter(([, v]) => v !== undefined)) as unknown as AskCreate;
 
 const UNKNOWN_ULID = "01ZZZZZZZZZZZZZZZZZZZZZZZZ";
 
@@ -265,6 +280,53 @@ for (const [name, make] of [
       ) as Record<string, unknown>;
       expect(stronger.id).not.toBe(first.id);
       expect(stronger.duplicates).toBe(0);
+    });
+
+    // admits: integration: a double folding a different decision into an open ask, so a client test passes on behaviour the service lacks
+    it("the same issue and question with a different decision identity is a distinct ask", async () => {
+      const h = await make({});
+      const variants: ReadonlyArray<readonly [string, object]> = [
+        ["pr", { binds: { ...DECISION.binds, pr: 13 } }],
+        ["no pr", { binds: { issue: "ABC-1" } }],
+        ["repo", { binds: { ...DECISION.binds, repo: "acme/other" } }],
+        ["head_sha", { binds: { ...DECISION.binds, head_sha: "bbbbbbb" } }],
+        ["option id", { options: [{ id: "yes", label: "Yes, re-sync" }, { id: "later", label: "No, keep it independent" }] }],
+        ["option label", { options: [{ id: "yes", label: "Yes, now" }, { id: "no", label: "No, keep it independent" }] }],
+        ["free text", { options: [], free_text: true, recommend: undefined, timeout_hours: undefined }],
+        ["recommend", { recommend: "no" }],
+        ["timeout_hours", { timeout_hours: 24 }],
+        ["no timeout_hours", { timeout_hours: undefined }],
+        ["sign_url", { sign_url: signUrl("2") }],
+        ["no sign_url", { sign_url: undefined }],
+      ];
+      const ids = new Set([value(await run(h.layer, (a) => a.create(DECISION))).id]);
+      for (const [label, over] of variants) {
+        const made = value(await run(h.layer, (a) => a.create(decision(over))));
+        expect([label, made.duplicates, ids.has(made.id)]).toEqual([label, 0, false]);
+        ids.add(made.id);
+      }
+    });
+
+    // admits: integration: an over-narrow key (option order, asker, links, the wall-clock timeout_at) silently disabling de-dup in a double
+    it("the same decision identity joins across option order, asker, context links and a weaker blocking or door", async () => {
+      const h = await make({});
+      const head = value(await run(h.layer, (a) => a.create(DECISION)));
+      const repeat = value(
+        await run(h.layer, (a) =>
+          a.create(
+            decision({
+              options: [...DECISION.options].reverse(),
+              asker: [{ kind: "session", name: "another-loop" }],
+              context_links: ["https://claude.ai/code/session_02Y"],
+              blocking: false,
+            }),
+          ),
+        ),
+      );
+      expect([repeat.id, repeat.duplicates]).toEqual([head.id, 1]);
+      const oneWay = value(await run(h.layer, (a) => a.create(decision({ question: "Deploy?", door: "one-way", timeout_hours: undefined }))));
+      const twoWay = value(await run(h.layer, (a) => a.create(decision({ question: "Deploy?", timeout_hours: undefined }))));
+      expect([twoWay.id, twoWay.duplicates]).toEqual([oneWay.id, 1]);
     });
 
     // admits: an over-budget session still creating asks, or 409 ask_budget_exceeded not mapped to ask-budget-exceeded with open list
