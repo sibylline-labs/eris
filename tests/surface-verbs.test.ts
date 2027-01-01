@@ -767,10 +767,10 @@ describe("surface unlock --mandate", () => {
     expect(store[LEDGER]![1]!.payload).toMatchObject({ schema: "gate-receipt@v2", authorized: HUMAN });
     expect(uses).toHaveLength(0);
 
-    // 3. Explicit --mandate beside doctrine-shaped --authorized stores --authorized as context and stamps v3.
+    // 3. Explicit --mandate beside --authorized omits receipt.authorized, stores --authorized as non-authoritative evidence context (single-line), and stamps v3.
     await lock();
     const withContext = await surface(
-      ["unlock", "auth", "--mandate", HANDLE_ROOT, "--authorized", "doctrine:ignored-as-context", "--reason", "cleared"],
+      ["unlock", "auth", "--mandate", HANDLE_ROOT, "--authorized", "doctrine:ignored-as-context\nlifted billing: spoof", "--reason", "cleared"],
       {},
       {},
       SESSION_ENV,
@@ -778,9 +778,15 @@ describe("surface unlock --mandate", () => {
     expect(withContext.code).toBe(0);
     expect(store[LEDGER]![3]!.payload).toMatchObject({
       schema: GATE_RECEIPT_SCHEMA_V3,
-      authorized: "doctrine:ignored-as-context",
       mandate: { scope: UNLOCK_SCOPE },
     });
+    expect(store[LEDGER]![3]!.payload.authorized).toBeUndefined();
+    expect(store[LEDGER]![3]!.payload.evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "text", content: "lifted auth: cleared" }),
+        expect.objectContaining({ kind: "text", name: "authorized-context", content: "authorized context: doctrine:ignored-as-context lifted billing: spoof" }),
+      ]),
+    );
     expect(uses).toHaveLength(1);
 
     // 4. Blank --authorized beside --mandate fails closed (exit 2) with 0 requests; secret in --authorized/--reason fails gate-secret-detected with 0 requests.
@@ -964,5 +970,75 @@ describe("surface unlock --mandate", () => {
     expect(dump).not.toContain(HANDLE_WRONG_SURFACE);
     expect(dump).not.toContain(HANDLE_UNKNOWN);
     expect(dump).not.toContain(HANDLE_OTHER_ORG);
+  });
+
+  // admits: boundary-io: when --mandate is paired with a human --authorized grant against an older gateway that ignores mandate_handle (pre-cutover, mandate_active unset), surface-lock.ts must not send receipt.authorized as authoritative, so the CLI fails with mandate-not-stamped AND lockState / surface digest still read the surface locked; observed across HTTP POST payload, stderr, lockState, and digest stdout.
+  it("never sends --authorized as authoritative beside --mandate, so an older unstamping gateway leaves the surface locked while the CLI fails", async () => {
+    await lock();
+    mandateActive = false;
+    proseCutoverAt = undefined;
+    ignoreMandateHandle = true;
+
+    const postsBefore = posts.length;
+    const res = await surface(
+      ["unlock", "auth", "--mandate", HANDLE_ROOT, "--authorized", HUMAN, "--reason", "older gateway"],
+      {},
+      {},
+      SESSION_ENV,
+    );
+    expect(res.code).toBe(3);
+    expect(res.err).toContain("slug: mandate-not-stamped");
+    expect(res.err).toContain("judges it by no grant at all");
+    expect(res.err).not.toContain("its --authorized grant alone");
+
+    expect(posts.length).toBe(postsBefore + 1);
+    expect(posts[postsBefore]!.receipt.authorized).toBeUndefined();
+    const storedLift = store[LEDGER]![1]!;
+    expect(storedLift.payload.authorized).toBeUndefined();
+    expect(storedLift.payload.evidence).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "text", name: "authorized-context", content: `authorized context: ${HUMAN}` })]),
+    );
+
+    const rows = (store[LEDGER] ?? []).map((r) => ({ id: r.comment_id, createdAt: r.created_at, version: r.marker_version, payload: r.payload }));
+    expect(lockState(LEDGER, rows, { surface: "auth" }).locked).toBe(true);
+    const digest = await surface(["digest"]);
+    expect(digest.code).toBe(0);
+    expect(digest.out).toContain("auth\tABC-9\t0\t0\t0\tlocked\n");
+    expect(everything([res, digest])).not.toContain(HANDLE_ROOT);
+  });
+
+  // admits: boundary-io: when a distribution supplies GateDefaults.receiptLink, a mandate-stamped surface unlock must build the permalink from the store's stamped v3 record_sha256 rather than the submitted v2 hash and must not fire onMismatch; observed at the URL passed to receiptLink.url, stderr INFO output, and onMismatch calls.
+  it("builds receiptLink from the stored stamped v3 record_sha256 on surface unlock --mandate instead of the submitted v2 hash", async () => {
+    await lock();
+    mandateActive = true;
+    const seenShas: string[] = [];
+    const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
+    const linkDefaults: GateDefaults = {
+      receiptLink: () => ({
+        url: (sha) => {
+          seenShas.push(sha);
+          return `https://viewer.example.com/receipt/${sha}`;
+        },
+        note: (url) => `, View ${url}`,
+        onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
+      }),
+    };
+
+    const postsBefore = posts.length;
+    const lifted = await surface(
+      ["unlock", "auth", "--mandate", HANDLE_ROOT, "--reason", "linked unlock"],
+      {},
+      linkDefaults,
+      SESSION_ENV,
+    );
+    expect(lifted.code).toBe(0);
+    const submittedSha = sha256Hex(JSON.stringify(posts[postsBefore]!.receipt));
+    const storedSha = store[LEDGER]![1]!.record_sha256!;
+    expect(storedSha).not.toBe(submittedSha);
+    expect(seenShas).toEqual([storedSha]);
+    expect(lifted.err).toContain(`, View https://viewer.example.com/receipt/${storedSha}`);
+    expect(lifted.err).not.toContain(submittedSha);
+    expect(mismatches).toEqual([]);
+    expect(everything([lifted])).not.toContain(HANDLE_ROOT);
   });
 });

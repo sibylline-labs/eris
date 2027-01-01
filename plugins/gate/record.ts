@@ -774,7 +774,6 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     recorded_at: run.now.toISOString(),
   };
   const sha = sha256Hex(JSON.stringify(receipt));
-  const linkUrl = input.receiptLink != null ? input.receiptLink.url(sha) : undefined;
   const commentId = input.commentId ?? randomUUID();
   const comment = unwrap(
     await timedStep(run, "the gateway to store the receipt and post its Linear comment", () =>
@@ -789,6 +788,9 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   if (activeMandate !== undefined && (comment.recordSha256 === undefined || comment.recordSha256 === sha)) {
     mandateNotStamped(comment.id, authorized !== undefined, verdict, input.mandateVerb);
   }
+  // A mandate-stamped receipt is stored as v3 under `comment.recordSha256`, not the submitted v2 `sha`.
+  const linkSha = activeMandate !== undefined && comment.recordSha256 !== undefined ? comment.recordSha256 : sha;
+  const linkUrl = input.receiptLink != null ? input.receiptLink.url(linkSha) : undefined;
   const linkMismatch = activeMandate === undefined && linkUrl !== undefined && comment.recordSha256 !== undefined && comment.recordSha256 !== sha ? (true as const) : undefined;
   return {
     receipt,

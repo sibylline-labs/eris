@@ -26,7 +26,7 @@ import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
 import { assertMandateSurfaceUnlockTarget } from "./mandate";
-import { recordGate, refuseSecretFlags, type WriteRun } from "./record";
+import { type EvidenceInput, recordGate, refuseSecretFlags, type WriteRun } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 
 /** A surface of the registry at `registry` (relative to `cwd`) and the ledger that holds its lock, or a usage refusal. */
@@ -53,7 +53,7 @@ export interface SetLockInput {
   readonly to: "locked" | "open";
   readonly reason: string;
   readonly authorized?: string | undefined;
-  /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it is context only. */
+  /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it rides as non-authoritative evidence context (omitting `receipt.authorized`). */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
   readonly registry: string;
   readonly actor: string;
@@ -86,11 +86,15 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
     );
   }
   let grant: string | undefined;
+  let authorizedContext: string | undefined;
   if (hasMandate) {
+    // Never carry `--authorized` in `receipt.authorized` beside `--mandate`: an older gateway that
+    // ignores `mandate_handle` would store an unstamped v2 receipt whose prose `authorized` field
+    // lifts the lock while the CLI reports `mandate-not-stamped`. Keep it as non-authoritative evidence.
     if (input.authorized !== undefined) {
       const trimmed = input.authorized.trim();
       if (isBlankGrant(trimmed)) return usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or omit --authorized beside --mandate.");
-      grant = trimmed;
+      authorizedContext = trimmed;
     }
   } else {
     const trimmed = input.authorized?.trim() ?? "";
@@ -142,13 +146,19 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
       );
     }
   }
+  const evidence: EvidenceInput[] = [
+    { kind: "text", content: `${input.to === "locked" ? "locked" : "lifted"} ${input.name}: ${reason}` },
+    ...(authorizedContext !== undefined
+      ? [{ kind: "text" as const, name: "authorized-context", content: `authorized context: ${authorizedContext.replace(/[\r\n\u2028\u2029]+/g, " ")}` }]
+      : []),
+  ];
   const recorded = await recordGate(run, {
     gate: SURFACE_LOCK_GATE,
     issue: ledger,
     verdict: input.to === "locked" ? "PASS" : "AMENDED",
     artifact: file,
     ...(grant !== undefined ? { authorized: grant } : {}),
-    evidence: [{ kind: "text", content: `${input.to === "locked" ? "locked" : "lifted"} ${input.name}: ${reason}` }],
+    evidence,
     actor: input.actor,
     actorInfo: input.actorInfo,
     ...(input.mandate !== undefined ? { mandate: input.mandate, mandateVerb: SURFACE_UNLOCK_VERB } : {}),

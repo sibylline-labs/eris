@@ -1096,8 +1096,8 @@ PASS receipt on that issue, `unlock` an AMENDED one (or `gate-receipt@v3` when s
 never unlocks a merge without a human signing it. `lock` is a human write (`--authorized 'Dan asked:
 <request>'`); `unlock` accepts a direct-root passkey mandate (`--mandate <handle>`, presented from a
 `session:<id>` actor, covering canonical `sr:us:mandate:surface:unlock?surface=<name>&work_ref=linear:<ledger>`;
-ambient `ERIS_MANDATE` is never read, and `--authorized` beside `--mandate` is stored as context
-only) or, before the org's prose cutover when Mandate is inactive, a human `--authorized` grant. A
+ambient `ERIS_MANDATE` is never read, and `--authorized` beside `--mandate` is stored as non-authoritative
+evidence context while omitting `receipt.authorized` so an older unstamping gateway never lifts the lock) or, before the org's prose cutover when Mandate is inactive, a human `--authorized` grant. A
 `doctrine:` grant or no grant/mandate stops with `surface-lock-unauthorized` before anything is sent.
 Locking a locked surface, or lifting an open one, records nothing (and spends no mandate use) and
 prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Under `mandate_active: true` or past the org's `prose_cutover_at` (checked against the

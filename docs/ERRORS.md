@@ -2570,8 +2570,10 @@ store answered with the hash of the unstamped `gate-receipt@v2` eris sent (or no
 the receipt without a mandate stamp: a gateway that predates Receipt v3 ignores `mandate_handle`.
 The mandate granted nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it
 `unauthorized-skip` (with `--authorized`, `check` judges it by that prose grant alone). On `record
---review-report`, `check` judges the review report without a mandate endorsement; on any other record
-or `surface unlock` it judges the receipt by its `--authorized` grant, or by none. Exit status 3.
+--review-report`, `check` judges the review report without a mandate endorsement; on `surface unlock --mandate`,
+`receipt.authorized` is omitted (any `--authorized` flag rides as non-authoritative evidence context) so an
+unstamped reply never lifts the lock; on any other record it judges the receipt by its `--authorized` grant,
+or by none. Exit status 3.
 Fix: record with `--authorized` (for skips), or re-run once the gateway stamps mandates.
 
 ### mandate-handle-malformed

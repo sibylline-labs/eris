@@ -550,6 +550,32 @@ describe("eris gate skip --mandate", () => {
     expect(JSON.parse(posts[0]!.body).comment_id).toBe(JSON.parse(posts[1]!.body).comment_id);
     expect(mandates.get(HANDLE_A)!.usesSpent).toBe(1);
   });
+
+  // admits: boundary-io: a mandate-stamped receipt must build its optional receiptLink from the store's stamped v3 record_sha256 rather than the submitted v2 hash and never trigger onMismatch; observed via receiptLink.url arguments and stderr INFO line.
+  it("builds receiptLink from the stored stamped v3 record_sha256 on gate skip --mandate instead of the submitted v2 hash", async () => {
+    const seenShas: string[] = [];
+    const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
+    const linkDefaults: GateDefaults = {
+      receiptLink: () => ({
+        url: (sha) => {
+          seenShas.push(sha);
+          return `https://viewer.example.com/receipt/${sha}`;
+        },
+        note: (url) => `, View ${url}`,
+        onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
+      }),
+    };
+    const r = await run(skipArgs(["--mandate", HANDLE_A]), {}, true, linkDefaults);
+    expect(r.rc).toBe(0);
+    const post = seen.find((s) => s.method === "POST" && s.path === "/v1/gates/receipts")!;
+    const submittedSha = sha256Hex(JSON.stringify((JSON.parse(post.body) as { receipt: unknown }).receipt));
+    const storedSha = store[ISSUE]![0]!.record_sha256;
+    expect(storedSha).not.toBe(submittedSha);
+    expect(seenShas).toEqual([storedSha]);
+    expect(r.stderr).toContain(`, View https://viewer.example.com/receipt/${storedSha}`);
+    expect(r.stderr).not.toContain(submittedSha);
+    expect(mismatches).toEqual([]);
+  });
 });
 
 function makeEndorseFinding(over: Partial<GateReviewFinding> = {}): GateReviewFinding {

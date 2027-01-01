@@ -22,7 +22,7 @@ export interface SetLockInput {
     readonly to: "locked" | "open";
     readonly reason: string;
     readonly authorized?: string | undefined;
-    /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it is context only. */
+    /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it rides as non-authoritative evidence context (omitting `receipt.authorized`). */
     readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
     readonly registry: string;
     readonly actor: string;
