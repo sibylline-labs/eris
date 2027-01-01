@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import { ErisError } from "@sibylline-labs/hera/cli";
 import { type DatedReport, type Finding, type GateActor, type GateEffectiveRemediate, type RemediateTrigger, type RemediationState, type ReviewReportLike } from "../../packages/gates-contract/src/index";
 import { type GitCtx, type VerbContext } from "../../src/cli/gateway";
-import type { GateDeps } from "./gate";
+import { type GateDeps } from "./gate";
 import type { GateDefaults } from "./index";
 import type { LaunchRound } from "./subcommands";
 export declare const CONTEXT_MAX_CHARS = 1024;
