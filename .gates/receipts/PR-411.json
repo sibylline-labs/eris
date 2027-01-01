@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-411",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-411",
+  "recorded_at": "2027-01-01T19:57:45.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-411.md",
+   "sha256": "ae8c0381f502b53b31c686e93a919b9daa10848b9f6a31a9bd70a3863cbadb7a",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE32TS27bMBCG9znFAN0kRmQ9LMlyvTLSFOgiaWA37TKkyKHNWiINkrKTrnKH9oQ5SYe1A7RF0Y0kcl7/fDN6A4tB6gCrwSku0MPL8w+4WyZlnp+dJa/Xb4HxIWwYnDNphU8l7lN/ikijZdxLdgl+w4uqBta0yLlqGoE5Fjhr2ukkK+tGFbO8rEveVNkEy2KmqrIpptVUZVUhhJxUdZ6VVSWRXQA3EphH4TB4RkKuOu49yRMbFFuUJGhxn7OX5+/0bqg0Wx1Pq0n0XuJe4wElbJBH33yq+KyeybqZCWwQlZJZ0WI+U1yiKFTLswyzSR1jPw5B2J5aHo3uFqvVaATnE3B2MNKDVaCNxB3SwwTgv9DZPTpgu25Ya+PTNQ+Y9iSf3mPSfvmX6YQt6azY/s9OSdt/2R0K6+SrhYstX+PR5BNhTXBchNQ7kYpOk8boOIcM2lhPm/Ulfff8q3VgqYs5FNBrQ6edwwQftQ/kkxprktcA0AF7DzEvcb8YE6HP6LTScQj4uOu0IAYsSU49M7Cme4Jz3rexPrDr5YfVw83i9t3i0zWDwTgaycWcBna/fL+4un64XdzQfZw3bY1Dl5AUpR9hzztNCbU14AZDRmUdgsM1iXRPENP405ps7MF8ISqMbiX172FnvY6hvINgt2j8HChKiwB1SegP6AT3mGzwEdiR6MNxednvdbkKNNrjFiYoNva4fpRMcGKkBaVnp4HdmwhsJQhrRAA3RxwJydH7qFsNnncUGuuh3oVx/G+s09+QdNteh0D7yjtr1l5L/INosMD3Vkui5wPvd+ToCXxIWse1idVsJ0lp3IIDf/Ljs5+VG1ak1wMAAA==",
+    "bytes": 983
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 17fa969d689ce8eeffd02be19fadec2fba00e036",
+    "sha256": "fd2352816c15794c0f878e37e2ade23eb84ab23bb4d4a1dea6ad315110b39def"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff, 3 rounds; 0 blocking, 0 major open; 2 minor open)",
+    "sha256": "5bd7035d8fa2a5392edaa1399dcd18a83353443aaac5f7e63ddc3d6fb6b61b94"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-411",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-411",
+  "recorded_at": "2027-01-01T19:57:45.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-411.md",
+   "sha256": "ac0b8f4a1fb55f9a998141fec27fcecc1449fc7ea62966679dc128561b4f0162",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE1WRwW7bMAyG730KArs0WdzYiu3Y3amH3YsW2Nm0RNlabMkQlWy97SH2hHuS0cm6YQcBln/y589PH+DJXCgyRocTvNDF0Tf49eMnPL9kZVHc3WXweo4WNT1Ch+c0dnDfmaB5b+iy55vE+1V5mE23Ax5RVTV0TU+Itmk0FaSobfrjIS/rxqq2KOsSmyo/UKlaW5WNOlZHm1dKa3Oo6iIvq8pQtwH0BjomHSlxJ0Fu6ShKkiGEYaL9QLPzLiszT8FLMhuJR9DBJ/qedkDWhpigG90wSrQDxHD2hjf/vAyMhEYMi6PFtm5N3bSaGpJOk6ueitaiIa1sj3lO+aFec3yhaJxOj7DdPj+9vm63cJ9DPwV9cn7YQQ4zfg0RwkL+E+AkWNexWXFd6PatwDpvpJxBT4Elx6rJQzjr5HJxCJO7kKwyL24ik/XOY3yDJYae+Fp8cpMIMJwxGpjPCZMLXiQdAzP0IY3vD/Yfx83DbQMZpK8tsnxiDVnmw+fZJeHUCdWUpbdFJmWZHkmf1r/IKRsiLcAaBfZH6SNOQl21e9VupGKJOMxrcp+kkVMUSmsnjzRNf31Yx3N/s5Wq0XEK8U0EdVR7OZAwDpRktdWed9f47xzgD4cQUU8ko6sjLMi8Urfops2Vt6Qk/3D3G0paf5LcAgAA",
+    "bytes": 732
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 17fa969d689ce8eeffd02be19fadec2fba00e036",
+    "sha256": "fd2352816c15794c0f878e37e2ade23eb84ab23bb4d4a1dea6ad315110b39def"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff, 3 rounds; 0 blocking, 0 major open; 2 minor open)",
+    "sha256": "c7c644d837b4a0884b48b01ef2bbedc3b3c8eb6e29e3b6e2d57c46c97cbb6da3"
+   }
+  ]
+ }
+]
