@@ -9,7 +9,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { appendReceipt, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings, sha256Hex } from "eris/gates-contract";
+import { checkGates } from "../plugins/gate/check";
 import { getOnlyFetch, issueKeyFrom, type KeySource, parseProfileLines, profileStrictlyHigher, resolveCiProfile } from "../plugins/gate/ci";
 import { getOnlyEndpoint } from "../plugins/gate/ci-verb";
 import { resolveTargetHead } from "../plugins/gate/artifact";
@@ -22,6 +24,7 @@ import type { ChangeDoor, ChangeImpact, GateDefaults } from "../plugins/gate/ind
 import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/monotone";
 import { validateSurfacesYaml } from "../plugins/gate/registry";
 import { crossedSurfaces } from "../plugins/gate/slice";
+import { storeEndpoint } from "../plugins/gate/store";
 import { discoverPathsSurfaces } from "../plugins/gate/surfaces";
 import { CliExit } from "../src/cli/ts-verb";
 
@@ -58,6 +61,7 @@ let home: string;
 let gh: FakeGh;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
+let copies: Record<string, { sha256: string; encoding: "gzip+base64"; content: string; bytes: number }>;
 let seen: { method: string; path: string; search: string }[];
 let clock: number;
 let settings: GatesSettings;
@@ -83,6 +87,13 @@ async function route(method: string, url: URL): Promise<Response> {
   if (method === "GET" && url.pathname === "/v1/gates/receipts") {
     const issue = url.searchParams.get("issue") ?? "";
     return Response.json({ issue, receipts: store[issue] ?? [], invalid: 0, contract_version: "gates-contract/v1" });
+  }
+  if (method === "GET" && url.pathname.startsWith("/v1/gates/artifacts/")) {
+    const digest = url.pathname.slice("/v1/gates/artifacts/".length);
+    const copy = copies[digest];
+    return copy === undefined
+      ? Response.json({ status: 404, code: "artifact_not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } })
+      : Response.json({ ...copy, contract_version: "gates-contract/v1.2" });
   }
   if (method === "GET" && url.pathname === "/v1/asks") {
     const issue = url.searchParams.get("issue");
@@ -116,6 +127,7 @@ beforeEach(() => {
   mkdirSync(join(home, ".eris"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: LOGIN }), { mode: 0o600 });
   store = {};
+  copies = {};
   seen = [];
   clock = 0;
   settings = ci();
@@ -301,22 +313,32 @@ describe("issueKeyFrom", () => {
 });
 
 describe("parseProfileLines & resolveCiProfile", () => {
-  // admits: algorithmic: regex and strictness ordering decide whether understand-scope escalates gate ci; a misparsed bullet/bold/annotation drops an escalation or misreads prose as a profile.
-  it("parses profile: lines across bullets, backticks, bold, case and trailing reasons, and ignores non-matching lines", () => {
-    /** When parseProfileLines drops formatted profile lines or matches prose containing 'profile:', gate ci either misses an escalation or escalates spuriously: observed on the extracted token list. */
+  // admits: algorithmic: regex and strictness ordering decide whether understand-scope escalates gate ci; a misparsed bullet/bold/italic/annotation drops an escalation or misreads prose as a profile.
+  it("parses profile: lines across bullets, backticks, bold, italic, case and trailing reasons, and ignores non-matching lines", () => {
+    /** When parseProfileLines drops formatted profile lines (including bold/italic values) or matches prose containing 'profile:', gate ci either misses an escalation or escalates spuriously: observed on the extracted token list. */
     expect(
       parseProfileLines([
         "profile: deep",
         "Profile: Deep — trigger: one-way-door",
         "**profile:** deep (U2)",
         "**profile**: custom-strict, extra",
+        "profile: **deep**",
+        "**profile: deep**",
+        "**profile:** **deep** (U2)",
+        "profile: *deep*",
+        "*profile:* *deep*",
+        "profile: _deep_",
         "profile: spine",
         "profile:",
+        "profile: **",
         "profile: <name>",
+        "profile: **<name>**",
+        "profile: deep*bad",
+        "profile: deep_bad",
         "we discussed profile: deep",
         "my-profile: deep",
       ]),
-    ).toEqual(["deep", "deep", "deep", "custom-strict", "spine"]);
+    ).toEqual(["deep", "deep", "deep", "custom-strict", "deep", "deep", "deep", "deep", "deep", "deep", "spine"]);
   });
 
   // admits: algorithmic: custom profile escalation must only allow strict supersets of profile_default (with duplicate-safe set comparison) while refusing subsets, unrelated close profiles, and unknown names.
@@ -335,6 +357,17 @@ describe("parseProfileLines & resolveCiProfile", () => {
     expect(profileStrictlyHigher("terminus", "ci", profiles)).toBe(false);
     expect(profileStrictlyHigher("unknown", "ci", profiles)).toBe(false);
 
+    // Effective gate mode (profile_gates) prevents a raw gate superset from lowering a raised gate.
+    const raisedProfiles = {
+      ci: { require: ["plan-review", "sdk-check"], forbid: [] },
+      "ci-extra": { require: ["plan-review", "sdk-check", "docs-and-skills"], forbid: [] },
+      "ci-same": { require: ["plan-review", "sdk-check"], forbid: [] },
+    };
+    const raisedPolicy = { gates: { "sdk-check": "off" as const }, profile_gates: { ci: { "sdk-check": "on" as const } } };
+    expect(profileStrictlyHigher("ci-extra", "ci", raisedProfiles, raisedPolicy)).toBe(false);
+    expect(profileStrictlyHigher("ci-extra", "ci", raisedProfiles, { ...raisedPolicy, profile_gates: { ci: { "sdk-check": "on" }, "ci-extra": { "sdk-check": "on" } } })).toBe(true);
+    expect(profileStrictlyHigher("ci-same", "ci", raisedProfiles, { gates: { "sdk-check": "off" }, profile_gates: { "ci-same": { "sdk-check": "on" } } })).toBe(true);
+
     // Inline `profile: spine` takes precedence over prose in the artifact so an example bullet in a scope note does not spuriously escalate.
     const scope = bound("understand-scope", "a".repeat(40), "ABC-1", { evidence: [text("profile: spine")] }) as unknown as Parameters<typeof resolveCiProfile>[0]["receipts"][number];
     const bytes = new Map([[scope, new TextEncoder().encode("- profile: deep\n")]]);
@@ -346,9 +379,9 @@ describe("parseProfileLines & resolveCiProfile", () => {
         receipts: [scope],
         artifactBytes: bytes,
       }),
-    ).toEqual({ name: "spine", source: "default" });
+    ).toEqual({ name: "spine", source: "default", profiles: ["spine"], require: ["plan-review"], forbid: [] });
 
-    // A SKIPPED understand-scope receipt never escalates.
+    // A SKIPPED understand-scope receipt never escalates via its profile: text.
     const skipped = bound("understand-scope", "a".repeat(40), "ABC-1", { verdict: "SKIPPED", evidence: [text("profile: deep")] }) as unknown as Parameters<typeof resolveCiProfile>[0]["receipts"][number];
     expect(
       resolveCiProfile({
@@ -357,7 +390,31 @@ describe("parseProfileLines & resolveCiProfile", () => {
         profiles: { spine: { require: ["plan-review"], forbid: [] }, deep: { require: ["plan-review", "sdk-check"], forbid: [] } },
         receipts: [skipped],
       }),
-    ).toEqual({ name: "spine", source: "default" });
+    ).toEqual({ name: "spine", source: "default", profiles: ["spine"], require: ["plan-review"], forbid: [] });
+
+    // Direct resolveCiProfile fails closed on tampered inline text and unverifiable artifact bytes (null).
+    const tampered = bound("understand-scope", "a".repeat(40), "ABC-1", {
+      evidence: [{ kind: "text", content: "profile: spine", sha256: sha256Hex("profile: deep") }],
+    }) as unknown as Parameters<typeof resolveCiProfile>[0]["receipts"][number];
+    expect(() =>
+      resolveCiProfile({
+        issue: "ABC-1",
+        policy: { profile_default: "spine" },
+        profiles: { spine: { require: ["plan-review"], forbid: [] }, deep: { require: ["plan-review", "sdk-check"], forbid: [] } },
+        receipts: [tampered],
+      }),
+    ).toThrow(GateFailure);
+
+    const noInline = bound("understand-scope", "a".repeat(40), "ABC-1") as unknown as Parameters<typeof resolveCiProfile>[0]["receipts"][number];
+    expect(() =>
+      resolveCiProfile({
+        issue: "ABC-1",
+        policy: { profile_default: "spine" },
+        profiles: { spine: { require: ["plan-review"], forbid: [] }, deep: { require: ["plan-review", "sdk-check"], forbid: [] } },
+        receipts: [noInline],
+        artifactBytes: new Map([[noInline, null]]),
+      }),
+    ).toThrow(GateFailure);
   });
 });
 
@@ -795,6 +852,321 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(closeIgnored.code).toBe(0);
     expect(closeIgnored.out).toContain("understand-scope\tpass\tPASS\nplan-review\tpass\tPASS\n@ci\tprofile\tpass\n");
     expect(closeIgnored.out).not.toContain("close-ledger\t");
+  });
+
+  // admits: integration: understand-scope file artifacts stored in the gateway must escalate gate ci via GET /v1/gates/artifacts/<sha256>, and unverifiable earlier understand-scope artifacts or tampered inline text evidence must fail closed instead of dropping to spine; observed on stdout rows, exit code, slug, and GET-only traffic.
+  it("reads stored gateway artifact copies for understand-scope and fails closed on unverifiable artifacts or tampered inline text evidence", async () => {
+    /** When ci-verb skips gateway artifactCopy, drops unverifiable understand-scope artifacts, or trusts tampered inline text digests, an issue that recorded profile: deep passes on spine: observed on stdout rows, exit code, error slug, and GET-only requests. */
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["Spine default."],
+          policy: { profile_default: "spine", signoff: { "one-way": "human", "two-way": "self" } },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "plan-review"],
+        deep: ["understand-scope", "plan-review", "sdk-check"],
+      },
+      loops: {},
+    };
+    const { d, head, base } = shop((x) => write(x, "src/other.ts", "y\n"));
+
+    // 1. Artifact stored only on GET /v1/gates/artifacts/<sha256> (absent from disk and receipt copy) escalates to deep.
+    const deepScopeText = "# Scope\n\n- profile: deep\n";
+    const deepScopeSha = sha256Hex(deepScopeText);
+    const deepScopeBytes = Buffer.from(deepScopeText, "utf8");
+    copies[deepScopeSha] = {
+      sha256: deepScopeSha,
+      encoding: "gzip+base64",
+      content: gzipSync(deepScopeBytes).toString("base64"),
+      bytes: deepScopeBytes.byteLength,
+    };
+    put("ABC-1", {
+      ...bound("understand-scope", "", "ABC-1"),
+      artifact: { _tag: "file", path: "/nonexistent/scope-stored.md", sha256: deepScopeSha },
+    });
+    put("ABC-1", bound("plan-review", head));
+    seen = [];
+    const fromStored = await gateCi(d, event(head, base));
+    expect(fromStored.code).toBe(3);
+    expect(fromStored.out).toContain("sdk-check\tmissing\t-\n@ci\tprofile\tfail\n");
+    expect(seen.some((s) => s.method === "GET" && s.path === `/v1/gates/artifacts/${deepScopeSha}`)).toBe(true);
+    expect([...new Set(seen.map((s) => s.method))]).toEqual(["GET"]);
+
+    // 2. Earlier unverifiable understand-scope artifact (not in copy, store, or disk) fails closed even when followed by a clean spine receipt.
+    store = {};
+    copies = {};
+    put("ABC-1", {
+      ...bound("understand-scope", "", "ABC-1"),
+      artifact: { _tag: "file", path: "/nonexistent/scope-missing.md", sha256: sha256Hex("lost scope\n") },
+    });
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: spine")] }));
+    put("ABC-1", bound("plan-review", head));
+    const unverifiable = await gateCi(d, event(head, base));
+    expect(unverifiable.code).toBe(3);
+    expect(unverifiable.out).toContain("@ci\tprofile\tfail\n");
+    expect(unverifiable.err).toContain("slug: gate-check-failed");
+
+    // 3. Earlier tampered inline text digest shadowing a verified deep artifact copy fails closed even when superseded by a later clean spine receipt.
+    store = {};
+    put("ABC-1", {
+      ...bound("understand-scope", "", "ABC-1", {
+        evidence: [{ kind: "text", content: "profile: spine", sha256: sha256Hex("profile: deep") }],
+      }),
+      artifact: {
+        _tag: "file",
+        path: "/nonexistent/scope-tampered.md",
+        sha256: deepScopeSha,
+        copy: { encoding: "gzip+base64", content: gzipSync(deepScopeBytes).toString("base64"), bytes: deepScopeBytes.byteLength },
+      },
+    });
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: spine")] }));
+    put("ABC-1", bound("plan-review", head));
+    const tamperedSuperseded = await gateCi(d, event(head, base));
+    expect(tamperedSuperseded.code).toBe(3);
+    expect(tamperedSuperseded.out).toContain("@ci\tprofile\tfail\n");
+    expect(tamperedSuperseded.err).toContain("slug: gate-check-failed");
+
+    // 4. Single tampered inline text digest fails closed even when the default profile omits understand-scope.
+    bundle = { ...bundle, profiles: { spine: ["plan-review"], deep: ["plan-review", "sdk-check"] } };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", {
+      evidence: [{ kind: "text", content: "profile: spine", sha256: sha256Hex("profile: deep") }],
+    }));
+    put("ABC-1", bound("plan-review", head));
+    const tamperedOmitted = await gateCi(d, event(head, base));
+    expect(tamperedOmitted.code).toBe(3);
+    expect(tamperedOmitted.out).toContain("@ci\tprofile\tfail\n");
+    expect(tamperedOmitted.err).toContain("slug: gate-check-failed");
+  });
+
+  // admits: integration: profile escalation must remain monotonic across incomparable custom profiles + escalate_on, preserve profile_gates raises on profile_default, fail closed when escalate_on requires an absent deep profile, and fold effective user_impact across all classed receipts on the issue.
+  it("enforces monotonic effective gates across custom profiles, profile_gates, missing deep, and issue-wide user_impact receipts", async () => {
+    /** When profile resolution lets a custom profile block escalate_on->deep, drops profile_gates raises, skips missing deep under custom profile_default, or ignores U2/U3 on non-understand-scope or SKIPPED receipts, gate ci exits 0 without required gates: observed on stdout rows, exit code, and slug. */
+    const { d, head, base } = shop(
+      (x) => write(x, "src/other.ts", "y\n"),
+      (x) => write(x, "eris.yaml", "service: shop\n"),
+    );
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["Spine default, escalate on U2/U3."],
+          policy: {
+            profile_default: "spine",
+            escalate_on: ["U2", "U3"],
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "plan-review"],
+        "spine-docs": ["understand-scope", "plan-review", "docs-and-skills"],
+        deep: ["understand-scope", "plan-review", "define-future", "sdk-check"],
+      },
+      loops: {},
+    };
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { user_impact: "U2", evidence: [text("profile: spine-docs")] }));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("docs-and-skills", head));
+    const joinedMissingDeep = await gateCi(d, event(head, base));
+    expect(joinedMissingDeep.code).toBe(3);
+    expect(joinedMissingDeep.out).toContain("define-future\tmissing\t-\n");
+    expect(joinedMissingDeep.out).toContain("sdk-check\tmissing\t-\n");
+    expect(joinedMissingDeep.out).toContain("@ci\tprofile\tfail\n");
+
+    // Passing deep's gates without docs-and-skills still fails because spine-docs was also joined.
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { user_impact: "U2", evidence: [text("profile: spine-docs")] }));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("define-future", head));
+    put("ABC-1", bound("sdk-check", head));
+    const joinedMissingDocs = await gateCi(d, event(head, base));
+    expect(joinedMissingDocs.code).toBe(3);
+    expect(joinedMissingDocs.out).toContain("docs-and-skills\tmissing\t-\n");
+    expect(joinedMissingDocs.out).toContain("@ci\tprofile\tfail\n");
+
+    // 2. profile_gates raise on profile_default (`ci`) cannot be lowered by switching to a custom superset (`ci-extra`) lacking that raise.
+    bundle = {
+      active: "ci",
+      postures: {
+        ci: {
+          name: "CI",
+          bullets: ["ci raises sdk-check."],
+          policy: {
+            profile_default: "ci",
+            gates: { "sdk-check": "off" },
+            profile_gates: { ci: { "sdk-check": "on" } },
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        ci: ["plan-review", "sdk-check"],
+        "ci-extra": ["plan-review", "sdk-check", "docs-and-skills"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: ci-extra")] }));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("docs-and-skills", head));
+    const keepsRaise = await gateCi(d, event(head, base));
+    expect(keepsRaise.code).toBe(3);
+    expect(keepsRaise.out).toContain("sdk-check\tmissing\t-\n@ci\tprofile\tfail\n");
+
+    // Escalating spine -> deep also keeps any profile_gates raise configured on spine.
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["spine raises plan-review; deep raises sdk-check."],
+          policy: {
+            profile_default: "spine",
+            gates: { "plan-review": "off", "sdk-check": "off" },
+            profile_gates: { spine: { "plan-review": "on" }, deep: { "sdk-check": "on" } },
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "plan-review"],
+        deep: ["understand-scope", "plan-review", "sdk-check"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: deep")] }));
+    put("ABC-1", bound("sdk-check", head));
+    const keepsSpineRaise = await gateCi(d, event(head, base));
+    expect(keepsSpineRaise.code).toBe(3);
+    expect(keepsSpineRaise.out).toContain("plan-review\tmissing\t-\n");
+    expect(keepsSpineRaise.out).toContain("@ci\tprofile\tfail\n");
+
+    // 3. Under custom profile_default (`ci`), escalate_on matching U2 when `deep` is omitted fails closed with gate-profile-unknown.
+    bundle = {
+      active: "ci",
+      postures: {
+        ci: {
+          name: "CI",
+          bullets: ["Escalates on U2/U3."],
+          policy: {
+            profile_default: "ci",
+            escalate_on: ["U2", "U3"],
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        ci: ["plan-review"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { user_impact: "U2", evidence: [text("profile: ci")] }));
+    put("ABC-1", bound("plan-review", head));
+    const missingDeep = await gateCi(d, event(head, base));
+    expect(missingDeep.code).toBe(2);
+    expect(missingDeep.out).toContain("@ci\tprofile\tfail\n");
+    expect(missingDeep.err).toContain("slug: gate-profile-unknown");
+
+    // 4. effectiveClass folds across all classed receipts on the issue (final-gates raising to U2, or SKIPPED understand-scope carrying U2).
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["Escalates on U2/U3."],
+          policy: {
+            profile_default: "spine",
+            escalate_on: ["U2", "U3"],
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "plan-review", "final-gates"],
+        deep: ["understand-scope", "plan-review", "sdk-check", "final-gates"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { user_impact: "U1", evidence: [text("profile: spine")] }));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("final-gates", head, "ABC-1", { user_impact: "U2" }));
+    const raisedOnFinal = await gateCi(d, event(head, base));
+    expect(raisedOnFinal.code).toBe(3);
+    expect(raisedOnFinal.out).toContain("sdk-check\tmissing\t-\n");
+    expect(raisedOnFinal.out).toContain("@ci\tprofile\tfail\n");
+
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { verdict: "SKIPPED", authorized: "Pat asked: skip scope", reason: "scoped elsewhere", user_impact: "U2" }));
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", bound("final-gates", head));
+    const raisedOnSkipped = await gateCi(d, event(head, base));
+    expect(raisedOnSkipped.code).toBe(3);
+    expect(raisedOnSkipped.out).toContain("sdk-check\tmissing\t-\n");
+    expect(raisedOnSkipped.out).toContain("@ci\tprofile\tfail\n");
+  });
+
+  // admits: unit: checkGates must ignore a pre-fetched input.listing whenever input.expect is non-empty so caller-supplied stale listings cannot hide expected comment ids; observed on GET /v1/gates/receipts traffic and pass verdict.
+  it("re-reads receipts in checkGates when input.expect is non-empty alongside a pre-fetched input.listing", async () => {
+    /** When checkGates reuses a stale input.listing despite a non-empty input.expect, newly recorded receipts are missed and the check fails: observed on stdout rows and request count. */
+    const { d, head } = shop((x) => write(x, "src/other.ts", "y\n"));
+    const ep = await storeEndpoint({ home, env: { HOME: home, PATH: process.env.PATH ?? "" }, cwd: d });
+    const g = liveGit({ HOME: home, PATH: process.env.PATH ?? "" });
+    const freshRow = { comment_id: "c-fresh", created_at: at(), marker_version: "v2" as const, payload: bound("plan-review", head) };
+    store["ABC-1"] = [freshRow];
+    const staleListing = { receipts: [], invalid: 0 };
+
+    seen = [];
+    const out: string[] = [];
+    await checkGates({
+      ep,
+      issue: "ABC-1",
+      gates: ["plan-review"],
+      listing: staleListing,
+      expect: ["c-fresh"],
+      expectDelaysMs: [0],
+      cwd: d,
+      g,
+      out: (l) => void out.push(l),
+      warn: () => {},
+      sleep: async () => {},
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      readOnly: true,
+      now: NOW,
+    });
+    expect(seen.filter((s) => s.path === "/v1/gates/receipts").length).toBe(1);
+    expect(out).toContain("plan-review\tpass\tPASS");
+
+    // When input.expect is empty/absent, input.listing is reused without an extra GET.
+    seen = [];
+    const outReuse: string[] = [];
+    await checkGates({
+      ep,
+      issue: "ABC-1",
+      gates: ["plan-review"],
+      listing: { receipts: [{ id: freshRow.comment_id, createdAt: freshRow.created_at, version: freshRow.marker_version, payload: freshRow.payload }], invalid: 0 },
+      expect: [],
+      cwd: d,
+      g,
+      out: (l) => void outReuse.push(l),
+      warn: () => {},
+      sleep: async () => {},
+      readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      writeRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      readOnly: true,
+      now: NOW,
+    });
+    expect(seen.filter((s) => s.path === "/v1/gates/receipts").length).toBe(0);
+    expect(outReuse).toContain("plan-review\tpass\tPASS");
   });
 
   // admits: integration: once a stack's parent is squash-merged and deleted, only the event's head ref tells the child from the branch whose final-gates it would pass on; seen on the profile leg.

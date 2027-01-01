@@ -72,7 +72,9 @@ import {
   GATE_RECEIPT_SCHEMA_V3,
   type GateArtifact,
   type GateArtifactCopy,
+  type GateDoctrinePolicy,
   type GateEvidence,
+  type GateModeSource,
   type GateReceipt,
   type GateReviewEffort,
   type GateReviewFinding,
@@ -92,6 +94,7 @@ import {
   isGateReviewReportEvidence,
   isHumanGrant,
   isValidTargetRepo,
+  joinGateMode,
   type ListedReceipt,
   listAsks,
   listReceipts,
@@ -192,6 +195,8 @@ export interface CheckInput {
   readonly applyModes?: boolean | undefined;
   /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
   readonly profile?: string | undefined;
+  /** Contributing profiles whose `profile_gates` raises join monotonically with `profile` (used by `gate ci` on escalated/joined profiles). */
+  readonly profiles?: ReadonlyArray<string> | undefined;
   /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
   readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
   readonly readOnly?: true | undefined;
@@ -1100,6 +1105,36 @@ function skippedByDoctrine({ receipt: r, version }: Latest): boolean {
   return r.authorized === undefined ? version === "v1" : doctrineShaped(r.authorized);
 }
 
+/** Monotonic lattice join of `modeSource(policy, gate, p)` across all contributing `profiles`, tracking which profile(s) raised it. */
+function effectiveModeSource(
+  policy: GateDoctrinePolicy | null | undefined,
+  gate: string,
+  profiles: ReadonlyArray<string>,
+): (GateModeSource & { readonly profile?: string | undefined }) | undefined {
+  if (profiles.length === 0) return modeSource(policy, gate);
+  if (profiles.length === 1) {
+    const s = modeSource(policy, gate, profiles[0]);
+    return s === undefined ? undefined : { ...s, profile: profiles[0] };
+  }
+  let best: (GateModeSource & { readonly profile?: string | undefined }) | undefined = modeSource(policy, gate);
+  for (const p of profiles) {
+    const s = modeSource(policy, gate, p);
+    if (s === undefined) continue;
+    if (best === undefined) {
+      best = { ...s, profile: p };
+      continue;
+    }
+    const mode = joinGateMode(best.mode, s.mode);
+    if (mode !== best.mode) {
+      const raised = s.raised === true || best.raised === true ? (true as const) : undefined;
+      const key = s.mode === mode ? s.key : best.key;
+      const profile = s.mode === mode ? p : best.profile === undefined ? p : `${best.profile}+${p}`;
+      best = { key, mode, ...(raised !== undefined ? { raised } : {}), profile };
+    }
+  }
+  return best;
+}
+
 /** Judge every named gate, print one row each and the derived rows, and stop with `gate-check-failed` unless all pass. */
 export async function checkGates(input: CheckInput): Promise<void> {
   validateTarget(input.gates, input.issue);
@@ -1221,8 +1256,9 @@ export async function checkGates(input: CheckInput): Promise<void> {
   const owedHold = omitted ? await holdOf(PLAN_REVIEW) : null;
   const gates = owedHold?.kind === "crossed" || owedHold?.kind === "ambiguous" ? [...input.gates, PLAN_REVIEW] : input.gates;
   if (owedHold?.kind === "unread") input.warn(`WARN ${PLAN_REVIEW}: whether this profile owes it is not checked: ${owedHold.why}`);
+  const activeProfiles = input.profiles !== undefined && input.profiles.length > 0 ? input.profiles : input.profile !== undefined ? [input.profile] : [];
   for (const gate of gates) {
-    const source = modeSource(posture?.policy, gate, input.profile);
+    const source = effectiveModeSource(posture?.policy, gate, activeProfiles);
     const mode = source?.mode ?? "on";
     if (mode === "once-at-end" && gate !== FINAL_GATES && !finalChecked) {
       input.out(`${gate}\tdeferred\t-${idCol(undefined)}`);
@@ -1238,7 +1274,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
       else if (s.status === "missing") s = { ...s, why: off };
     }
     if (hold === null && posture !== undefined && source?.raised === true && l !== undefined && s.status === "skipped" && skippedByDoctrine(l)) {
-      s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
+      s = { status: "doctrine-stale", why: `doctrine:${posture.slug} does not skip ${gate} on the ${source.profile ?? input.profile} profile: it sets ${source.key}: ${mode}; run the gate and record it` };
     }
     if (mode === "off" && hold === null && !(gate === PARITY && parityOwed) && posture !== undefined && input.doctrine !== undefined && (s.status === "missing" || s.status === "doctrine-stale")) {
       const key = source?.key ?? `gates.${gate}`;

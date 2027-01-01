@@ -98,6 +98,8 @@ export interface CheckInput {
     readonly applyModes?: boolean | undefined;
     /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
     readonly profile?: string | undefined;
+    /** Contributing profiles whose `profile_gates` raises join monotonically with `profile` (used by `gate ci` on escalated/joined profiles). */
+    readonly profiles?: ReadonlyArray<string> | undefined;
     /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
     readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;

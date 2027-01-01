@@ -16,11 +16,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve } from "node:path";
-import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, invalidDoctrine, parseTimestampNs, type RetryOpts, sha256Hex } from "eris/gates-contract";
+import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, invalidDoctrine, parseTimestampNs, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { resolveArtifact } from "./artifact";
-import { checkGates, grandfatheredRow, readListing, verifiedCopy } from "./check";
-import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, parseProfileLines, postureFromBundle, type PullRequestEvent, resolveCiProfile, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
+import { checkGates, grandfatheredRow, readListing, recordedBytes } from "./check";
+import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, parseProfileLines, postureFromBundle, type PullRequestEvent, resolveCiProfile, untrackedSurface, verifiedScopeTexts, type WriteRefusal, writeRefused } from "./ci";
 import { assertValidListing, GateFailure, stop, unwrap } from "./failure";
 import { forkOf, type Git, liveGit, memoReads, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
@@ -74,10 +73,12 @@ checkout's declarations owe, and fails when they cannot be read.
 
   A PR with an issue key (head ref '<you>/abc-123-...', else the title) runs:
     profile   the escalated profile recorded by the issue's understand-scope
-              receipt (or triggered by escalate_on), falling back to the hosted
-              posture's profile_default (default spine) when none or lower,
-              checked as 'gate check --profile --dry-run' does: a gate the
-              posture sets off reads skipped (when settings.ci.check_profile_in_ci is on)
+              receipt (or triggered by the issue's effective user_impact
+              matching escalate_on), joined monotonically with the hosted
+              posture's profile_default (default spine) so neither gates nor
+              profile_gates raises drop, checked as 'gate check --profile --dry-run'
+              does: a gate the posture sets off reads skipped (when
+              settings.ci.check_profile_in_ci is on)
     monotone  the registry, its vocabularies and review skills, and every JSON
               file the root eris.yaml lists under ratchets:, at the merge-base
               against the head; a wider row passes only when the issue's
@@ -295,20 +296,16 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         .sort((a, b) => (a.d.atNs < b.d.atNs ? -1 : a.d.atNs > b.d.atNs ? 1 : a.idx - b.idx));
       const orderedReceipts: GateReceipt[] = [];
       const receiptAt = new Map<GateReceipt, string>();
-      const artifactBytes = new Map<GateReceipt, Uint8Array>();
+      const artifactBytes = new Map<GateReceipt, Uint8Array | null>();
       for (const { d } of ordered) {
         const r = d.receipt;
         orderedReceipts.push(r);
         receiptAt.set(r, d.at);
         if (r.gate !== "understand-scope" || r.verdict === "SKIPPED") continue;
-        const inlineTexts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+        const inlineTexts = verifiedScopeTexts(r, route.key);
         if (parseProfileLines(evidenceLines(inlineTexts)).length > 0) continue;
-        let bytes: Uint8Array | null = r.artifact.copy !== undefined ? verifiedCopy(r.artifact.copy, r.artifact.sha256) : null;
-        if (bytes === null) {
-          const found = await resolveArtifact(g, cwd, r.artifact, route.key);
-          if (found?.kind === "bytes" && sha256Hex(found.bytes) === r.artifact.sha256) bytes = found.bytes;
-        }
-        if (bytes !== null) artifactBytes.set(r, bytes);
+        const bytes = await recordedBytes(ep, g, cwd, route.key, r.artifact, readRetry);
+        artifactBytes.set(r, bytes);
       }
       const resolved = resolveCiProfile({
         issue: route.key,
@@ -320,18 +317,16 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         proseCutoverAt: listing.proseCutoverAt,
         requireMandate: listing.mandateActive === true,
       });
-      const name = resolved.name;
-      const chosen = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
-      if (chosen === undefined) {
+      if (resolved.missing !== undefined) {
         const origin =
-          resolved.source === "default"
+          resolved.missing.source === "default"
             ? "the hosted posture's profile_default"
-            : resolved.source === "understand-scope"
+            : resolved.missing.source === "understand-scope"
               ? "the issue's understand-scope profile"
               : "the hosted posture's escalated profile";
         return stop({
           slug: "gate-profile-unknown",
-          what: `${origin} ${name}: no such profile in the org's policy`,
+          what: `${origin} ${resolved.missing.name}: no such profile in the org's policy`,
           fix: `Name one of: ${Object.keys(profiles).sort().join(", ") || "(none)"}.`,
           docs: "docs/ERRORS.md#gate-profile-unknown",
           exit: 2,
@@ -340,8 +335,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
       return checkGates({
         ep,
         issue: route.key,
-        gates: chosen.require,
-        forbid: chosen.forbid,
+        gates: resolved.require,
+        forbid: resolved.forbid,
         listing,
         cwd,
         g,
@@ -352,7 +347,8 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         writeRetry: readRetry,
         doctrine,
         applyModes: true,
-        profile: name,
+        profile: resolved.name,
+        profiles: resolved.profiles,
         readOnly: true,
         ...(defaults.reviews !== undefined ? { reviews: defaults.reviews } : {}),
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),

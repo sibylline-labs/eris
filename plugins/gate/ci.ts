@@ -21,16 +21,20 @@ import {
   type DoctrineRead,
   type GateDoctrinePolicy,
   type GateEscalation,
+  gateMode,
+  type GateMode,
   type GateProfile,
   type GateReceipt,
   type GatesCiSettings,
   type GatesOrgBundle,
+  joinGateMode,
   readDoctrine,
   renderBundle,
   ROUTING_PROFILES,
   type RoutingProfile,
+  sha256Hex,
 } from "eris/gates-contract";
-import { block, precondition } from "./failure";
+import { block, precondition, stop } from "./failure";
 import { effectiveClass } from "./floor";
 import { evidenceLines } from "./shape";
 
@@ -143,29 +147,60 @@ export function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead {
 }
 
 const SCOPE_GATE = "understand-scope";
-const PROFILE_LINE = /^\*{0,2}profile\*{0,2}:\s*\*{0,2}\s*(.+)$/i;
+const PROFILE_LINE = /^[*_]{0,3}profile[*_]{0,3}:\s*(.+)$/i;
 const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased). */
+/** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased, stripping surrounding Markdown emphasis). */
 export function parseProfileLines(lines: ReadonlyArray<string>): string[] {
   const names: string[] = [];
   for (const line of lines) {
     const m = PROFILE_LINE.exec(line);
     if (m === null) continue;
-    const tok = m[1]!.trim().split(/[\s(:,;).—–]+/)[0]?.toLowerCase() ?? "";
+    const raw = m[1]!.replace(/^[\s*_]+/, "");
+    const tok = (raw.split(/[\s(:,;).—–]+/)[0] ?? "").replace(/[*_]+$/, "").toLowerCase();
     if (KEBAB_NAME.test(tok)) names.push(tok);
   }
   return names;
 }
 
+/** Verified inline text evidence on a non-SKIPPED `understand-scope` receipt; fails closed (`gate-check-failed`) if any text item does not match its recorded sha256 digest. */
+export function verifiedScopeTexts(r: GateReceipt, issue: string): string[] {
+  const texts: string[] = [];
+  for (const [i, e] of r.evidence.entries()) {
+    if (e.kind !== "text") continue;
+    if (sha256Hex(e.content) !== e.sha256) {
+      stop(
+        block(
+          "gate-check-failed",
+          `${SCOPE_GATE} receipt on ${issue} has evidence[${i}] (text) that does not match its sha256`,
+          `Inspect the ${SCOPE_GATE} receipt on ${issue}; tampered receipt evidence cannot establish the work profile.`,
+          3,
+        ),
+      );
+    }
+    texts.push(e.content);
+  }
+  return texts;
+}
+
+const modeCovers = (a: GateMode, b: GateMode): boolean => joinGateMode(a, b) === a;
+
 /**
  * Whether `candidate` is strictly stricter than `base`:
  * - when both are built-in routing work profiles (`ROUTING_PROFILES`: `spine` < `deep`), by rank;
- * - otherwise, when both exist in `profiles`, when `candidate` requires every gate `base` requires,
- *   forbids every gate `base` forbids, and strictly adds at least one required or forbidden gate.
- * Close profiles (e.g. `terminus`) and unknown custom names therefore never replace a work profile.
+ * - otherwise, when both exist in `profiles`, when `candidate` requires every gate `base` requires
+ *   at an effective mode (including `policy.profile_gates`) at least as strict as `base`'s, forbids
+ *   every gate `base` forbids, and strictly adds at least one required/forbidden gate or stricter
+ *   effective gate mode.
+ * Close profiles (e.g. `terminus`), custom profiles that lower a `profile_gates` raise on `base`,
+ * and unknown custom names therefore never replace a work profile.
  */
-export function profileStrictlyHigher(candidate: string, base: string, profiles: Readonly<Record<string, GateProfile>>): boolean {
+export function profileStrictlyHigher(
+  candidate: string,
+  base: string,
+  profiles: Readonly<Record<string, GateProfile>>,
+  policy?: GateDoctrinePolicy | null | undefined,
+): boolean {
   if (candidate === base) return false;
   const candIdx = ROUTING_PROFILES.indexOf(candidate as RoutingProfile);
   const baseIdx = ROUTING_PROFILES.indexOf(base as RoutingProfile);
@@ -177,9 +212,16 @@ export function profileStrictlyHigher(candidate: string, base: string, profiles:
   const baseReq = new Set(baseP.require);
   const candForbid = new Set(candP.forbid);
   const baseForbid = new Set(baseP.forbid);
-  const coversReq = [...baseReq].every((g) => candReq.has(g));
+  let modeStricter = false;
+  for (const g of baseReq) {
+    if (!candReq.has(g)) return false;
+    const candMode = gateMode(policy, g, candidate);
+    const baseMode = gateMode(policy, g, base);
+    if (!modeCovers(candMode, baseMode)) return false;
+    if (candMode !== baseMode) modeStricter = true;
+  }
   const coversForbid = [...baseForbid].every((g) => candForbid.has(g));
-  return coversReq && coversForbid && (candReq.size > baseReq.size || candForbid.size > baseForbid.size);
+  return coversForbid && (candReq.size > baseReq.size || candForbid.size > baseForbid.size || modeStricter);
 }
 
 export interface CiProfileInput {
@@ -189,8 +231,8 @@ export interface CiProfileInput {
   /** Issue receipts ordered oldest-first by server `created_at` (tie-broken by listing order). */
   readonly receipts: ReadonlyArray<GateReceipt>;
   readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
-  /** Optional verified artifact bytes per `understand-scope` receipt, read only when its inline text evidence carries no `profile:` line. */
-  readonly artifactBytes?: ReadonlyMap<GateReceipt, Uint8Array> | undefined;
+  /** Optional verified artifact bytes per `understand-scope` receipt, read only when its inline text evidence carries no `profile:` line (`null` records an unverifiable artifact and fails closed). */
+  readonly artifactBytes?: ReadonlyMap<GateReceipt, Uint8Array | null> | undefined;
   readonly proseCutoverAt?: string | undefined;
   readonly requireMandate?: boolean | undefined;
 }
@@ -198,48 +240,100 @@ export interface CiProfileInput {
 export interface ResolvedCiProfile {
   readonly name: string;
   readonly source: "default" | "understand-scope" | "escalate-on";
+  /** Every contributing profile (`profile_default`, accepted `understand-scope` escalations, and `"deep"` when `escalate_on` fires), so `profile_gates` raises join monotonically. */
+  readonly profiles: readonly string[];
+  /** Monotonic union of required gates across `profiles` (empty when `missing` is set). */
+  readonly require: readonly string[];
+  /** Monotonic union of forbidden gates across `profiles` (empty when `missing` is set). */
+  readonly forbid: readonly string[];
+  /** First contributing profile absent from `input.profiles`, when the org bundle omits a required default or escalated profile (caller fails closed with `gate-profile-unknown`). */
+  readonly missing?: { readonly name: string; readonly source: "default" | "understand-scope" | "escalate-on" } | undefined;
 }
 
 /**
- * Resolve the effective work profile for `eris gate ci`'s `profile` leg: starts from the active
- * posture's `profile_default` (default `spine`), raises to any stricter profile recorded on a
- * non-SKIPPED `understand-scope` receipt for `issue` (monotone: never lowers below `profile_default`
- * or an earlier escalation), and escalates to `deep` when `understand-scope`'s effective
- * `user_impact` matches `policy.escalate_on`.
+ * Resolve the effective work profile and monotonic gate set for `eris gate ci`'s `profile` leg:
+ * starts from the active posture's `profile_default` (default `spine`), joins any stricter profile
+ * recorded on a non-SKIPPED `understand-scope` receipt for `issue` (failing closed on tampered inline
+ * text digests or unverifiable artifact bytes), and unconditionally joins `deep` when the issue's
+ * effective `user_impact` (folded across all classed receipts on `issue`) matches `policy.escalate_on`
+ * (failing closed if `deep` is absent from `profiles`).
  */
 export function resolveCiProfile(input: CiProfileInput): ResolvedCiProfile {
   const defaultName = input.policy?.profile_default ?? "spine";
-  let best: ResolvedCiProfile = { name: defaultName, source: "default" };
+  const active: Array<{ readonly name: string; readonly source: "default" | "understand-scope" | "escalate-on" }> = [{ name: defaultName, source: "default" }];
+  let best: { readonly name: string; readonly source: "default" | "understand-scope" | "escalate-on" } = active[0]!;
   const scopeReceipts = input.receipts.filter((r) => r.issue === input.issue && r.gate === SCOPE_GATE && r.verdict !== "SKIPPED");
   for (const r of scopeReceipts) {
-    const inlineTexts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+    const inlineTexts = verifiedScopeTexts(r, input.issue);
     let names = parseProfileLines(evidenceLines(inlineTexts));
     if (names.length === 0) {
-      const bytes = input.artifactBytes?.get(r);
-      if (bytes !== undefined) names = parseProfileLines(evidenceLines([], bytes));
+      if (input.artifactBytes !== undefined) {
+        const bytes = input.artifactBytes.get(r);
+        if (bytes === null || bytes === undefined) {
+          stop(
+            block(
+              "gate-check-failed",
+              `${SCOPE_GATE} receipt on ${input.issue} carries no inline profile: line and its artifact bytes could not be verified`,
+              `Re-record ${SCOPE_GATE} on ${input.issue} with an inline 'profile: <name>' evidence line or a stored artifact copy.`,
+              3,
+            ),
+          );
+        }
+        names = parseProfileLines(evidenceLines([], bytes));
+      }
     }
     for (const candidate of names) {
-      if (profileStrictlyHigher(candidate, best.name, input.profiles)) {
-        best = { name: candidate, source: "understand-scope" };
+      if (profileStrictlyHigher(candidate, defaultName, input.profiles, input.policy)) {
+        if (!active.some((a) => a.name === candidate)) {
+          active.push({ name: candidate, source: "understand-scope" });
+        }
+        if (best.name === defaultName || profileStrictlyHigher(candidate, best.name, input.profiles, input.policy)) {
+          best = { name: candidate, source: "understand-scope" };
+        }
       }
     }
   }
   const escalateOn: ReadonlyArray<GateEscalation> = input.policy?.escalate_on ?? [];
-  const scopeClassed = scopeReceipts.filter((r) => r.user_impact !== undefined);
-  if (scopeClassed.length > 0 && escalateOn.length > 0) {
-    const { cls } = effectiveClass(scopeClassed, {
+  const classed = input.receipts.filter((r) => r.issue === input.issue && r.user_impact !== undefined);
+  if (classed.length > 0 && escalateOn.length > 0) {
+    const { cls } = effectiveClass(classed, {
       issue: input.issue,
       receiptAt: input.receiptAt,
       proseCutoverAt: input.proseCutoverAt,
       requireMandate: input.requireMandate,
     });
     if (cls !== undefined && cls !== "U0" && (escalateOn as readonly string[]).includes(cls)) {
-      if (profileStrictlyHigher("deep", best.name, input.profiles)) {
+      if (!active.some((a) => a.name === "deep")) {
+        active.push({ name: "deep", source: "escalate-on" });
         best = { name: "deep", source: "escalate-on" };
       }
     }
   }
-  return best;
+  const profiles = active.map((a) => a.name);
+  const missing = active.find((a) => !Object.hasOwn(input.profiles, a.name));
+  if (missing !== undefined) {
+    return { name: best.name, source: best.source, profiles, require: [], forbid: [], missing };
+  }
+  const reqSeen = new Set<string>();
+  const require: string[] = [];
+  const forbidSeen = new Set<string>();
+  const forbid: string[] = [];
+  for (const a of active) {
+    const p = input.profiles[a.name]!;
+    for (const g of p.require) {
+      if (!reqSeen.has(g)) {
+        reqSeen.add(g);
+        require.push(g);
+      }
+    }
+    for (const g of p.forbid) {
+      if (!forbidSeen.has(g)) {
+        forbidSeen.add(g);
+        forbid.push(g);
+      }
+    }
+  }
+  return { name: best.name, source: best.source, profiles, require, forbid };
 }
 
 /** A request the GET-only fetch refused: its method and its URL without the query. */
