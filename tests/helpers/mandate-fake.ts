@@ -50,8 +50,10 @@ interface FakeRequest {
   readonly ttl_seconds?: number | undefined;
   readonly context?: MandateRequestContext | undefined;
   readonly token: string;
+  readonly iat: number;
   readonly expires_at: number;
-  status: "pending" | "signed" | "claimed";
+  mandate_id: string | null;
+  status: "pending" | "signed" | "claimed" | "rejected" | "expired";
 }
 
 const refused = (code: RefusalCode) => ({ _tag: "refused", code }) as const;
@@ -159,14 +161,17 @@ export function makeMandateFake(opts: { readonly orgId: string; readonly now?: (
 
     createRequest(terms: Terms, reqOpts: { readonly ttl_seconds?: number | undefined; readonly context?: MandateRequestContext | undefined } = {}) {
       const ttl = reqOpts.ttl_seconds ?? 3_600;
-      const expires_at = opts.expiresAtOverride ?? Math.min(now() + ttl, terms.exp);
+      const iat = now();
+      const expires_at = opts.expiresAtOverride ?? Math.min(iat + ttl, terms.exp);
       const req: FakeRequest = {
         request_id: ulid(),
         terms,
         ...(reqOpts.ttl_seconds !== undefined ? { ttl_seconds: reqOpts.ttl_seconds } : {}),
         ...(reqOpts.context !== undefined ? { context: { ...reqOpts.context } } : {}),
         token: `mct_${secret()}`,
+        iat,
         expires_at,
+        mandate_id: null,
         status: "pending",
       };
       requests.unshift(req);
@@ -180,14 +185,32 @@ export function makeMandateFake(opts: { readonly orgId: string; readonly now?: (
       req.status = "signed";
     },
 
+    /** Reject a request by id, mirroring `POST /v1/mandates/requests/:id/reject`. */
+    rejectRequest(requestId: string): { readonly _tag: "rejected"; readonly request_id: string } | { readonly _tag: "request_refused"; readonly code: "unknown_request" | "request_expired" | "already_signed" | "already_claimed" | "request_rejected" } {
+      const req = requests.find((q) => q.request_id === requestId);
+      if (req === undefined) return { _tag: "request_refused", code: "unknown_request" };
+      if (req.status === "rejected") return { _tag: "request_refused", code: "request_rejected" };
+      if (req.status === "signed") return { _tag: "request_refused", code: "already_signed" };
+      if (req.status === "claimed") return { _tag: "request_refused", code: "already_claimed" };
+      if (req.status === "expired" || req.expires_at <= now()) {
+        req.status = "expired";
+        return { _tag: "request_refused", code: "request_expired" };
+      }
+      req.status = "rejected";
+      return { _tag: "rejected", request_id: req.request_id };
+    },
+
     claimRequest(requestId: string, token: string | undefined) {
       const req = requests.find((q) => q.request_id === requestId && q.token === token);
       if (req === undefined) return requestRefused("unknown_request");
       if (req.status === "claimed") return requestRefused("already_claimed");
-      if (req.expires_at <= now()) return requestRefused("request_expired");
+      if (req.status === "rejected") return { _tag: "request_refused", code: "request_rejected" } as const;
+      if (req.status === "expired" || req.expires_at <= now()) return requestRefused("request_expired");
       if (req.status === "pending") return { _tag: "pending", request_id: req.request_id, expires_at: req.expires_at } as const;
       req.status = "claimed";
-      return store(req.terms, SIGNER, null);
+      const minted = store(req.terms, SIGNER, null);
+      req.mandate_id = minted.mandate_id;
+      return minted;
     },
   };
 }

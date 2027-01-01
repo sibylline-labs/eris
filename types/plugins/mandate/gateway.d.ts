@@ -11,6 +11,15 @@
  *   GET  /v1/mandates/:id               ?session=                   → 200 MandateNodeRead
  *   POST /v1/mandates/leaf              { handle, session }         → 200 MandateNodeRead
  *   GET  /v1/mandates                   ?session=                   → 200 MandateList
+ *   GET  /v1/mandates/status                                        → 200 MandateStatus
+ *   GET  /v1/mandates/signers                                       → 200 MandateSignersList
+ *   POST /v1/mandates/signers/:id/revoke (no body)                  → 200 MandateSignerRevoked
+ *   POST /v1/mandates/break-glass/:id/veto (no body)                → 200 MandateBreakGlassVetoed
+ *   GET  /v1/mandates/requests                                      → 200 MandateRequestsList
+ *   POST /v1/mandates/requests/:id/reject (no body)                 → 200 MandateRequestRejected
+ *   GET  /v1/mandates/policy                                        → 200 MandatePolicyView
+ *   PUT  /v1/mandates/policy            PolicyPutBody               → 200 MandatePolicySaved
+ *   POST /v1/mandates/passkeys/remove   { credential_id }           → 200 MandatePasskeyRemoved
  *
  * Invariants:
  *  - A handle or claim token stays `Redacted` until its single unwrap below: the use, mint and

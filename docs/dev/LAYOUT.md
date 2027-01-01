@@ -99,8 +99,10 @@ plugins/ask/            # `eris ask`: index.ts (askPlugin(defaults): the asker a
                         #   ask.ts (the verbs), contract.ts (ask@1 and its failures), gateway.ts (HTTP), service.ts,
                         #   adapter.ts (docs/ASK.md)
 plugins/mandate/        # `eris mandate`: mandate.ts (the group and `use`), issue.ts (request, mint, revoke), inspect.ts,
-                        #   handle.ts (the one reader of a handle), handoff.ts (the one print of a bearer), gateway.ts (HTTP),
-                        #   contract.ts (refusals), wire.ts (the vendored service contract), client.ts (what `mandateClient()` in `eris/sdk` loads) (docs/MANDATE.md)
+                        #   list.ts (list, tree), admin.ts (status, signers, break-glass, requests, passkeys),
+                        #   policy.ts (policy get|set and passkey widening handoff), handle.ts (the one reader of a handle),
+                        #   handoff.ts (the one print of a bearer), gateway.ts (HTTP), contract.ts (refusals),
+                        #   wire.ts (the vendored service contract), client.ts (what `mandateClient()` in `eris/sdk` loads) (docs/MANDATE.md)
 plugins/bus/            # `eris bus`: bus.ts (the group), verb-<name>.ts (one per verb), daemon.ts (`eris bus run`), hub.ts
                         #   (the gateway socket), store.ts (bus.sqlite), local-wire.ts (the bus.sock protocol), singleton.ts (one daemon per org),
                         #   session-sync.ts (a session's hub mirror and its handoff between machines), direct.ts (a lease with no daemon) (docs/BUS.md)

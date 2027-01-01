@@ -50,6 +50,17 @@ export function mandateHandleFromInput(
 export const mandateFlagGiven = (flags: { readonly "--mandate"?: string | undefined }): boolean => flags["--mandate"] !== undefined;
 
 /**
+ * Read a `mnd_<org>_<secret>` handle from explicit `--mandate` only, ignoring ambient `ERIS_MANDATE`.
+ * Used by `eris mandate policy set`, where an unrelated loop/gate handle in the environment must not
+ * be sent as an `org:configure?surface=mandate` approval. Confined here (`mandate-handle-single-reader`).
+ */
+export function mandateFlagOnlyFromInput(flags: { readonly "--mandate"?: string | undefined }): MandateHandleRead {
+  const flag = flags["--mandate"];
+  if (flag === undefined || flag === "") return { _tag: "missing" };
+  return readHandle(flag);
+}
+
+/**
  * Read the parent handle `eris mandate mint` attenuates from `--parent` (takes precedence, even if
  * empty) or `ERIS_MANDATE`. Shape-checked and wrapped in `Redacted` only here (rule
  * `mandate-handle-confined`).

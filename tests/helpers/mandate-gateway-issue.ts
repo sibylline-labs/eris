@@ -12,12 +12,55 @@
  * Signing a request is a person's job, so a test signs through `fake.signNext` directly.
  */
 
-import { parseMandateHandle, type MandatePrincipal, type MandateRequestContext } from "../../plugins/mandate/wire";
+import {
+  type MandateOrgPolicy,
+  type MandatePrincipal,
+  type MandateRequestContext,
+  type MandateScope,
+  parseMandateHandle,
+} from "../../plugins/mandate/wire";
 import type { Answer, Recorded } from "./loopback";
 import type { FakeNode, Terms } from "./mandate-fake";
 import { REFUSAL_STATUS, type MandateGatewayState } from "./mandate-gateway";
 
-const REQUEST_STATUS = { unknown_request: 404, request_expired: 409, already_claimed: 409 } as const;
+const REQUEST_STATUS = {
+  unknown_request: 404,
+  request_expired: 409,
+  already_signed: 409,
+  already_claimed: 409,
+  request_rejected: 409,
+} as const;
+
+const BROWSER_MODE_RANK: Record<MandateOrgPolicy["browser_mode"], number> = { off: 0, audit: 1, enforce: 2 };
+
+function evaluatePolicyDiff(before: MandateOrgPolicy, after: MandateOrgPolicy): { widened: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const checkCeiling = (field: "exp_seconds" | "max_depth" | "max_uses") => {
+    const prev = before.ceilings[field];
+    const next = after.ceilings[field];
+    if (prev !== undefined && (next === undefined || next > prev)) {
+      reasons.push(`ceilings.${field} widened (${prev} -> ${next ?? "unset"})`);
+    }
+  };
+  checkCeiling("exp_seconds");
+  checkCeiling("max_depth");
+  checkCeiling("max_uses");
+  if (BROWSER_MODE_RANK[after.browser_mode] < BROWSER_MODE_RANK[before.browser_mode]) {
+    reasons.push(`browser_mode weakened (${before.browser_mode} -> ${after.browser_mode})`);
+  }
+  const afterDeny = new Set(after.browser_deny);
+  for (const entry of before.browser_deny) {
+    if (!afterDeny.has(entry)) reasons.push(`browser_deny removed ${entry}`);
+  }
+  return { widened: reasons.length > 0, reasons };
+}
+
+function isPolicyInvalid(p: MandateOrgPolicy): boolean {
+  if (p.ceilings.exp_seconds !== undefined && p.defaults.exp_seconds !== undefined && p.defaults.exp_seconds > p.ceilings.exp_seconds) return true;
+  if (p.ceilings.max_depth !== undefined && p.defaults.max_depth !== undefined && p.defaults.max_depth > p.ceilings.max_depth) return true;
+  if (p.ceilings.max_uses !== undefined && p.defaults.max_uses !== undefined && p.defaults.max_uses > p.ceilings.max_uses) return true;
+  return false;
+}
 
 const problem = (status: number, code: string, headers?: Record<string, string>): Answer => ({
   status,
@@ -42,7 +85,7 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
   const fake = state.mandate;
 
   let body: Record<string, unknown> = {};
-  if (r.method === "POST") {
+  if ((r.method === "POST" || r.method === "PUT") && r.body.trim() !== "") {
     try {
       body = JSON.parse(r.body) as Record<string, unknown>;
     } catch {
@@ -56,7 +99,145 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
 
   if (path === "/v1/mandates/status" && r.method === "GET") {
     if (state.callerKind === "agent") return problem(403, "signer_required");
-    return json({ has_owner: true, me: { member_id: state.memberId, owner: false, passkeys: 0 } });
+    const keys =
+      state.tamper === "status-bearer"
+        ? [{ credential_id: `mnd_${state.orgId}_${"A".repeat(43)}`, created_at: "2026-12-01T00:00:00.000Z" }]
+        : state.passkeys;
+    return json({
+      has_owner: true,
+      two_owner_ratchet: false,
+      active_owner_count: state.signers.filter((s) => s.kind === "owner" && s.active).length || 1,
+      frozen: false,
+      break_glass: state.breakGlass,
+      me: {
+        member_id: state.memberId,
+        owner: true,
+        passkeys: keys.length,
+        keys,
+        pending_owner: false,
+        admin_signer: state.isAdmin,
+        auditor: false,
+        break_glass_target: false,
+        can_enrol: true,
+        can_sign: true,
+        can_veto_break_glass: true,
+      },
+    });
+  }
+
+  if (path === "/v1/mandates/signers" && r.method === "GET") {
+    if (state.callerKind === "agent") return problem(403, "signer_required");
+    const grants =
+      state.tamper === "signers-bearer"
+        ? state.signers.map((g, i) => (i === 0 ? { ...g, ceiling: [`mnd_${state.orgId}_${"A".repeat(43)}`] } : g))
+        : state.signers;
+    return json({ grants });
+  }
+
+  const signerRevoke = /^\/v1\/mandates\/signers\/([^/]+)\/revoke$/.exec(path);
+  if (signerRevoke !== null && r.method === "POST") {
+    if (state.callerKind === "agent") return problem(403, "signer_required");
+    const grantId = decodeURIComponent(signerRevoke[1]!);
+    const idx = state.signers.findIndex((g) => g.id === grantId);
+    if (idx === -1) return problem(404, "signer_grant_not_found");
+    if (state.lastOwnerSignerId === grantId) return problem(409, "last_owner_passkey");
+    const existing = state.signers[idx]!;
+    state.signers[idx] = { ...existing, status: "revoked", active: false, revoked_at: "2026-12-26T00:00:00.000Z", revoked_by: state.memberId };
+    return json({ id: grantId, status: "revoked", ended: state.signerRevokeEnded });
+  }
+
+  const bgVeto = /^\/v1\/mandates\/break-glass\/([^/]+)\/veto$/.exec(path);
+  if (bgVeto !== null && r.method === "POST") {
+    if (state.memberInactive) return problem(403, "member_inactive");
+    if (state.callerKind === "agent") return problem(403, "signer_required");
+    const bgId = decodeURIComponent(bgVeto[1]!);
+    if (state.breakGlass === null || state.breakGlass.id !== bgId) return problem(404, "break_glass_not_found");
+    if (state.breakGlass.status !== "pending") return problem(409, "break_glass_not_pending");
+    const vetoed_at = "2026-12-26T01:00:00.000Z";
+    state.breakGlass = { ...state.breakGlass, status: "vetoed", vetoed_at, vetoed_by: state.memberId };
+    return json({ id: bgId, status: "vetoed", vetoed_at });
+  }
+
+  if (path === "/v1/mandates/requests" && r.method === "GET") {
+    if (state.callerKind === "agent") return problem(403, "signer_required");
+    return json({
+      requests: fake.requests().map((q) => ({
+        request_id: q.request_id,
+        status: q.status,
+        terms: q.terms,
+        iat: q.iat,
+        expires_at: q.expires_at,
+        mandate_id: q.mandate_id,
+        ...(q.context !== undefined ? { context: q.context } : {}),
+      })),
+    });
+  }
+
+  const reqReject = /^\/v1\/mandates\/requests\/([^/]+)\/reject$/.exec(path);
+  if (reqReject !== null && r.method === "POST") {
+    if (state.memberInactive) return problem(403, "member_inactive");
+    if (state.callerKind === "agent") return problem(403, "signer_required");
+    const res = fake.rejectRequest(decodeURIComponent(reqReject[1]!));
+    if (res._tag === "request_refused") return problem(REQUEST_STATUS[res.code], res.code);
+    return json(res);
+  }
+
+  if (path === "/v1/mandates/policy" && r.method === "GET") {
+    return json(state.policyView);
+  }
+
+  if (path === "/v1/mandates/policy" && r.method === "PUT") {
+    state.policyPuts.push({ body });
+    if (state.memberInactive) return problem(403, "member_inactive");
+    if (state.callerKind === "agent" || !state.isAdmin) return problem(403, "admin_required");
+    const nextPolicy = body.policy as MandateOrgPolicy | undefined;
+    if (nextPolicy === undefined || isPolicyInvalid(nextPolicy)) return problem(422, "policy_invalid");
+    if (body.expected_version !== undefined && body.expected_version !== state.policyView.version) {
+      return problem(409, "policy_version_conflict");
+    }
+    const diff = evaluatePolicyDiff(state.policyView.policy, nextPolicy);
+    let useId: string | null = null;
+    if (diff.widened) {
+      if (typeof body.handle !== "string" || typeof body.session !== "string") {
+        return problem(403, "policy_widening_requires_passkey");
+      }
+      const parsedHandle = parseMandateHandle(body.handle);
+      if (parsedHandle === null) return problem(404, "unknown_mandate");
+      if (parsedHandle.orgId !== state.orgId) return problem(401, "org_mismatch");
+      const spent = fake.use(body.handle, body.session, "sr:us:mandate:org:configure?surface=mandate" as MandateScope);
+      if (spent._tag === "refused") return problem(REFUSAL_STATUS[spent.code], spent.code);
+      useId = spent.use_id;
+    }
+    const nextVersion = state.policyView.version + 1;
+    const savedAt = "2026-12-26T02:00:00.000Z";
+    const reasons = state.tamper === "policy-bearer" ? [`mnd_${state.orgId}_${"A".repeat(43)}`] : diff.reasons;
+    state.policyView = {
+      version: nextVersion,
+      saved_at: savedAt,
+      policy: nextPolicy,
+      history: [
+        ...state.policyView.history,
+        {
+          version: nextVersion,
+          saved_at: savedAt,
+          saved_by: state.memberId,
+          widened: diff.widened,
+          reasons: diff.reasons,
+          use_id: useId,
+        },
+      ],
+    };
+    return json({ version: nextVersion, widened: diff.widened, reasons, use_id: useId });
+  }
+
+  if (path === "/v1/mandates/passkeys/remove" && r.method === "POST") {
+    if (state.memberInactive) return problem(403, "member_inactive");
+    const credId = typeof body.credential_id === "string" ? body.credential_id : "";
+    const idx = state.passkeys.findIndex((p) => p.credential_id === credId);
+    if (idx === -1) return problem(404, "passkey_not_found");
+    if (state.lastOwnerCredentialId === credId) return problem(409, "last_owner_passkey");
+    state.passkeys.splice(idx, 1);
+    return json({ removed: true });
   }
 
   if (path === "/v1/mandates/requests" && r.method === "POST") {
@@ -65,6 +246,10 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
         ...(typeof body.ttl_seconds === "number" ? { ttl_seconds: body.ttl_seconds } : {}),
         ...(body.context !== undefined ? { context: body.context as MandateRequestContext } : {}),
       });
+      if (state.autoSignAfterClaims === 0) fake.signNext();
+      if (state.overrideSignUrl !== null) {
+        return json({ ...created, sign_url: state.overrideSignUrl });
+      }
       if (state.tamper === "request-sign-url") {
         return json({ ...created, sign_url: `https://dash.example/mandate/requests/${created.claim_token.slice("mct_".length)}` });
       }
@@ -78,6 +263,9 @@ export async function issueRoutes(state: MandateGatewayState, r: Recorded, path:
   if (claim !== null && r.method === "GET") {
     const token = r.headers?.["mandate-claim-token"];
     state.claims.push({ requestId: claim[1]!, viaHeader: token !== undefined, viaQuery: r.path.includes("?") });
+    if (state.autoSignAfterClaims !== null && state.autoSignAfterClaims > 0 && state.claims.length === state.autoSignAfterClaims) {
+      fake.signNext();
+    }
     if (state.failClaim !== null) return problem(state.failClaim.status, state.failClaim.code);
     const res = fake.claimRequest(claim[1]!, token);
     if (res._tag === "request_refused") return problem(REQUEST_STATUS[res.code], res.code);

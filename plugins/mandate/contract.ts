@@ -42,7 +42,23 @@ export function mandateUseRefusalSlug(code: MandateUseCode): string {
 }
 
 /** What a refused call was doing, for the refusal's `what` line. */
-export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect" | "list";
+export type MandateOp =
+  | "use"
+  | "mint"
+  | "revoke"
+  | "request"
+  | "claim"
+  | "inspect"
+  | "list"
+  | "status"
+  | "signers"
+  | "signer revoke"
+  | "break-glass veto"
+  | "requests"
+  | "request reject"
+  | "policy get"
+  | "policy set"
+  | "passkey remove";
 
 /** A refused mandate call (exit 3): nothing was granted, minted or ended. */
 export function mandateRefused(code: MandateUseCode, op: MandateOp): ErisError {
@@ -102,6 +118,50 @@ export function mandateRequestRefused(code: MandateRequestCode, op: MandateOp): 
               : code === "request_rejected"
                 ? "Request a new mandate if it is still needed; a rejected request cannot be signed or claimed."
               : "Check the request id and the claim token printed by 'eris mandate request'.",
+    docs: docs(slug),
+  });
+}
+
+/** The refusals of the signer, break-glass, policy and passkey actions, at their exact HTTP statuses. */
+export const MANDATE_ACTION_CODES = {
+  signer_grant_not_found: { status: 404, what: "no signer grant matches that id in this org" },
+  last_owner_passkey: { status: 409, what: "this would leave the org with no active owner passkey" },
+  member_inactive: { status: 403, what: "this member is inactive and may not perform mandate actions" },
+  break_glass_not_found: { status: 404, what: "no break-glass request matches that id in this org" },
+  break_glass_not_pending: { status: 409, what: "the break-glass request is no longer pending" },
+  policy_invalid: { status: 422, what: "the mandate policy failed validation" },
+  policy_widening_requires_passkey: { status: 403, what: "widening the mandate policy requires passkey approval" },
+  policy_version_conflict: { status: 409, what: "the mandate policy changed since expected_version was read" },
+  passkey_not_found: { status: 404, what: "no enrolled passkey matches that credential id for this member" },
+} as const satisfies Record<string, { readonly status: number; readonly what: string }>;
+
+export type MandateActionCode = keyof typeof MANDATE_ACTION_CODES;
+
+export const isMandateActionCode = (code: string): code is MandateActionCode => Object.hasOwn(MANDATE_ACTION_CODES, code);
+
+/** `mandate-` plus the kebab-case code (`policy_invalid` is `mandate-policy-invalid`). */
+export function mandateActionRefusalSlug(code: MandateActionCode): string {
+  return `mandate-${code.replaceAll("_", "-")}`;
+}
+
+/** A refused signer, break-glass, policy or passkey call (exit 3). */
+export function mandateActionRefused(code: MandateActionCode, op: MandateOp): ErisError {
+  const slug = mandateActionRefusalSlug(code);
+  const fixByCode: Record<MandateActionCode, string> = {
+    signer_grant_not_found: "Run 'eris mandate signers list' to verify the signer grant id.",
+    last_owner_passkey: "Enrol another owner passkey before revoking this signer grant or removing this passkey.",
+    member_inactive: "Sign in with an active org member account ('eris login').",
+    break_glass_not_found: "Run 'eris mandate status' to verify the active break-glass id.",
+    break_glass_not_pending: "Run 'eris mandate status' to inspect the current break-glass state.",
+    policy_invalid: "Check ceilings, defaults (defaults must fit within ceilings), browser_mode (off|audit|enforce) and browser_deny, then re-run.",
+    policy_widening_requires_passkey:
+      "Re-run without --no-wait to approve with a passkey in the browser, or pass --mandate <handle> covering sr:us:mandate:org:configure?surface=mandate.",
+    policy_version_conflict: "Run 'eris mandate policy get' to read the latest version and re-apply your change.",
+    passkey_not_found: "Run 'eris mandate status' to list your enrolled passkey credential ids.",
+  };
+  return ErisError.precondition(slug, {
+    what: `the mandate service refused the ${op} (${code}): ${MANDATE_ACTION_CODES[code].what}`,
+    fix: fixByCode[code],
     docs: docs(slug),
   });
 }

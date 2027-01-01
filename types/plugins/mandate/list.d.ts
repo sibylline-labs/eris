@@ -1,10 +1,11 @@
 /**
- * list.ts — `eris mandate list`: the mandates this login may read. It spends nothing.
+ * list.ts — `eris mandate list` and `eris mandate tree`: the mandates this login may read. Neither spends anything.
  *
  *   eris mandate list [--session <id>] [--output json]
+ *   eris mandate tree [--session <id>] [--output json]
  *
  * Invariants:
- *  - It presents the login only: no handle is read, so an ambient `ERIS_MANDATE` is never sent.
+ *  - Presents the login only: no handle is read, so an ambient `ERIS_MANDATE` is never sent.
  *  - `--output json` prints the service's list without each node's `jws`: the wire schema does not
  *    decode it. The adapter refuses a reply holding anything shaped like a handle or claim token.
  *
@@ -13,6 +14,9 @@
 import { type VerbContext } from "../../src/cli/gateway";
 import { type MandateDeps } from "./common";
 import type { MandateList } from "./wire";
-/** The text rendering: one tab-separated line per mandate. */
+/** The text rendering for `list`: one tab-separated line per mandate. */
 export declare function listLines(list: MandateList): string[];
+/** The text rendering for `tree`: roots followed by their descendants with tree connectors. */
+export declare function treeLines(list: MandateList): string[];
 export declare function runMandateList(args: string[], ctx: VerbContext, deps?: MandateDeps): Promise<number>;
+export declare function runMandateTree(args: string[], ctx: VerbContext, deps?: MandateDeps): Promise<number>;

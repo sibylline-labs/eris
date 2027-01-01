@@ -3160,9 +3160,23 @@ lost cannot be repeated. Exit status 3. Fix: request again. See
 
 ### mandate-already-signed
 
-`eris mandate request`: the service answered `already_signed` (409): the request
+`eris mandate request` or `requests reject`: the service answered `already_signed` (409): the request
 was already signed. Exit status 3. Fix: claim it with the token printed when it
 was opened, or request again. See [MANDATE.md](MANDATE.md#request).
+
+### mandate-break-glass-not-found
+
+`eris mandate break-glass veto`: the Mandate service answered `break_glass_not_found`
+(404): no break-glass request matches that id in this org. Nothing was changed.
+Exit status 3. Fix: run `eris mandate status` to verify the active break-glass id.
+See [MANDATE.md](MANDATE.md#break-glass).
+
+### mandate-break-glass-not-pending
+
+`eris mandate break-glass veto`: the Mandate service answered `break_glass_not_pending`
+(409): the break-glass request was already vetoed or completed. Nothing was changed.
+Exit status 3. Fix: run `eris mandate status` to inspect the current break-glass state.
+See [MANDATE.md](MANDATE.md#break-glass).
 
 ### mandate-contract-mismatch
 
@@ -3185,6 +3199,55 @@ Nothing was sent. Exit status 3. Fix: pass `--mandate <mnd_ handle>` or export
 (it ends a mandate and its live children, `mode=end`), so the flag is refused
 before anything is sent. Exit status 3. Fix: run `eris mandate revoke
 <mandate_id>` without `--invalidate`. See [MANDATE.md](MANDATE.md#revoke).
+
+### mandate-last-owner-passkey
+
+`eris mandate signers revoke` or `passkeys remove`: the Mandate service answered
+`last_owner_passkey` (409): revoking that signer grant or removing that passkey
+would leave the organisation with no active owner passkey. Nothing was changed.
+Exit status 3. Fix: enrol another owner passkey first. See
+[MANDATE.md](MANDATE.md#signers) and [MANDATE.md](MANDATE.md#passkeys).
+
+### mandate-member-inactive
+
+`eris mandate break-glass veto`, `requests reject`, `policy set` or `passkeys remove`:
+the Mandate service answered `member_inactive` (403): the signed-in member is
+inactive and may not perform mandate actions. Nothing was changed. Exit status 3.
+Fix: sign in with an active org member account (`eris login`). See
+[MANDATE.md](MANDATE.md).
+
+### mandate-passkey-not-found
+
+`eris mandate passkeys remove`: the Mandate service answered `passkey_not_found`
+(404): no enrolled passkey matches that credential id for this member. Nothing
+was changed. Exit status 3. Fix: run `eris mandate status` to list your enrolled
+passkey credential ids. See [MANDATE.md](MANDATE.md#passkeys).
+
+### mandate-policy-invalid
+
+`eris mandate policy set`: the Mandate service answered `policy_invalid` (422):
+the submitted policy failed validation (for example, defaults exceeding ceilings
+or invalid browser deny rules). Nothing was saved. Exit status 3. Fix: check
+ceilings, defaults, `browser_mode` (`off`, `audit`, `enforce`) and `browser_deny`,
+then re-run. See [MANDATE.md](MANDATE.md#policy).
+
+### mandate-policy-version-conflict
+
+`eris mandate policy set`: the Mandate service answered `policy_version_conflict`
+(409): another save incremented the policy version after `expected_version` was
+read. Nothing was saved, and the write is never silently retried. Exit status 3.
+Fix: run `eris mandate policy get` to read the latest version and re-apply your
+change. See [MANDATE.md](MANDATE.md#policy).
+
+### mandate-policy-widening-requires-passkey
+
+`eris mandate policy set --no-wait` (or `--mandate` without passkey coverage):
+the Mandate service answered `policy_widening_requires_passkey` (403): loosening
+the org's mandate policy requires a passkey-signed
+`sr:us:mandate:org:configure?surface=mandate` approval. Nothing was saved.
+Exit status 3. Fix: re-run without `--no-wait` to approve in the browser, or
+pass `--mandate <handle>` covering `sr:us:mandate:org:configure?surface=mandate`.
+See [MANDATE.md](MANDATE.md#policy).
 
 ### mandate-rate-limited
 
@@ -3246,6 +3309,13 @@ scope names a verb the service does not mint. Nothing was opened. Exit status 3.
 Fix: request scopes the service mints, for example
 `sr:us:mandate:gate:skip?gate=<gate>&work_ref=linear:<KEY>`. See
 [MANDATE.md](MANDATE.md#request).
+
+### mandate-signer-grant-not-found
+
+`eris mandate signers revoke`: the Mandate service answered `signer_grant_not_found`
+(404): no signer grant matches that id in this org. Nothing was changed. Exit
+status 3. Fix: run `eris mandate signers list` to verify the grant id. See
+[MANDATE.md](MANDATE.md#signers).
 
 ### mandate-store-forbidden
 

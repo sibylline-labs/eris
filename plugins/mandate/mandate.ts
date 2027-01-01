@@ -1,5 +1,7 @@
 /**
- * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts; inspect in inspect.ts; list in list.ts.
+ * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts;
+ * inspect in inspect.ts; list and tree in list.ts; status, signers, break-glass, requests and
+ * passkeys in admin.ts; policy in policy.ts.
  * `use` spends one use of a mandate bearer handle online, for hooks and CI.
  *
  *   eris mandate use --scope <sri> [--mandate <mnd_ handle>] [--session <id>] [--output json]
@@ -64,6 +66,20 @@ Commands:
       Read a mandate's scopes, expiry and uses; spends nothing
   list [--session <id>] [--output json]
       List the mandates this login may read; spends nothing
+  tree [--session <id>] [--output json]
+      Show the mandates this login may read as a delegation tree; spends nothing
+  status [--output json]
+      Show the org's mandate governance state, active break-glass and your signer roles
+  signers <list|revoke> ...
+      List org signer grants or revoke a signer grant
+  break-glass veto <break_glass_id> [--output json]
+      Veto a pending break-glass request
+  requests <list|reject> ...
+      List signer-visible root requests or reject a pending request
+  policy <get|set> ...
+      Read or update the org's mandate policy (widening hands off to passkey approval)
+  passkeys remove <credential_id> [--output json]
+      Remove one of your enrolled passkeys
 
 Handles and claim tokens print only as the payload of request --wait, request and mint.
 
@@ -173,6 +189,20 @@ export async function runMandate(args: string[], ctx: VerbContext, deps: Mandate
           return (await import("./inspect")).runMandateInspect(g.rest, ctx, deps);
         case "list":
           return (await import("./list")).runMandateList(g.rest, ctx, deps);
+        case "tree":
+          return (await import("./list")).runMandateTree(g.rest, ctx, deps);
+        case "status":
+          return (await import("./admin")).runMandateStatus(g.rest, ctx, deps);
+        case "signers":
+          return (await import("./admin")).runMandateSigners(g.rest, ctx, deps);
+        case "break-glass":
+          return (await import("./admin")).runMandateBreakGlass(g.rest, ctx, deps);
+        case "requests":
+          return (await import("./admin")).runMandateRequests(g.rest, ctx, deps);
+        case "policy":
+          return (await import("./policy")).runMandatePolicy(g.rest, ctx, deps);
+        case "passkeys":
+          return (await import("./admin")).runMandatePasskeys(g.rest, ctx, deps);
         default:
           return runUse(g.rest, ctx, deps);
       }

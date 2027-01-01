@@ -61,7 +61,7 @@ export declare const isMandateUseCode: (code: string) => code is MandateUseCode;
 /** `mandate-` plus the kebab-case code; a code that already starts `mandate_` is only kebab-cased. */
 export declare function mandateUseRefusalSlug(code: MandateUseCode): string;
 /** What a refused call was doing, for the refusal's `what` line. */
-export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect" | "list";
+export type MandateOp = "use" | "mint" | "revoke" | "request" | "claim" | "inspect" | "list" | "status" | "signers" | "signer revoke" | "break-glass veto" | "requests" | "request reject" | "policy get" | "policy set" | "passkey remove";
 /** A refused mandate call (exit 3): nothing was granted, minted or ended. */
 export declare function mandateRefused(code: MandateUseCode, op: MandateOp): ErisError;
 /** A refused mandate use (exit 3): nothing was granted. */
@@ -107,6 +107,51 @@ export declare const isMandateRequestCode: (code: string) => code is MandateRequ
 export declare function mandateRequestRefusalSlug(code: MandateRequestCode): string;
 /** A refused request or claim (exit 3). */
 export declare function mandateRequestRefused(code: MandateRequestCode, op: MandateOp): ErisError;
+/** The refusals of the signer, break-glass, policy and passkey actions, at their exact HTTP statuses. */
+export declare const MANDATE_ACTION_CODES: {
+    readonly signer_grant_not_found: {
+        readonly status: 404;
+        readonly what: "no signer grant matches that id in this org";
+    };
+    readonly last_owner_passkey: {
+        readonly status: 409;
+        readonly what: "this would leave the org with no active owner passkey";
+    };
+    readonly member_inactive: {
+        readonly status: 403;
+        readonly what: "this member is inactive and may not perform mandate actions";
+    };
+    readonly break_glass_not_found: {
+        readonly status: 404;
+        readonly what: "no break-glass request matches that id in this org";
+    };
+    readonly break_glass_not_pending: {
+        readonly status: 409;
+        readonly what: "the break-glass request is no longer pending";
+    };
+    readonly policy_invalid: {
+        readonly status: 422;
+        readonly what: "the mandate policy failed validation";
+    };
+    readonly policy_widening_requires_passkey: {
+        readonly status: 403;
+        readonly what: "widening the mandate policy requires passkey approval";
+    };
+    readonly policy_version_conflict: {
+        readonly status: 409;
+        readonly what: "the mandate policy changed since expected_version was read";
+    };
+    readonly passkey_not_found: {
+        readonly status: 404;
+        readonly what: "no enrolled passkey matches that credential id for this member";
+    };
+};
+export type MandateActionCode = keyof typeof MANDATE_ACTION_CODES;
+export declare const isMandateActionCode: (code: string) => code is MandateActionCode;
+/** `mandate-` plus the kebab-case code (`policy_invalid` is `mandate-policy-invalid`). */
+export declare function mandateActionRefusalSlug(code: MandateActionCode): string;
+/** A refused signer, break-glass, policy or passkey call (exit 3). */
+export declare function mandateActionRefused(code: MandateActionCode, op: MandateOp): ErisError;
 /** `--invalidate` has no server mode to call: refused before anything is sent. */
 export declare function mandateInvalidateUnsupported(): ErisError;
 /** `--wait` ran past its deadline with the request still unsigned (exit 124, as `eris ask wait`). */

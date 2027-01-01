@@ -28,7 +28,8 @@ export default definePlugin({
   rows: {
     mandate: {
       impl: "ts",
-      summary: "Spend, request, attenuate, revoke and read mandate authority online (use, request, mint, revoke, inspect, list)",
+      summary:
+        "Spend, request, attenuate, revoke and administer mandate authority online (use, request, mint, revoke, inspect, list, status, tree, signers, break-glass, requests, policy, passkeys)",
     },
     "mandate use": {
       summary: "Spend one use of a Mandate handle for a canonical scope; prints the use id (or MandateUseGranted under --output json)",
@@ -83,6 +84,96 @@ export default definePlugin({
       json: true,
       flags: [SESSION],
       usage: "[--session <id>] [--output json]",
+    },
+    "mandate status": {
+      summary: "Show the org's mandate governance state, active break-glass, and your signer roles and passkeys; spends nothing",
+      json: true,
+      usage: "[--output json]",
+    },
+    "mandate tree": {
+      summary: "Show the mandates this login may read as a parent-to-child delegation tree; spends nothing",
+      json: true,
+      flags: [SESSION],
+      usage: "[--session <id>] [--output json]",
+    },
+    "mandate signers": {
+      summary: "List and revoke org mandate signer grants (list, revoke)",
+    },
+    "mandate signers list": {
+      summary: "List the org's signer grants (owner, admin, auditor); spends nothing",
+      json: true,
+      usage: "[--output json]",
+    },
+    "mandate signers revoke": {
+      summary: "Revoke a signer grant and end mandates signed under it",
+      json: true,
+      pos: ["grant_id"],
+      usage: "<grant_id> [--output json]",
+    },
+    "mandate break-glass": {
+      summary: "Veto a pending mandate break-glass request (veto)",
+    },
+    "mandate break-glass veto": {
+      summary: "Veto a pending break-glass request for the org",
+      json: true,
+      pos: ["break_glass_id"],
+      usage: "<break_glass_id> [--output json]",
+    },
+    "mandate requests": {
+      summary: "List and reject pending mandate root requests (list, reject)",
+    },
+    "mandate requests list": {
+      summary: "List mandate root requests visible to signers; spends nothing",
+      json: true,
+      usage: "[--output json]",
+    },
+    "mandate requests reject": {
+      summary: "Reject a pending mandate root request",
+      json: true,
+      pos: ["request_id"],
+      usage: "<request_id> [--output json]",
+    },
+    "mandate policy": {
+      summary: "Read and update the org's mandate policy (get, set)",
+    },
+    "mandate policy get": {
+      summary: "Show the org's mandate policy ceilings, defaults, browser rules and version history; spends nothing",
+      json: true,
+      usage: "[--output json]",
+    },
+    "mandate policy set": {
+      summary: "Save the org's mandate policy; widening hands off to passkey approval in the browser",
+      json: true,
+      flags: [
+        v("--file", "Read a full MandateOrgPolicy JSON document from this path (or '-' for stdin)", "path"),
+        v("--ceiling-exp", "Ceiling lifetime (<n>s|<n>m|<n>h, integer seconds, or unset)", "dur|unset"),
+        v("--ceiling-max-depth", "Ceiling delegation depth (0 to 16, or unset)", "n|unset"),
+        v("--ceiling-max-uses", "Ceiling uses (1 to 10000, or unset)", "n|unset"),
+        v("--default-exp", "Default lifetime (<n>s|<n>m|<n>h, integer seconds, or unset)", "dur|unset"),
+        v("--default-max-depth", "Default delegation depth (0 to 16, or unset)", "n|unset"),
+        v("--default-max-uses", "Default uses (1 to 10000, or unset)", "n|unset"),
+        v("--browser-mode", "Browser policy mode: off, audit, or enforce", "off|audit|enforce"),
+        r("--browser-deny", "Deny entry for browser_deny (repeatable; replaces the list)", "entry"),
+        b("--clear-browser-deny", "Empty browser_deny"),
+        v("--expected-version", "Optimistic concurrency version (defaults to the current policy version)", "n"),
+        b("--dry-run", "Print the candidate policy and send nothing"),
+        v("--mandate", "Explicit pre-minted org:configure?surface=mandate handle (ignores ambient ERIS_MANDATE)", "mnd_ handle"),
+        SESSION,
+        b("--no-wait", "Refuse widening immediately instead of opening a browser passkey approval request"),
+        b("--no-open", "Print the passkey sign URL to stderr without auto-opening a browser"),
+        v("--timeout", "How long to wait for passkey approval (60s to 3600s; default 5m)", "dur"),
+      ],
+      usage:
+        "(--file <path> | [--ceiling-exp <dur|unset>] [--ceiling-max-depth <n|unset>] [--ceiling-max-uses <n|unset>] [--default-exp <dur|unset>] [--default-max-depth <n|unset>] [--default-max-uses <n|unset>] [--browser-mode off|audit|enforce] [--browser-deny <entry>... | --clear-browser-deny]) [--expected-version <n>] [--dry-run] [--mandate <mnd_ handle>] [--session <id>] [--no-wait] [--no-open] [--timeout <dur>] [--output json]",
+    },
+    "mandate passkeys": {
+      summary: "Manage your enrolled mandate passkeys (remove)",
+    },
+    "mandate passkeys remove": {
+      summary: "Remove one of your enrolled passkeys by credential id",
+      json: true,
+      pos: ["credential_id"],
+      usage: "<credential_id> [--output json]",
     },
   },
   handlers: {

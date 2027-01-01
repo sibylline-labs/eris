@@ -26,7 +26,17 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { MANDATE_REQUEST_CODES, MANDATE_USE_CODES, type MandateRequestCode, mandateRequestRefusalSlug, type MandateUseCode, mandateUseRefusalSlug } from "../plugins/mandate/contract";
+import {
+  MANDATE_ACTION_CODES,
+  MANDATE_REQUEST_CODES,
+  MANDATE_USE_CODES,
+  type MandateActionCode,
+  mandateActionRefusalSlug,
+  type MandateRequestCode,
+  mandateRequestRefusalSlug,
+  type MandateUseCode,
+  mandateUseRefusalSlug,
+} from "../plugins/mandate/contract";
 
 const REPO = resolve(import.meta.dir, "..");
 const KEBAB = "[a-z0-9]+(?:-[a-z0-9]+)+";
@@ -102,6 +112,7 @@ describe("docs/ERRORS.md covers every shipped slug", () => {
     // The mandate refusals' slugs are derived from the service's codes, so no literal names them.
     for (const c of Object.keys(MANDATE_USE_CODES) as MandateUseCode[]) fromTs.add(mandateUseRefusalSlug(c));
     for (const c of Object.keys(MANDATE_REQUEST_CODES) as MandateRequestCode[]) fromTs.add(mandateRequestRefusalSlug(c));
+    for (const c of Object.keys(MANDATE_ACTION_CODES) as MandateActionCode[]) fromTs.add(mandateActionRefusalSlug(c));
     const md = readFileSync(join(REPO, "docs/ERRORS.md"), "utf8");
     expect(undocumented(new Set([...fromBash, ...fromTs]), md)).toEqual([]);
     /** When a slug's raiser is deleted and its heading stays, ERRORS.md documents a failure nothing can print: observed as a `### <slug>` heading no harvested raiser matches. */

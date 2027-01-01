@@ -297,3 +297,247 @@ export declare const MandateUseGranted: Schema.TaggedStruct<"granted", {
     readonly used_at: Schema.Number;
 }>;
 export type MandateUseGranted = typeof MandateUseGranted.Type;
+/** A non-secret resource id (signer grant id or break-glass id): 1-128 path-safe chars, no bearer prefix. */
+export declare const MandateResourceId: Schema.String;
+export type MandateResourceId = typeof MandateResourceId.Type;
+/** A WebAuthn credential id passed to `POST /v1/mandates/passkeys/remove`: 1-1024 non-control chars, no bearer prefix. */
+export declare const MandateCredentialId: Schema.String;
+export type MandateCredentialId = typeof MandateCredentialId.Type;
+export declare const MandatePasskeyView: Schema.Struct<{
+    readonly credential_id: Schema.String;
+    readonly created_at: Schema.String;
+}>;
+export type MandatePasskeyView = typeof MandatePasskeyView.Type;
+export declare const BreakGlassView: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly status: Schema.Literals<readonly ["pending", "vetoed", "completed"]>;
+    readonly initiated_at: Schema.String;
+    readonly completes_at: Schema.String;
+    readonly notified_at: Schema.NullOr<Schema.String>;
+    readonly vetoed_at: Schema.NullOr<Schema.String>;
+    readonly vetoed_by: Schema.NullOr<Schema.String>;
+    readonly completed_at: Schema.NullOr<Schema.String>;
+    readonly target_member_ids: Schema.$Array<Schema.String>;
+}>;
+export type BreakGlassView = typeof BreakGlassView.Type;
+export declare const MandateMeStatus: Schema.Struct<{
+    readonly member_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"MemberId">;
+    readonly owner: Schema.Boolean;
+    readonly passkeys: Schema.Number;
+    readonly keys: Schema.$Array<Schema.Struct<{
+        readonly credential_id: Schema.String;
+        readonly created_at: Schema.String;
+    }>>;
+    readonly pending_owner: Schema.Boolean;
+    readonly admin_signer: Schema.Boolean;
+    readonly auditor: Schema.Boolean;
+    readonly break_glass_target: Schema.Boolean;
+    readonly can_enrol: Schema.Boolean;
+    readonly can_sign: Schema.Boolean;
+    readonly can_veto_break_glass: Schema.Boolean;
+}>;
+export type MandateMeStatus = typeof MandateMeStatus.Type;
+/** `GET /v1/mandates/status`: org governance state and the caller's signer capabilities. */
+export declare const MandateStatus: Schema.Struct<{
+    readonly has_owner: Schema.Boolean;
+    readonly two_owner_ratchet: Schema.Boolean;
+    readonly active_owner_count: Schema.Number;
+    readonly frozen: Schema.Boolean;
+    readonly break_glass: Schema.NullOr<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly status: Schema.Literals<readonly ["pending", "vetoed", "completed"]>;
+        readonly initiated_at: Schema.String;
+        readonly completes_at: Schema.String;
+        readonly notified_at: Schema.NullOr<Schema.String>;
+        readonly vetoed_at: Schema.NullOr<Schema.String>;
+        readonly vetoed_by: Schema.NullOr<Schema.String>;
+        readonly completed_at: Schema.NullOr<Schema.String>;
+        readonly target_member_ids: Schema.$Array<Schema.String>;
+    }>>;
+    readonly me: Schema.Struct<{
+        readonly member_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"MemberId">;
+        readonly owner: Schema.Boolean;
+        readonly passkeys: Schema.Number;
+        readonly keys: Schema.$Array<Schema.Struct<{
+            readonly credential_id: Schema.String;
+            readonly created_at: Schema.String;
+        }>>;
+        readonly pending_owner: Schema.Boolean;
+        readonly admin_signer: Schema.Boolean;
+        readonly auditor: Schema.Boolean;
+        readonly break_glass_target: Schema.Boolean;
+        readonly can_enrol: Schema.Boolean;
+        readonly can_sign: Schema.Boolean;
+        readonly can_veto_break_glass: Schema.Boolean;
+    }>;
+}>;
+export type MandateStatus = typeof MandateStatus.Type;
+/** One entry of `GET /v1/mandates/signers`. */
+export declare const SignerGrantView: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly kind: Schema.Literals<readonly ["owner", "admin", "auditor"]>;
+    readonly grantor_member_id: Schema.String;
+    readonly grantee_member_id: Schema.String;
+    readonly ceiling: Schema.NullOr<Schema.$Array<Schema.String>>;
+    readonly exp: Schema.Number;
+    readonly status: Schema.Literals<readonly ["active", "revoked"]>;
+    readonly active: Schema.Boolean;
+    readonly created_at: Schema.String;
+    readonly revoked_at: Schema.NullOr<Schema.String>;
+    readonly revoked_by: Schema.NullOr<Schema.String>;
+}>;
+export type SignerGrantView = typeof SignerGrantView.Type;
+/** `GET /v1/mandates/signers`. */
+export declare const MandateSignersList: Schema.Struct<{
+    readonly grants: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly kind: Schema.Literals<readonly ["owner", "admin", "auditor"]>;
+        readonly grantor_member_id: Schema.String;
+        readonly grantee_member_id: Schema.String;
+        readonly ceiling: Schema.NullOr<Schema.$Array<Schema.String>>;
+        readonly exp: Schema.Number;
+        readonly status: Schema.Literals<readonly ["active", "revoked"]>;
+        readonly active: Schema.Boolean;
+        readonly created_at: Schema.String;
+        readonly revoked_at: Schema.NullOr<Schema.String>;
+        readonly revoked_by: Schema.NullOr<Schema.String>;
+    }>>;
+}>;
+export type MandateSignersList = typeof MandateSignersList.Type;
+/** `POST /v1/mandates/signers/:id/revoke`. */
+export declare const MandateSignerRevoked: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly status: Schema.Literal<"revoked">;
+    readonly ended: Schema.Number;
+}>;
+export type MandateSignerRevoked = typeof MandateSignerRevoked.Type;
+/** `POST /v1/mandates/break-glass/:id/veto`. */
+export declare const MandateBreakGlassVetoed: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly status: Schema.Literal<"vetoed">;
+    readonly vetoed_at: Schema.String;
+}>;
+export type MandateBreakGlassVetoed = typeof MandateBreakGlassVetoed.Type;
+/** One entry of `GET /v1/mandates/requests`. */
+export declare const MandateRequestView: Schema.Struct<{
+    readonly request_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+    readonly status: Schema.Literals<readonly ["pending", "signed", "claimed", "rejected", "expired"]>;
+    readonly terms: Schema.Struct<{
+        readonly exp: Schema.Number;
+        readonly max_depth: Schema.Number;
+        readonly max_uses: Schema.Number;
+        readonly scopes: Schema.NonEmptyArray<Schema.String>;
+    }>;
+    readonly iat: Schema.Number;
+    readonly expires_at: Schema.Number;
+    readonly mandate_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+    readonly context: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+        readonly summary: Schema.optionalKey<Schema.String>;
+        readonly session: Schema.optionalKey<Schema.String>;
+        readonly rex_target: Schema.optionalKey<Schema.String>;
+    }>>>;
+}>;
+export type MandateRequestView = typeof MandateRequestView.Type;
+/** `GET /v1/mandates/requests`. */
+export declare const MandateRequestsList: Schema.Struct<{
+    readonly requests: Schema.$Array<Schema.Struct<{
+        readonly request_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+        readonly status: Schema.Literals<readonly ["pending", "signed", "claimed", "rejected", "expired"]>;
+        readonly terms: Schema.Struct<{
+            readonly exp: Schema.Number;
+            readonly max_depth: Schema.Number;
+            readonly max_uses: Schema.Number;
+            readonly scopes: Schema.NonEmptyArray<Schema.String>;
+        }>;
+        readonly iat: Schema.Number;
+        readonly expires_at: Schema.Number;
+        readonly mandate_id: Schema.NullOr<import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">>;
+        readonly context: Schema.optionalKey<Schema.NullOr<Schema.Struct<{
+            readonly summary: Schema.optionalKey<Schema.String>;
+            readonly session: Schema.optionalKey<Schema.String>;
+            readonly rex_target: Schema.optionalKey<Schema.String>;
+        }>>>;
+    }>>;
+}>;
+export type MandateRequestsList = typeof MandateRequestsList.Type;
+/** `POST /v1/mandates/requests/:id/reject`. */
+export declare const MandateRequestRejected: Schema.TaggedStruct<"rejected", {
+    readonly request_id: import("@sibylline-labs/hera/schema").BrandedIdSchema<"Ulid">;
+}>;
+export type MandateRequestRejected = typeof MandateRequestRejected.Type;
+/** Positive integer expiry in seconds for org policy ceilings and defaults. */
+export declare const MandatePolicyExpSeconds: Schema.Number;
+export type MandatePolicyExpSeconds = typeof MandatePolicyExpSeconds.Type;
+export declare const MandatePolicyBounds: Schema.Struct<{
+    readonly exp_seconds: Schema.optionalKey<Schema.Number>;
+    readonly max_depth: Schema.optionalKey<Schema.Number>;
+    readonly max_uses: Schema.optionalKey<Schema.Number>;
+}>;
+export type MandatePolicyBounds = typeof MandatePolicyBounds.Type;
+export declare const MandateBrowserMode: Schema.Literals<readonly ["off", "audit", "enforce"]>;
+export type MandateBrowserMode = typeof MandateBrowserMode.Type;
+export declare const MandateOrgPolicy: Schema.Struct<{
+    readonly ceilings: Schema.Struct<{
+        readonly exp_seconds: Schema.optionalKey<Schema.Number>;
+        readonly max_depth: Schema.optionalKey<Schema.Number>;
+        readonly max_uses: Schema.optionalKey<Schema.Number>;
+    }>;
+    readonly defaults: Schema.Struct<{
+        readonly exp_seconds: Schema.optionalKey<Schema.Number>;
+        readonly max_depth: Schema.optionalKey<Schema.Number>;
+        readonly max_uses: Schema.optionalKey<Schema.Number>;
+    }>;
+    readonly browser_mode: Schema.Literals<readonly ["off", "audit", "enforce"]>;
+    readonly browser_deny: Schema.$Array<Schema.String>;
+}>;
+export type MandateOrgPolicy = typeof MandateOrgPolicy.Type;
+export declare const MandatePolicyVersion: Schema.Struct<{
+    readonly version: Schema.Number;
+    readonly saved_at: Schema.String;
+    readonly saved_by: Schema.String;
+    readonly widened: Schema.Boolean;
+    readonly reasons: Schema.$Array<Schema.String>;
+    readonly use_id: Schema.NullOr<Schema.String>;
+}>;
+export type MandatePolicyVersion = typeof MandatePolicyVersion.Type;
+/** `GET /v1/mandates/policy`. */
+export declare const MandatePolicyView: Schema.Struct<{
+    readonly version: Schema.Number;
+    readonly saved_at: Schema.NullOr<Schema.String>;
+    readonly policy: Schema.Struct<{
+        readonly ceilings: Schema.Struct<{
+            readonly exp_seconds: Schema.optionalKey<Schema.Number>;
+            readonly max_depth: Schema.optionalKey<Schema.Number>;
+            readonly max_uses: Schema.optionalKey<Schema.Number>;
+        }>;
+        readonly defaults: Schema.Struct<{
+            readonly exp_seconds: Schema.optionalKey<Schema.Number>;
+            readonly max_depth: Schema.optionalKey<Schema.Number>;
+            readonly max_uses: Schema.optionalKey<Schema.Number>;
+        }>;
+        readonly browser_mode: Schema.Literals<readonly ["off", "audit", "enforce"]>;
+        readonly browser_deny: Schema.$Array<Schema.String>;
+    }>;
+    readonly history: Schema.$Array<Schema.Struct<{
+        readonly version: Schema.Number;
+        readonly saved_at: Schema.String;
+        readonly saved_by: Schema.String;
+        readonly widened: Schema.Boolean;
+        readonly reasons: Schema.$Array<Schema.String>;
+        readonly use_id: Schema.NullOr<Schema.String>;
+    }>>;
+}>;
+export type MandatePolicyView = typeof MandatePolicyView.Type;
+/** `PUT /v1/mandates/policy`. */
+export declare const MandatePolicySaved: Schema.Struct<{
+    readonly version: Schema.Number;
+    readonly widened: Schema.Boolean;
+    readonly reasons: Schema.$Array<Schema.String>;
+    readonly use_id: Schema.NullOr<Schema.String>;
+}>;
+export type MandatePolicySaved = typeof MandatePolicySaved.Type;
+/** `POST /v1/mandates/passkeys/remove`. */
+export declare const MandatePasskeyRemoved: Schema.Struct<{
+    readonly removed: Schema.Literal<true>;
+}>;
+export type MandatePasskeyRemoved = typeof MandatePasskeyRemoved.Type;

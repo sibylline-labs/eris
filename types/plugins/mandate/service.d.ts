@@ -2,7 +2,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
-import type { MandateChildTerms, MandateId, MandateList, MandateNodeClaims, MandateNodeRead, MandatePrincipal, MandateRequestContext, MandateRequestTerms, MandateScope, MandateSessionId, MandateSignUrl, MandateUseGranted } from "./wire";
+import type { MandateBreakGlassVetoed, MandateChildTerms, MandateCredentialId, MandateId, MandateList, MandateNodeClaims, MandateNodeRead, MandateOrgPolicy, MandatePasskeyRemoved, MandatePolicySaved, MandatePolicyView, MandatePrincipal, MandateRequestContext, MandateRequestRejected, MandateRequestsList, MandateRequestTerms, MandateResourceId, MandateScope, MandateSessionId, MandateSignerRevoked, MandateSignersList, MandateSignUrl, MandateStatus, MandateUseGranted } from "./wire";
 import type { MandateError } from "./contract";
 export interface MandateUseInput {
     /** The `mnd_<org>_<secret>` bearer handle, held `Redacted` until the single request-body unwrap. */
@@ -75,7 +75,18 @@ export type MandateInspectInput = {
 export interface MandateListInput {
     readonly session: MandateSessionId | null;
 }
+/** Save the org's mandate policy (`PUT /v1/mandates/policy`); widening requires a passkey-signed handle + session. */
+export interface MandateSavePolicyInput {
+    readonly policy: MandateOrgPolicy;
+    readonly expectedVersion?: number | undefined;
+    readonly approval?: {
+        readonly mandateHandle: Redacted.Redacted<string>;
+        readonly session: MandateSessionId;
+    } | undefined;
+}
 export interface MandateAdapterShape {
+    /** Read the org's mandate status and the caller's signer capabilities (`GET /status`); spends nothing. */
+    readonly getStatus: () => Effect.Effect<MandateStatus, MandateError>;
     /** List the mandates the login may read (`GET /`); spends nothing. */
     readonly listNodes: (input: MandateListInput) => Effect.Effect<MandateList, MandateError>;
     /** Read one mandate (`GET /:id`, `POST /leaf`); spends nothing. */
@@ -95,6 +106,22 @@ export interface MandateAdapterShape {
     readonly mintChild: (input: MandateMintInput) => Effect.Effect<MandateMintedChild, MandateError>;
     /** End a mandate and its live children (`POST /:id/revoke`, `mode=end`); answers the ids ended. */
     readonly revoke: (input: MandateRevokeInput) => Effect.Effect<ReadonlyArray<string>, MandateError>;
+    /** List signer grants (`GET /signers`); spends nothing. */
+    readonly listSigners: () => Effect.Effect<MandateSignersList, MandateError>;
+    /** Revoke a signer grant (`POST /signers/:id/revoke`, no body); never retried. */
+    readonly revokeSigner: (grantId: MandateResourceId) => Effect.Effect<MandateSignerRevoked, MandateError>;
+    /** Veto a pending break-glass (`POST /break-glass/:id/veto`, no body); never retried. */
+    readonly vetoBreakGlass: (breakGlassId: MandateResourceId) => Effect.Effect<MandateBreakGlassVetoed, MandateError>;
+    /** List pending/historical root requests (`GET /requests`); spends nothing. */
+    readonly listRequests: () => Effect.Effect<MandateRequestsList, MandateError>;
+    /** Reject a pending root request (`POST /requests/:id/reject`, no body); never retried. */
+    readonly rejectRequest: (requestId: MandateId) => Effect.Effect<MandateRequestRejected, MandateError>;
+    /** Read the org's mandate policy and version history (`GET /policy`); spends nothing. */
+    readonly getPolicy: () => Effect.Effect<MandatePolicyView, MandateError>;
+    /** Save the org's mandate policy (`PUT /policy`); never retried. */
+    readonly savePolicy: (input: MandateSavePolicyInput) => Effect.Effect<MandatePolicySaved, MandateError>;
+    /** Remove one of the caller's enrolled passkeys (`POST /passkeys/remove`); never retried. */
+    readonly removePasskey: (credentialId: MandateCredentialId) => Effect.Effect<MandatePasskeyRemoved, MandateError>;
 }
 declare const MandateAdapter_base: Context.ServiceClass<MandateAdapter, "eris/adapters/MandateAdapter", MandateAdapterShape>;
 export declare class MandateAdapter extends MandateAdapter_base {

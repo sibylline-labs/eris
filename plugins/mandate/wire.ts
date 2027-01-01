@@ -278,3 +278,191 @@ export const MandateUseGranted = Schema.TaggedStruct("granted", {
   used_at: MandateNumericDate,
 });
 export type MandateUseGranted = typeof MandateUseGranted.Type;
+
+// --- org status, signers, break-glass, requests, policy, passkeys --------------------------------
+
+const NonNegInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+
+/** A non-secret resource id (signer grant id or break-glass id): 1-128 path-safe chars, no bearer prefix. */
+export const MandateResourceId = Schema.String.check(
+  Schema.isPattern(/^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)[A-Za-z0-9_.:-]{1,128}$/u, {
+    identifier: "MandateResourceId",
+    expected: "1-128 path-safe characters holding no bearer",
+  }),
+);
+export type MandateResourceId = typeof MandateResourceId.Type;
+
+/** A WebAuthn credential id passed to `POST /v1/mandates/passkeys/remove`: 1-1024 non-control chars, no bearer prefix. */
+export const MandateCredentialId = Schema.String.check(
+  Schema.isPattern(/^(?![\s\S]*(?:[mM][nN][dD]|[mM][cC][tT])_)[^\u0000-\u001F\u007F-\u009F]{1,1024}$/u, {
+    identifier: "MandateCredentialId",
+    expected: "1-1024 non-control characters holding no bearer",
+  }),
+);
+export type MandateCredentialId = typeof MandateCredentialId.Type;
+
+export const MandatePasskeyView = Schema.Struct({
+  credential_id: Schema.String,
+  created_at: Schema.String,
+});
+export type MandatePasskeyView = typeof MandatePasskeyView.Type;
+
+export const BreakGlassView = Schema.Struct({
+  id: Schema.String,
+  status: Schema.Literals(["pending", "vetoed", "completed"]),
+  initiated_at: Schema.String,
+  completes_at: Schema.String,
+  notified_at: Schema.NullOr(Schema.String),
+  vetoed_at: Schema.NullOr(Schema.String),
+  vetoed_by: Schema.NullOr(Schema.String),
+  completed_at: Schema.NullOr(Schema.String),
+  target_member_ids: Schema.Array(Schema.String),
+});
+export type BreakGlassView = typeof BreakGlassView.Type;
+
+export const MandateMeStatus = Schema.Struct({
+  member_id: MemberId,
+  owner: Schema.Boolean,
+  passkeys: NonNegInt,
+  keys: Schema.Array(MandatePasskeyView),
+  pending_owner: Schema.Boolean,
+  admin_signer: Schema.Boolean,
+  auditor: Schema.Boolean,
+  break_glass_target: Schema.Boolean,
+  can_enrol: Schema.Boolean,
+  can_sign: Schema.Boolean,
+  can_veto_break_glass: Schema.Boolean,
+});
+export type MandateMeStatus = typeof MandateMeStatus.Type;
+
+/** `GET /v1/mandates/status`: org governance state and the caller's signer capabilities. */
+export const MandateStatus = Schema.Struct({
+  has_owner: Schema.Boolean,
+  two_owner_ratchet: Schema.Boolean,
+  active_owner_count: NonNegInt,
+  frozen: Schema.Boolean,
+  break_glass: Schema.NullOr(BreakGlassView),
+  me: MandateMeStatus,
+});
+export type MandateStatus = typeof MandateStatus.Type;
+
+/** One entry of `GET /v1/mandates/signers`. */
+export const SignerGrantView = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["owner", "admin", "auditor"]),
+  grantor_member_id: Schema.String,
+  grantee_member_id: Schema.String,
+  ceiling: Schema.NullOr(Schema.Array(Schema.String)),
+  exp: MandateNumericDate,
+  status: Schema.Literals(["active", "revoked"]),
+  active: Schema.Boolean,
+  created_at: Schema.String,
+  revoked_at: Schema.NullOr(Schema.String),
+  revoked_by: Schema.NullOr(Schema.String),
+});
+export type SignerGrantView = typeof SignerGrantView.Type;
+
+/** `GET /v1/mandates/signers`. */
+export const MandateSignersList = Schema.Struct({
+  grants: Schema.Array(SignerGrantView),
+});
+export type MandateSignersList = typeof MandateSignersList.Type;
+
+/** `POST /v1/mandates/signers/:id/revoke`. */
+export const MandateSignerRevoked = Schema.Struct({
+  id: Schema.String,
+  status: Schema.Literal("revoked"),
+  ended: NonNegInt,
+});
+export type MandateSignerRevoked = typeof MandateSignerRevoked.Type;
+
+/** `POST /v1/mandates/break-glass/:id/veto`. */
+export const MandateBreakGlassVetoed = Schema.Struct({
+  id: Schema.String,
+  status: Schema.Literal("vetoed"),
+  vetoed_at: Schema.String,
+});
+export type MandateBreakGlassVetoed = typeof MandateBreakGlassVetoed.Type;
+
+/** One entry of `GET /v1/mandates/requests`. */
+export const MandateRequestView = Schema.Struct({
+  request_id: MandateId,
+  status: Schema.Literals(["pending", "signed", "claimed", "rejected", "expired"]),
+  terms: MandateRequestTerms,
+  iat: MandateNumericDate,
+  expires_at: MandateNumericDate,
+  mandate_id: Schema.NullOr(MandateId),
+  context: Schema.optionalKey(Schema.NullOr(MandateRequestContext)),
+});
+export type MandateRequestView = typeof MandateRequestView.Type;
+
+/** `GET /v1/mandates/requests`. */
+export const MandateRequestsList = Schema.Struct({
+  requests: Schema.Array(MandateRequestView),
+});
+export type MandateRequestsList = typeof MandateRequestsList.Type;
+
+/** `POST /v1/mandates/requests/:id/reject`. */
+export const MandateRequestRejected = Schema.TaggedStruct("rejected", {
+  request_id: MandateId,
+});
+export type MandateRequestRejected = typeof MandateRequestRejected.Type;
+
+/** Positive integer expiry in seconds for org policy ceilings and defaults. */
+export const MandatePolicyExpSeconds = Schema.Number.check(
+  Schema.isInt({ identifier: "MandatePolicyExpSeconds", expected: "positive integer seconds" }),
+  Schema.isGreaterThanOrEqualTo(1),
+);
+export type MandatePolicyExpSeconds = typeof MandatePolicyExpSeconds.Type;
+
+export const MandatePolicyBounds = Schema.Struct({
+  exp_seconds: Schema.optionalKey(MandatePolicyExpSeconds),
+  max_depth: Schema.optionalKey(MandateMaxDepth),
+  max_uses: Schema.optionalKey(MandateMaxUses),
+});
+export type MandatePolicyBounds = typeof MandatePolicyBounds.Type;
+
+export const MandateBrowserMode = Schema.Literals(["off", "audit", "enforce"]);
+export type MandateBrowserMode = typeof MandateBrowserMode.Type;
+
+export const MandateOrgPolicy = Schema.Struct({
+  ceilings: MandatePolicyBounds,
+  defaults: MandatePolicyBounds,
+  browser_mode: MandateBrowserMode,
+  browser_deny: Schema.Array(Schema.String),
+});
+export type MandateOrgPolicy = typeof MandateOrgPolicy.Type;
+
+export const MandatePolicyVersion = Schema.Struct({
+  version: NonNegInt,
+  saved_at: Schema.String,
+  saved_by: Schema.String,
+  widened: Schema.Boolean,
+  reasons: Schema.Array(Schema.String),
+  use_id: Schema.NullOr(Schema.String),
+});
+export type MandatePolicyVersion = typeof MandatePolicyVersion.Type;
+
+/** `GET /v1/mandates/policy`. */
+export const MandatePolicyView = Schema.Struct({
+  version: NonNegInt,
+  saved_at: Schema.NullOr(Schema.String),
+  policy: MandateOrgPolicy,
+  history: Schema.Array(MandatePolicyVersion),
+});
+export type MandatePolicyView = typeof MandatePolicyView.Type;
+
+/** `PUT /v1/mandates/policy`. */
+export const MandatePolicySaved = Schema.Struct({
+  version: NonNegInt,
+  widened: Schema.Boolean,
+  reasons: Schema.Array(Schema.String),
+  use_id: Schema.NullOr(Schema.String),
+});
+export type MandatePolicySaved = typeof MandatePolicySaved.Type;
+
+/** `POST /v1/mandates/passkeys/remove`. */
+export const MandatePasskeyRemoved = Schema.Struct({
+  removed: Schema.Literal(true),
+});
+export type MandatePasskeyRemoved = typeof MandatePasskeyRemoved.Type;
