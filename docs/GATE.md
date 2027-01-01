@@ -1037,9 +1037,11 @@ surface, or whose base is not the default branch, needs a human sign-off.
 
 Two branches that have merged each other (a criss-cross) can have more than one merge-base, and each shows
 a different change: from one of them, a merge that throws the base's work away looks like no change at all.
-git lists them by commit date, so eris picks none. Every gate that measures a change from its base refuses
-(exit 3), and a posture's `off` on a tier-1 review does not hold. Merge the base into the branch, which leaves one
-merge-base, and run the check again. A review report recorded before that merge does not carry over it.
+git lists them by commit date, so eris picks none. A gate that measures a change from its base refuses
+(exit 3), and a posture's `off` on a tier-1 review does not hold. In the merge commit CI checks out, the base's tip is
+the one merge-base of the two, so a leg that reads the checkout judges what the merge lands. Merge the base into
+the branch, which leaves one merge-base, and run the check again. A stacked branch meets this when it and its parent
+have each merged the default branch: merge the parent in. A review report recorded before that merge does not carry over it.
 
 ### Ratchets
 
