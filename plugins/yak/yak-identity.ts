@@ -40,6 +40,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
+import { childEnv, withoutBearers } from "../../src/cli/plugin";
 
 // --- Slugs ----------------------------------------------------------------
 
@@ -224,7 +225,7 @@ export async function runBounded(
   try {
     proc = Bun.spawn(cmd, {
       cwd,
-      ...(opts?.env !== undefined ? { env: opts.env } : {}),
+      env: opts?.env ?? childEnv(withoutBearers(process.env)),
       stdout: "pipe",
       stderr: "ignore",
       stdin: "ignore",

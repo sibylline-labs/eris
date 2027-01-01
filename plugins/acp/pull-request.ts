@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import { fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { matchSurfaces } from "eris/gates-contract";
-import type { GitCtx, Runner } from "../../src/cli/gateway";
+import { childEnv, type GitCtx, type Runner, withoutBearers } from "../../src/cli/gateway";
 import type { SessionContext } from "./context";
 import { unescapeMarkdown } from "./routing";
 import { originOf } from "./tpm";
@@ -88,7 +88,7 @@ export interface PullInput {
 
 /** `gh <args>` in the session's directory: its stdout, or null on any failure. */
 const gh = fn("Acp.gh")(function* (i: PullInput, args: ReadonlyArray<string>) {
-  const r = yield* Effect.promise(() => i.runner.run(["gh", ...args], { timeoutMs: GH_TIMEOUT_MS, cwd: i.cwd, env: { ...i.env } }));
+  const r = yield* Effect.promise(() => i.runner.run(["gh", ...args], { timeoutMs: GH_TIMEOUT_MS, cwd: i.cwd, env: childEnv(withoutBearers(i.env)) }));
   return r.kind === "ok" ? r.stdout.toString("utf8") : null;
 });
 

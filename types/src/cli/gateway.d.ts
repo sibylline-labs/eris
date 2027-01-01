@@ -29,7 +29,7 @@ export { claimActiveText, clearWorkbenchSessions, findWorker, heldLoopClaim, mat
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
-export { childEnv, nodeRunner, spawnDetached } from "../runtime/process";
+export { nodeRunner, spawnDetached } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";
 export { lintSkills } from "../runtime/skills-lint";
@@ -191,10 +191,6 @@ export declare function httpAnswer(ask: HttpAsk): Promise<HttpAnswer>;
 export declare function jsonOf(text: string): unknown;
 export * from "./checks-contract";
 export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck, sendCheckRun, withCheckRun } from "./check-run";
-/** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
-export declare function withoutCapabilities(env: Env): Record<string, string | undefined>;
-/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
-export declare function withoutBearers(env: Env): Record<string, string | undefined>;
 /** Minimal allowlisted env for launching a desktop browser (`open` / `xdg-open`): never inherits tokens or secrets. */
 export declare function browserEnv(env: Env): Record<string, string>;
 /** The org an env bearer names, never the bearer: null when `ERIS_YAKS_TOKEN` is unset, empty or names none. */

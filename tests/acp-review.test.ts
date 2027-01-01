@@ -113,6 +113,8 @@ describe("eris acp review over stdio, signed out", () => {
     sb.fake(
       "gh",
       `cd ${JSON.stringify(sb.dir)}
+vars="$(env | cut -d= -f1 | grep -Ei '^(ERIS|OLYMPUS|OPENCODE|BUN_CONFIG_VERBOSE_FETCH|GH)_?' | sort | tr '\\n' ' ')"
+printf '%s| %s\\n' "$vars" "$*" >> gh-env.txt
 case "$*" in
   "pr view"*) cat view.json ;;
   "api --paginate"*) cat files.jsonl ;;
@@ -130,7 +132,7 @@ esac`,
   });
   afterAll(() => sb.cleanup());
   beforeEach(() => {
-    for (const f of ["post.1", "post.2", "post.3", "refuse-inline"]) rmSync(at(f), { force: true });
+    for (const f of ["post.1", "post.2", "post.3", "refuse-inline", "gh-env.txt"]) rmSync(at(f), { force: true });
     policy("{ mechanism: none }");
     changes("src/auth/login.ts", "README.md");
   });
@@ -216,5 +218,28 @@ esac`,
     expect(r.said).toContain(`Posted the review on ${PR_URL} (no findings)`);
     expect(posts()).toHaveLength(1);
     expect(blockIn(posts()[0].body).plugins[0].level).toBe(1);
+  });
+
+  // admits: boundary-io: eris acp review spawns gh for pr view, files pagination, and posting reviews; raw env leaks ERIS_YAKS_TOKEN, capabilities, and BUN_CONFIG_VERBOSE_FETCH across the OS spawn boundary.
+  it("strips eris bearers, capabilities, and BUN_CONFIG_VERBOSE_FETCH from every gh child spawned during a review", async () => {
+    /** When pull-request.ts or review.ts spread raw i.env into gh, credentials leak to gh extensions/hooks: observed in the environment recorded by the stand-in gh executable on PATH. */
+    const org = "01JZ8K3M4N5P6Q7R8S9T0V1W2Z";
+    const r = await review("eris-review: done\n", [`Review ${PR_URL}`], {
+      ERIS_YAKS_TOKEN: ["sib", org, "A".repeat(43)].join("_"),
+      ERIS_MANDATE: ["mnd", org, "B".repeat(43)].join("_"),
+      ERIS_GATES_APPROVAL: ["mnd", org, "C".repeat(43)].join("_"),
+      ERIS_BUS_LEASE: ["ebl", org, "D".repeat(43)].join("_"),
+      OLYMPUS_TOKEN: "olympus-secret",
+      OPENCODE_PASSWORD: "opencode-secret",
+      BUN_CONFIG_VERBOSE_FETCH: "curl",
+      GH_TOKEN: "gh-kept",
+    });
+    expect(r.said).toContain(`Posted the review on ${PR_URL}`);
+    const lines = readFileSync(at("gh-env.txt"), "utf8").trim().split("\n");
+    expect(lines.some((l) => l.includes("| pr view"))).toBe(true);
+    expect(lines.some((l) => l.includes("| api --paginate"))).toBe(true);
+    expect(lines.some((l) => l.includes("| api --method POST"))).toBe(true);
+    const leaked = /ERIS_YAKS_TOKEN|ERIS_MANDATE|ERIS_GATES_APPROVAL|ERIS_BUS_LEASE|OLYMPUS_TOKEN|OPENCODE_PASSWORD|BUN_CONFIG_VERBOSE_FETCH/i;
+    expect(lines.filter((l) => leaked.test(l) || !l.includes("GH_TOKEN"))).toEqual([]);
   });
 });

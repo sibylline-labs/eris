@@ -113,8 +113,9 @@ export const runWidgets: VerbHandler = async (args, ctx) => {
   subprocess adapter, so the deadline kills the whole tree. Never spawn one
   yourself.
   A program with credentials of its own (`git`, `gh`) runs on
-  **`withoutBearers(env)`**, so it never inherits the login bearer or a mandate
-  handle. A handler imports it from src/cli/gateway.ts.
+  **`childEnv(withoutBearers(env))`**, so it never inherits the login bearer,
+  a mandate handle, or `BUN_CONFIG_VERBOSE_FETCH`. Both are exported from
+  src/cli/plugin.ts (and src/cli/gateway.ts and `eris/sdk`).
 - Fan work out through **`runPool(items, concurrency, worker)`**, with the concurrency from
   **`resolveConcurrency(readEnv(env, "ERIS_BATCH_CONCURRENCY"))`**: bounded, never one promise per item.
 - Read the repo's own manifest (`eris.config.ts` or `eris.yaml`, [CONFIG.md](../CONFIG.md)) with **`nearestErisYaml(startDir)`**: the

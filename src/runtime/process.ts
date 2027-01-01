@@ -84,12 +84,31 @@ export interface Runner {
 const STRIPPED_ENV = ["BUN_CONFIG_VERBOSE_FETCH"];
 const FORCE_CLOSE_MS = 1000;
 
-export function childEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+/** What `env` holds that can spend or approve something: a mandate handle, a policy approval, a bus lease. */
+const CAPABILITY_ENV = new Set(["ERIS_MANDATE", "ERIS_GATES_APPROVAL", "ERIS_BUS_LEASE"]);
+
+export function childEnv(env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined && !STRIPPED_ENV.includes(k.toUpperCase())) out[k] = v;
   }
   return out;
+}
+
+/** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
+export function withoutCapabilities(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !CAPABILITY_ENV.has(k.toUpperCase())));
+}
+
+/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
+export function withoutBearers(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(withoutCapabilities(env)).filter(
+      ([k]) =>
+        !/^(?:ERIS|OLYMPUS)_.*(?:TOKEN|SECRET|KEY|PASSWORD|PASS|BEARER|CREDENTIAL|LEASE|APPROVAL|MANDATE)$/i.test(k) &&
+        !/^OPENCODE_.*(?:PASSWORD|TOKEN|SECRET|KEY)$/i.test(k),
+    ),
+  );
 }
 
 /**

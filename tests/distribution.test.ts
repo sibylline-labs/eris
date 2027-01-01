@@ -202,6 +202,8 @@ describe("the package's exports", () => {
       "usageLine",
       "warn",
       "withCheckRun",
+      "withoutBearers",
+      "withoutCapabilities",
       "workbenchPlugin",
       "writeYaksFileConfig",
       "yakPlugin",

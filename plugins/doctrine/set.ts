@@ -44,7 +44,7 @@ import {
   succeed,
 } from "eris/gates-contract";
 import { scanStrings } from "eris/outbound-scan";
-import { CliExit, readArgs, renderFailureBlock, runCommand, shownWord, type VerbContext } from "../../src/cli/plugin";
+import { childEnv, CliExit, readArgs, renderFailureBlock, runCommand, shownWord, type VerbContext, withoutBearers } from "../../src/cli/plugin";
 import plugin from "./index";
 import { inDoctrineStore } from "./org-tree";
 import { type PullDeps, resolveOrg } from "./pull";
@@ -235,7 +235,7 @@ async function actorFor(ctx: VerbContext, flag: string | undefined): Promise<str
   if (flag !== undefined && flag !== "") return flag;
   const session = ctx.env.CLAUDE_CODE_SESSION_ID ?? ctx.env.OPENCODE_SESSION_ID;
   if (session !== undefined && session !== "") return `session:${session}`;
-  const email = await runCommand(["git", "config", "user.email"], { env: ctx.env, timeoutMs: 30_000 });
+  const email = await runCommand(["git", "config", "user.email"], { env: childEnv(withoutBearers(ctx.env)), timeoutMs: 30_000 });
   return (email.kind === "ok" ? email.stdout.toString("utf8").trim() : "") || ctx.env.USER || "unknown";
 }
 
