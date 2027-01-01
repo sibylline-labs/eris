@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-417",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-417",
+  "recorded_at": "2027-01-01T21:54:30.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-417.md",
+   "sha256": "88612a3c2803fd6c70b0da40b104f8b3d69fcad460ae0303ea87a4d12bd046a3",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE22S0W7aMBSG7/sUR+ymRYWQkEBoxTRWsapat6JkqyaNCRvnhHgEO7IdaKVe9B22J+yT7CS0d7tJ4vj4///z+byDWZ1JB2ltci7QwsvzX1gkvdAfn5z03n5fAOO1KxicskwL62W49+zrCa/Z6e8ydg624EE0AhavkfM8jgX6GOAkXo+Hg3AU58HED0chj6PBEMNgkkdhHIyjcT6IAiGyYTTyB2EUZcjOgKsMmEVh0FlGQa5Kbi3FEwWKLWYUaPbdZy/Pf+gdkzVLj6t02FQnuJd4wAwK5E2t4JMwxpjnfJTx9XAswnAYxNyP8uF4Moo4x1E8wTBvzt7VTugdtdztLmZp2u3CaQBG1yqzoHOQKsMK6aEc8Bad3qMBVnGx5RvCseEObU9o5QwXzrNGeAYFysr1qRVKWpX1RqpjoVerUovt/3baTl83WujXs2/zI+cGDpk4ewkDWDcCUm3O6XvHf2vTfkilDWgKetannu7RyFw22PChKqWg1KyRW6Wfbxarq7v7eXLz9XqV3N3OU5iCwgOk6E5/dowu8cJVuw9+59cZA16W+lBK6wgDMGmvmt7JO6GyVJAdA4O/UTgLtTK4oUo0mHlKq57dygoaPUqdSULiekZrB0W94wr2x4TGksCOkzo+EL2ebURBq/LxsrlF0pGCl18IACF6dWxBWWAf57NknqwWyfzTzY9VMqe4wmhrwRUIeV2WcFQrJYXiZUvxLS17H/kB64mCm2OVbf2MkWhvpSKXdiAzrU2ztAwscaS7Jwze0izV09I8LZXH4CBdAcw9VkjDgv1mDppRmU6n0LGugdVhsKm5yfon/wDdNLbsfQMAAA==",
+    "bytes": 893
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: ca948e8afa6dab37c44328a15f37965aae689e4f",
+    "sha256": "c1b7d95ae6d2f4399a76e6161551321d26df7eae2f42091a6a9221df6f92ab46"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff, 2 rounds; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "4a91ce25c7e9beca46e76c39ca78e683292fc30b502dd06fa31bbc1aff5be3e2"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-417",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-417",
+  "recorded_at": "2027-01-01T21:54:30.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-417.md",
+   "sha256": "fd849e5b86feeedbdccfc42c097bdd3cf6f44c7122fb8249723960aebfded077",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE1WRTW7bMBCF9znFAN3ErmVZEvWXrrJo1kEMdK0ROZSISKRAUk696yF6wp6kIxtF0AVBYB7fwzePX+BZXcgH9AYneKOLoQ/48+s3vL4lIqsfHhI4r16jpCfocI1jB4+dcjKkii5puEsh3ZTjrLoDhBHzsoKu6QlRN42kjHJqm74uTqJqdN5mohLYlKeCRN7qUjR5Xdb6VOZSqqKsspMoS0XdDtAq6AJJTzF0DHKnI88kg3PDROlAs7EmEYklZ5lMewojSGcj/YwHIK2dj9CNZhgZLQfvVqvC7jNLwUioOFBiKxpqUGOlsC9qKUSRN5iVuqjbqkSkqmlJ6I3jB3llZHyC/f71+Xze7+HxBG4hC9pYZewQAKV3Ifxr7L9FvgFO3PRGkmSfjpfsAC85nwL4P4w2zCYnF/j6MHGEyVwIFu96Cre8dzNNrA0regXzGjEaZ8PueOdjv7xNeLUYJCSJdd9nE7mFjjuLSbwuHJQkciT5vk0xxGTwtECQyFV+ZR+FyJ3mbZq3O36xeBxmZBAb2Rii5w42Z5B+7e9BPB9NiM5fWYjoB4rMuFoTU3bR4G9MEFbD4YfbHtLNi9k26Y1FfwXnUU5064hxyB4f/gKlLyfKowIAAA==",
+    "bytes": 675
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: ca948e8afa6dab37c44328a15f37965aae689e4f",
+    "sha256": "c1b7d95ae6d2f4399a76e6161551321d26df7eae2f42091a6a9221df6f92ab46"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff, 2 rounds; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "fd094875f2cf7fdba0f5d59326dac33432570cee923961c163e10286b2cd1ac8"
+   }
+  ]
+ }
+]
