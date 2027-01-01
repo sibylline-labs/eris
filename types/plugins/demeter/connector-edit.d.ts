@@ -72,17 +72,17 @@ export declare const updateConnector: (api: DemeterAdapterShape, a: {
     readonly slug: string;
     readonly updated_at: string;
     readonly created_at: string;
-    readonly connector_id: string;
-    readonly auth: {
-        readonly [x: string]: unknown;
-        readonly kind: string;
-    };
     readonly rules: readonly {
         readonly host: string;
         readonly methods: readonly string[];
         readonly path_prefixes: readonly string[];
         readonly exact_paths?: readonly string[] | undefined;
     }[];
+    readonly connector_id: string;
+    readonly auth: {
+        readonly [x: string]: unknown;
+        readonly kind: string;
+    };
     readonly repos: readonly string[];
     readonly triggers: readonly string[];
     readonly has_secret: boolean;

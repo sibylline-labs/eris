@@ -638,6 +638,15 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   unrelated branch never answers `@unlock not-needed`. It is required when an external PR-scoped review
   gate (`linear-review`) sits in the bar so PR-number binding is verified, and it names the pull request
   in a `linear-review` dispatch row (`<N>` when absent).
+- On `--unlock merge`, a repository-root `gates.yaml` (`schema: gates-policy@2`) is read and validated
+  strictly across the merge-base, `HEAD`, and the working tree (failing closed with
+  [`gate-policy-invalid`](ERRORS.md#gate-policy-invalid) when unreadable, symlinked, or malformed).
+  Matching rules that require receipt gates (`receipt:<gate>` or `{ receipt: <gate>, allow_skipped?, require_human_grant?, effort? }`)
+  are unioned monotonically across sides (so a PR cannot weaken or drop merge-base rules), print
+  `@policy-rule\t<rule-id>\t<matched-files>` plus each required gate row, never return
+  `@unlock\tnot-needed\tmerge` while any required receipt is missing, blocking, stale, or disallowed
+  `SKIPPED`, emit the matching `@dispatch` row for `adversarial-review` or `linear-review`, and name
+  the triggering `gates.yaml` rule and matched file(s) in refusal output.
 
 #### Other open pull requests in the diff
 

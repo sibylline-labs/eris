@@ -298,6 +298,9 @@ async function crossings(g: Git, top: string, registry: string, from: string, to
     if (file === null) return null;
     add(`governance file ${p}`, file);
   }
+  const policyFile = await recordAt(g, top, from, "gates.yaml");
+  if (policyFile === null) return null;
+  if (policyFile !== "") add("gate policy gates.yaml", policyFile);
   return at;
 }
 

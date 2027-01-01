@@ -39,6 +39,7 @@ export * from "./retry";
 export * from "./receipt";
 export * from "./review-report";
 export * from "./surfaces-eval";
+export * from "./gates-policy";
 export * from "./monotone";
 export * from "./ratchet";
 export * from "./ladder";

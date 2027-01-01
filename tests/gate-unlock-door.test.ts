@@ -1721,7 +1721,7 @@ describe("receipts recorded before a merge of the base", () => {
     ["a base that edits the class list of a surface only the change registers", "changed what it is judged by (docs/payments.md)", { seed: (d) => write(d, "docs/payments.md", "## P1: one\n"), change: (d) => (write(d, ".claude/surfaces.yml", REGISTRY(BILLING + PAYMENTS)), write(d, "src/payments/a.ts", "p\n")) }, (d) => write(d, "docs/payments.md", "## P1: one\n\n## P2: two\n")],
     ["the branch's own edit of a class list among its notes", "the branch has since changed what it is judged by (thoughts/vocabulary/auth.md)", { seed: (d) => write(d, "thoughts/vocabulary/auth.md", "## A1: one\n\n## A2: two\n"), after: (d) => write(d, "thoughts/vocabulary/auth.md", "## A1: one\n") }, unrelated],
     ["a base that edits a registered review skill", "changed what it is judged by (skills/", { seed: (d) => write(d, "skills/code-quality-review/SKILL.md", "# r\n") }, (d) => write(d, "skills/code-quality-review/SKILL.md", "# r2\n")],
-    ["a base that edits the repo's gate policy", "changed what it is judged by (gates.yaml)", { seed: (d) => write(d, "gates.yaml", "a: 1\n") }, (d) => write(d, "gates.yaml", "a: 2\n")],
+    ["a base that edits the repo's gate policy", "changed what it is judged by (gates.yaml)", { seed: (d) => write(d, "gates.yaml", "schema: gates-policy@2\nrules: []\n") }, (d) => write(d, "gates.yaml", "schema: gates-policy@2\nrules: [] # reviewed\n")],
     ["a base that edits the root manifest", "changed what it is judged by (eris.yaml)", { seed: (d) => write(d, "eris.yaml", "ratchets: []\n") }, (d) => write(d, "eris.yaml", "ratchets: [] # reviewed\n")],
     ["a linked door that newly reaches the change", "links external doors", { registry: REGISTRY(BILLING + LINKED) }, (d) => write(d, "src/api.ts", 'import "./auth/login";\n'), { changeImpact: REACHED }],
     ["a linked door, reaching or not, whose earlier reach is unknown", "links external doors", { registry: REGISTRY(BILLING + LINKED) }, unrelated, { changeImpact: facts() }],
@@ -2163,7 +2163,8 @@ ${extra}${REVIEW_SKILLS}`;
     expect({ rc: twice.rc, said: twice.stderr.includes(`more than once: ${BILL}`) }).toEqual({ rc: 3, said: true });
 
     for (const file of ["gates.yaml", ".gates/jwks.json", "eris.config.ts"]) {
-      const bent = reachedShop({}, (d) => write(d, file, "x\n"));
+      const content = file === "gates.yaml" ? "schema: gates-policy@2\nrules: []\n" : "x\n";
+      const bent = reachedShop({}, (d) => write(d, file, content));
       const list = doors({ id: BILL, reaches: via, through: [LOGIN_TS], clear: [file, "review.md"] }, { id: REFUND });
       await refused(await bent.judge([bent.review(bent.head, [bent.on(bent.head, "auth")])], list), `what surfaces are judged by (${file})`);
     }

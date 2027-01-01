@@ -73,6 +73,7 @@
  * else `gate-unlock-human`, naming every reason.
  */
 
+import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import {
   activePosture,
@@ -85,7 +86,12 @@ import {
   EXTERNAL_REVIEW_GATES,
   type DoctrineRead,
   GATE_INLINE_KINDS,
+  GATE_RECEIPT_SCHEMA_V3,
   GATE_REVIEW_EFFORTS,
+  GATES_POLICY_FILE,
+  type GatesPolicyFile,
+  type GatesPolicyReceiptReq,
+  gatesPolicyIssuesText,
   type GateActor,
   type GateArtifact,
   type GateReceipt,
@@ -95,14 +101,19 @@ import {
   GUARDED_CLASSES,
   decodeListedReceipt,
   doorSignoffScope,
+  hasValidSkipMandateStamp,
   invalidDoctrine,
+  isAtOrAfterCutover,
   isBlankGrant,
   isGateReviewReportEvidence,
+  isHumanGrant,
   isValidTargetRepo,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
   listReceipts,
+  type MatchedGatesPolicyRule,
+  matchGatesPolicy,
   parseTimestampMs,
   policyHash,
   RAISE_ALL,
@@ -112,7 +123,9 @@ import {
   retryRateLimited,
   U_CLASSES,
   type UClass,
+  unionGatesPolicyMatches,
   unlockReviewGates,
+  validateGatesPolicyYaml,
 } from "eris/gates-contract";
 import { isCheckedBranch, recordedAtOf } from "./artifact";
 import { targetChanges } from "./burden";
@@ -412,6 +425,78 @@ function isAuditStale(ageMs: number, ttl: string): boolean {
 
 function unresolved(what: string, fix = "Check out the PR with fetch-depth: 0 so its base and head commits are present."): never {
   return precondition("gate-unlock-unresolved", what, fix);
+}
+
+function policyInvalid(file: string, why: string): never {
+  return precondition(
+    "gate-policy-invalid",
+    `${file}: ${why}`,
+    "Make gates.yaml a valid gates-policy@2 file (schema: gates-policy@2, rules: [...]) with no symlinks, duplicate keys, anchors, or raw tokens.",
+  );
+}
+
+function isMissingFsError(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
+/**
+ * The repo's `gates.yaml` committed at `rev`, decoded strictly as `gates-policy@2`; null only when `rev` has no such entry.
+ * Symlinks, gitlinks, non-regular entries, and invalid policies fail closed (`gate-policy-invalid`); git failures stop (`gate-unlock-unresolved`).
+ */
+async function gatesPolicyAt(g: Git, top: string, rev: string, label: string): Promise<GatesPolicyFile | null> {
+  const ls = await run(g, top, ["ls-tree", "-z", rev, "--", GATES_POLICY_FILE]);
+  if (!ok(ls)) return unresolved(`git could not list ${GATES_POLICY_FILE} at ${label}`, "Re-run; check 'git ls-tree' works in this checkout.");
+  const entry = ls.stdout.toString("utf8").split("\0")[0] ?? "";
+  if (entry === "") return null;
+  const tab = entry.indexOf("\t");
+  const header = tab === -1 ? entry : entry.slice(0, tab);
+  if (header.startsWith("120000 ")) return policyInvalid(`${GATES_POLICY_FILE} (${label})`, "a symlink; gates.yaml must be a regular file");
+  if (header.startsWith("160000 ")) return policyInvalid(`${GATES_POLICY_FILE} (${label})`, "a gitlink/submodule; gates.yaml must be a regular file");
+  if (!/^(?:100644|100755) blob [0-9a-f]{40,}$/.test(header)) {
+    return policyInvalid(`${GATES_POLICY_FILE} (${label})`, "not a regular file");
+  }
+  const shown = await run(g, top, ["show", `${rev}:${GATES_POLICY_FILE}`]);
+  if (!ok(shown)) return unresolved(`git could not read ${GATES_POLICY_FILE} at ${label}`, "Re-run; check 'git show' works in this checkout.");
+  const v = validateGatesPolicyYaml(shown.stdout.toString("utf8"));
+  return v.ok ? v.value : policyInvalid(`${GATES_POLICY_FILE} (${label})`, gatesPolicyIssuesText(v.issues));
+}
+
+/**
+ * The repo's working-tree `gates.yaml`, decoded strictly as `gates-policy@2`; null only when absent on disk.
+ * Symlinks, directories, unreadable files, and invalid policies fail closed (`gate-policy-invalid`).
+ */
+function worktreeGatesPolicy(top: string): GatesPolicyFile | null {
+  const abs = join(top, GATES_POLICY_FILE);
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(abs);
+  } catch (e) {
+    if (isMissingFsError(e)) return null;
+    return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, `cannot stat: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (st.isSymbolicLink()) return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, "a symlink; gates.yaml must be a regular file");
+  if (!st.isFile()) return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, "not a regular file");
+  let text: string;
+  try {
+    text = readFileSync(abs, "utf8");
+  } catch (e) {
+    if (isMissingFsError(e)) return null;
+    return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, `cannot read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const v = validateGatesPolicyYaml(text);
+  return v.ok ? v.value : policyInvalid(`${GATES_POLICY_FILE} (working tree)`, gatesPolicyIssuesText(v.issues));
+}
+
+const shownPolicyPath = (p: string): string => p.replace(/[\x00-\x1f\x7f]+/g, " ");
+
+function policyRuleLabel(m: MatchedGatesPolicyRule): string {
+  if (m.matched_files.length > 0) {
+    const shown = m.matched_files.slice(0, 5).map(shownPolicyPath).join(", ");
+    return m.matched_files.length > 5 ? `${shown}, and ${m.matched_files.length - 5} more` : shown;
+  }
+  if (m.matched_surfaces.length > 0) return `surface ${m.matched_surfaces.join(", ")}`;
+  return "always";
 }
 
 /** A linked door the change reaches, and the surface that links it. */
@@ -1080,12 +1165,40 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   ];
   const reachOnly = [...new Set(doorSurfaces)].filter((s) => !names.includes(s)).sort();
   const crossings = [...names, ...reachOnly];
+  let policyMatches: readonly MatchedGatesPolicyRule[] = [];
+  if (input.action === "merge") {
+    const [basePolicy, headPolicy] = await Promise.all([
+      gatesPolicyAt(g, top, fork, "merge-base"),
+      gatesPolicyAt(g, top, "HEAD", "HEAD"),
+    ]);
+    const wtPolicy = worktreeGatesPolicy(top);
+    let targetBranch: string | null =
+      target ?? (SHA_40.test(input.base) ? null : input.base.replace(/^(?:refs\/remotes\/)?origin\//, "").replace(/^refs\/heads\//, ""));
+    if (targetBranch === null && (await onDefaultBranch(g, top, tip))) {
+      const sym = await run(g, top, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+      if (ok(sym)) {
+        const name = sym.stdout.toString("utf8").trim().replace(/^origin\//, "");
+        if (name !== "") targetBranch = name;
+      }
+    }
+    const surfaceTaxonomies: Record<string, string> = {};
+    for (const reg of [headRegistry, baseRegistry]) {
+      if (reg === null) continue;
+      for (const [sName, spec] of Object.entries(reg.surfaces)) {
+        surfaceTaxonomies[sName] = vocabularyPath(sName, spec);
+      }
+    }
+    const sides = [basePolicy, headPolicy, wtPolicy]
+      .filter((p): p is GatesPolicyFile => p !== null)
+      .map((p) => matchGatesPolicy(p, { changedFiles: changed, crossedSurfaces: crossings, targetBranch, surfaceTaxonomies }));
+    policyMatches = unionGatesPolicyMatches(sides);
+  }
   const origin = await originSlug(g, top);
   const never = hardRule(input.action, { target: input.target, effectKind: input.effectKind, origin });
   if (input.repo !== undefined && origin !== null && input.repo.toLowerCase() !== origin.toLowerCase()) {
     return unresolved(`expected repo ${input.repo} does not match checkout origin ${origin}`, "Run check --unlock from a checkout of the target repository.");
   }
-  const nothingCrossed = crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && never === null;
+  const nothingCrossed = crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && policyMatches.length === 0 && never === null;
   // A diff that crosses nothing owes nothing, unless its base may hide what it crosses: `--pr` was held to
   // its target above; anything else judged off the default branch asks GitHub which branch it targets.
   const baseHeld = input.action !== "merge" || target !== undefined || !nothingCrossed || (await onDefaultBranch(g, top, tip));
@@ -1133,6 +1246,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const skills: NonNullable<Checking["skills"]> = {};
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
+  const policyReviewSkills = baseRegistry?.review_skills !== undefined ? reviewSkills : undefined;
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   // A merge ships the change; a deploy or an effect runs the whole tree at the head, so only a merge reads past
   // a merge of the base, and only once `--pr` or the CI event has named the branch the change lands on. Under
@@ -1165,6 +1279,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
       readonly mandateActive?: boolean | undefined;
       readonly proseCutoverAt?: string | undefined;
+      readonly reviewSkills?: ReadonlyArray<string> | undefined;
+      readonly overrideReviewSkills?: boolean | undefined;
     },
   ): Checking => ({
     input: {
@@ -1174,7 +1290,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       issue,
       warn: input.warn,
       reviews: input.reviews,
-      reviewSkills,
+      ...((extra?.overrideReviewSkills === true ? extra.reviewSkills : reviewSkills) !== undefined
+        ? { reviewSkills: extra?.overrideReviewSkills === true ? extra.reviewSkills : reviewSkills }
+        : {}),
       mandateActive: extra?.mandateActive ?? listing.mandateActive,
       proseCutoverAt: extra?.proseCutoverAt ?? listing.proseCutoverAt,
       ...(at !== undefined ? { head: at } : {}),
@@ -1310,7 +1428,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     for (const name of [...governedSurfaces].sort()) {
       await readLock(name, baseRegistry?.surfaces[name]?.ledger);
     }
-    if (reasons.length === 0) {
+    if (policyMatches.length === 0 && reasons.length === 0) {
       input.out(`@unlock\tnot-needed\t${input.action}`);
       return "not-needed";
     }
@@ -1713,6 +1831,158 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
 
+  // Evaluate matching `gates.yaml` (`gates-policy@2`) receipt rules on merge, independent of
+  // `.claude/surfaces.yml` two-way doors so missing/blocking required receipts never read `not-needed`.
+  const judgePolicyGate = async (rule: MatchedGatesPolicyRule, matchedLabel: string, req: GatesPolicyReceiptReq) => {
+    const [gateName, qualifier] = splitGate(req.gate);
+    const l = latest.get(gateName);
+    const effort = (GATE_REVIEW_EFFORTS as readonly string[]).includes(qualifier ?? "") ? (qualifier as GateReviewEffort) : undefined;
+    const policyJudge = (requiredEffort?: GateReviewEffort) =>
+      statusOf(judgeOn(input.issue, atHead, requiredEffort, { overrideReviewSkills: true, reviewSkills: policyReviewSkills }), l, read);
+    let status: string;
+    let why: string | undefined;
+    if (l === undefined) {
+      status = "missing";
+    } else if (EXTERNAL_REVIEW_GATES.has(gateName)) {
+      if (qualifier !== undefined && qualifier !== CLEAN_QUALIFIER) {
+        status = "unjudged";
+        why = `the :${qualifier} qualifier is not one eris judges on the external ${gateName} gate (only :${CLEAN_QUALIFIER}), so it never unlocks`;
+      } else {
+        const j = await policyJudge(undefined);
+        status = j.status;
+        why = j.why;
+        if (status === "pass" && qualifier === CLEAN_QUALIFIER && l.receipt.verdict !== "PASS") {
+          status = "not-clean";
+          why = `the latest receipt is ${l.receipt.verdict}, not PASS; re-run it clean and record PASS`;
+        }
+      }
+    } else if (isReviewGate(gateName) || effort !== undefined) {
+      if (rule.surface !== undefined) {
+        const j = await judgeBarGate(
+          rule.surface,
+          gateName,
+          qualifier,
+          l,
+          (requiredEffort) => policyJudge(requiredEffort),
+          async () => ({ why: `no earlier review carries across commits for gates.yaml rule ${rule.id}`, unnamed: true }),
+        );
+        status = j.status;
+        why = j.why;
+      } else if (qualifier !== undefined && effort === undefined && qualifier !== CLEAN_QUALIFIER) {
+        status = "unjudged";
+        why = `the :${qualifier} qualifier is not one eris judges (${[...GATE_REVIEW_EFFORTS, CLEAN_QUALIFIER].join(", ")}), so it never unlocks`;
+      } else {
+        const j = await policyJudge(effort);
+        status = j.status;
+        why = j.why;
+        if (status === "pass") {
+          const reports = l.receipt.evidence.filter(isGateReviewReportEvidence);
+          if (reports.length === 0) {
+            status = "no-report";
+            why = `the receipt carries no review-report@1; record ${gateName} with a review-report@1${effort !== undefined ? ` at effort ${effort} or above` : ""}`;
+          } else if (qualifier === CLEAN_QUALIFIER && l.receipt.verdict !== "PASS") {
+            status = "not-clean";
+            why = `the latest receipt is ${l.receipt.verdict}, not PASS; re-run it clean and record PASS`;
+          }
+        }
+      }
+    } else if (qualifier !== undefined && qualifier !== CLEAN_QUALIFIER) {
+      status = "unjudged";
+      why = `the :${qualifier} qualifier is not one eris judges (${[...GATE_REVIEW_EFFORTS, CLEAN_QUALIFIER].join(", ")}), so it never unlocks`;
+    } else {
+      const j = await policyJudge(undefined);
+      status = j.status;
+      why = j.why;
+      if (status === "pass" && qualifier === CLEAN_QUALIFIER && l.receipt.verdict !== "PASS") {
+        status = "not-clean";
+        why = `the latest receipt is ${l.receipt.verdict}, not PASS; re-run it clean and record PASS`;
+      }
+    }
+
+    let passed = false;
+    if (status === "skipped" && l !== undefined) {
+      if (!req.allow_skipped) {
+        why = "SKIPPED is not allowed (allow_skipped: false)";
+      } else if (req.require_human_grant) {
+        const r = l.receipt;
+        const humanSkip =
+          r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined
+            ? hasValidSkipMandateStamp(r, input.issue) && r.mandate.id === r.mandate.root_id
+            : listing.mandateActive !== true && !isAtOrAfterCutover(l.at, listing.proseCutoverAt) && isHumanGrant(r.authorized);
+        if (humanSkip) passed = true;
+        else why = "require_human_grant is true: SKIPPED receipt lacks a direct human grant or passkey mandate";
+      } else {
+        passed = true;
+      }
+    } else if (status === "pass" && l !== undefined) {
+      const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
+      if (!b.bound) {
+        status = "stale-head";
+        why = b.why;
+      } else if (req.require_human_grant) {
+        const grantGap = humanGrantGap(l, "pass", {
+          issue: input.issue,
+          expectedScope: doorSignoffScope(gateName, input.issue),
+          proseCutoverAt: listing.proseCutoverAt,
+          requireMandate: listing.mandateActive === true,
+        });
+        if (grantGap !== null) {
+          status = grantGap;
+          why = grantGap;
+        } else {
+          passed = true;
+        }
+      } else {
+        passed = true;
+      }
+    }
+
+    input.out(`${req.gate}\t${status}\t${l?.receipt.verdict ?? "-"}`);
+    if (!passed) {
+      barGateFailed = true;
+      const source = `${GATES_POLICY_FILE} rule ${rule.id} (${matchedLabel})`;
+      reasons.push(`${source}: ${req.gate}: ${status}${why !== undefined ? ` (${why})` : ""}`);
+      if (gateName === REVIEW_DISPATCH.gate) {
+        if (l === undefined || l.receipt.verdict === "SKIPPED") {
+          dispatch = true;
+        } else {
+          const a = l.receipt.artifact;
+          const namedCommit = a._tag === "git" && a.commit !== undefined;
+          const past = await speaksFor(l.receipt);
+          const moved = namedCommit && past.moved === true && movedPast(l.receipt, past);
+          if (moved) dispatch = true;
+          else if (!namedCommit) reasons.push(`${source}: ${req.gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
+          else if (!["no-report", "wrong-surface", "stale-head"].includes(status)) {
+            reasons.push(`${source}: ${req.gate} covers this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+          }
+        }
+      }
+      if (gateName === LINEAR_REVIEW_DISPATCH.gate) {
+        if (l === undefined || l.receipt.verdict === "SKIPPED") {
+          dispatchLinear = true;
+        } else {
+          const lr = linearReviewHead(l.receipt);
+          const moved = lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || movedPast(l.receipt, await commitBoundToHead(g, top, lr.headSha, head)));
+          if (moved) dispatchLinear = true;
+          else if (lr === null) reasons.push(`${source}: ${req.gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
+          else if (input.pr === undefined) {
+            if (status !== "stale-head") reasons.push(`${source}: ${req.gate} requires --pr <N> to verify PR-number binding (receipt names PR #${lr.pr}); re-run with --pr <N>`);
+          } else {
+            reasons.push(`${source}: ${req.gate} was recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+          }
+        }
+      }
+    } else if (!barUsed.some((b) => b.gate === req.gate)) {
+      barUsed.push({ gate: req.gate, id: l?.id, receipt: l?.receipt });
+    }
+  };
+
+  for (const rule of policyMatches) {
+    const matchedLabel = policyRuleLabel(rule);
+    input.out(`@policy-rule\t${rule.id}\t${matchedLabel}`);
+    for (const req of rule.receipts) await judgePolicyGate(rule, matchedLabel, req);
+  }
+
   // Fail closed if a one-way door with a bar somehow resolved zero crossed surfaces and no governance reason.
   if (!twoWay && hasBar && crossings.length === 0 && !governanceHuman && reasons.length === 0) {
     reasons.push(`one-way ${input.action} has no resolvable surface bar, so ${input.action} stays human-signed`);
@@ -1726,12 +1996,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
 
-  if (twoWay && never === null && reasons.length === 0) {
+  if (twoWay && policyMatches.length === 0 && never === null && reasons.length === 0) {
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
-  if (!twoWay && never === null && reasons.length === 0) {
-    if (input.announce === undefined) {
+  if ((!twoWay || policyMatches.length > 0) && never === null && reasons.length === 0) {
+    const needsAnnounce = !twoWay && hasBar && input.announce !== undefined;
+    if (!needsAnnounce) {
       input.out(`@unlock\tunlocked\t${input.action}`);
       return "unlocked";
     }
