@@ -16,7 +16,8 @@ rules:
   # Tier-1 authorization surface: the modules that decide whether an agent may
   # pass a one-way door without a human, evaluate review/remediation bars, enforce
   # human-only grants, or classify monotone governance changes, and the files that
-  # say what those modules hold a change to.
+  # say what those modules hold a change to. A directory ends in `**/*`, not `**`:
+  # gates-action's `**` stops at a newline in a file name, and its `*` does not.
   - id: auth
     when:
       paths:
@@ -62,12 +63,12 @@ rules:
         # The one place a mandate handle is unwrapped and sent, with the receipt or policy it signs
         - packages/gates-contract/src/client.ts
         # Mandate handles, and the passkey approval a policy push waits for
-        - plugins/mandate/**
+        - plugins/mandate/**/*
         - plugins/doctrine/approval.ts
         # What a change is judged by: this policy, the surface registry, the class lists
         - gates.yaml
         - .claude/surfaces.yml
-        - docs/dev/surfaces/**
+        - docs/dev/surfaces/**/*
     require:
       - receipt: audit-surfaces
         allow_skipped: false

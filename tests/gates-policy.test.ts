@@ -367,6 +367,14 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
         }
       }
 
+      // Each directory the rule covers, through the pinned CLI's own matcher: a newline in a file name escapes its `**`.
+      for (const file of ["plugins/mandate/service.ts", "plugins/mandate/a\nb.ts", "plugins/mandate/deep/er/a\nb.ts", "docs/dev/surfaces/a\nb.md"]) {
+        const held = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", "--file", file, "--format", "json"]);
+        expect({ file, status: held.status }).toEqual({ file, status: 1 });
+      }
+      const unrelated = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", "--file", "docs/GATE.md", "--format", "json"]);
+      expect(unrelated.status).toBe(0);
+
       mkdirSync(join(REPO, ".scratch"), { recursive: true });
       const dir = mkdtempSync(join(REPO, ".scratch", "gates-eval-"));
       try {
