@@ -233,27 +233,17 @@ export const BudgetOpenAsk = Schema.Struct({
 });
 export type BudgetOpenAsk = typeof BudgetOpenAsk.Type;
 
-/** A listing filter; an absent member does not filter. `limit` caps the rows (the service's default 50, at most `ASKS_LIST_MAX`). */
+/** A listing filter; an absent member does not filter. */
 export interface AskQuery {
   readonly issue?: string | undefined;
   readonly state?: AskState | undefined;
   readonly blocking?: boolean | undefined;
-  readonly limit?: number | undefined;
 }
 
-/** The most rows one listing returns (the service's `LIST_MAX`); the route has no cursor, so a full page may be partial. */
+/** The most rows one page holds (the service's `LIST_MAX`); a listing follows `next` past it. */
 export const ASKS_LIST_MAX = 100;
-/** The rows a listing returns when `limit` is absent (the service's default). */
-export const ASKS_LIST_DEFAULT = 50;
-
-/** A listing came back full, so asks past the page may be missing: a partial listing never reads as complete. */
-export function asksListingTruncated(what: string): ErisError {
-  return ErisError.precondition("asks-listing-truncated", {
-    what: `${what}; asks past that page may be open, so the check fails closed`,
-    fix: "Answer or withdraw stale asks to bring the open blocking set under the page, or page the asks route and update eris.",
-    docs: "docs/ERRORS.md#asks-listing-truncated",
-  });
-}
+/** The most pages one listing walks before it is refused. */
+export const ASKS_MAX_PAGES = 100;
 
 /** The `eris login` credential and its refusal, shared by every gateway client. */
 export { authorization, loginBearer, loginRequired, type LoginBearer as AsksAuth } from "../../src/cli/gateway";

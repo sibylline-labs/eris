@@ -138,7 +138,7 @@ beforeAll(() => {
       if (s.method === "GET" && s.path.startsWith("/v1/gates/artifacts/")) {
         return Response.json({ status: 404, code: "artifact_not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
       }
-      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [] });
+      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [], next: null });
       return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
     },
   });

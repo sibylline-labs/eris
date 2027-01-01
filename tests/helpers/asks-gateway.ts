@@ -11,7 +11,7 @@
  *        `sign_url` is kept only when it is `${DASH_ORIGIN}/mandate/requests/<ULID>`,
  *        else 400 invalid_request.
  *   GET  /v1/asks/:id           200 bare record | 404 ask_not_found | 400 (not a ULID)
- *   GET  /v1/asks?issue=&state=&blocking=   200 { asks }
+ *   GET  /v1/asks?issue=&state=&blocking=&limit=&cursor=   200 { asks, next }
  *   POST /v1/asks/:id/withdraw  200 bare record | 404 | 409 ask_not_open |
  *        403 human_required (a one-way ask, principal not a user)
  *
@@ -299,7 +299,9 @@ export function asksGatewayAnswer(state: AsksGatewayState): (r: Recorded) => Ans
       const asks = state.asks.filter(
         (a) => (issue === null || a.binds.issue === issue) && (st === null || a.state === st) && (blocking === null || String(a.blocking) === blocking),
       );
-      return ok(200, { asks: asks.slice(0, limit).map(view) });
+      const from = Number(q.get("cursor") ?? "0");
+      const next = asks.length > from + limit ? String(from + limit) : null;
+      return ok(200, { asks: asks.slice(from, from + limit).map(view), next });
     }
     if (seg.length === 3 && seg[2] === "metrics" && r.method === "GET") {
       const q = new URLSearchParams(query);

@@ -26,7 +26,7 @@ import {
   type AsksAdapterShape,
   type AsksError,
 } from "../plugins/ask/adapter";
-import { answerAsk, asksGatewayAnswer, asksGatewayState, type WireAsk } from "./helpers/asks-gateway";
+import { answerAsk, asksGatewayAnswer, asksGatewayState, wireAsk, type WireAsk } from "./helpers/asks-gateway";
 import { makeFakeAsks } from "./helpers/fake-asks";
 import { startRegistry, type Registry } from "./helpers/loopback";
 
@@ -367,5 +367,19 @@ describe("ask@1 type funnel ()", () => {
   it("an answer carrying both option and text does not decode", () => {
     const both = { ...ONE_WAY_TIMEOUT, door: "two-way", answer: { option: "a", text: "a", by: "@ana", at: "x", via: "slack" } };
     expect(Exit.isFailure(Schema.decodeUnknownExit(Ask)(both))).toBe(true);
+  });
+});
+
+describe("gatewayAsks paging", () => {
+  // admits: boundary-io: a listing that stops at page one silently hides asks from `eris ask list`.
+  it("reads every page of a listing longer than one", async () => {
+    const h = await live({ seed: Array.from({ length: 101 }, (_, i) => wireAsk({ id: `ask_${i}` })) });
+    expect(value(await run(h.layer, (a) => a.list({}))).length).toBe(101);
+  });
+
+  // admits: boundary-io: a full page of long asks is past a 1 MiB reply cap, and then no ask can be listed.
+  it("reads a page of long asks", async () => {
+    const h = await live({ seed: Array.from({ length: 100 }, (_, i) => wireAsk({ id: `ask_${i}`, question: "漢".repeat(4_000) })) });
+    expect(value(await run(h.layer, (a) => a.list({}))).length).toBe(100);
   });
 });

@@ -312,8 +312,8 @@ remediate PASS) exit 3; ok and pending exit 0.
 Naming final-gates also reads the issue's open blocking asks and prints
 '@asks\\t<clear|open>\\t<n>' last: any open blocking ask exits 3, named on
 stderr. An asks API that cannot be read exits 3 (asks-store-unreachable,
-asks-store-forbidden, asks-contract-mismatch, asks-rate-limited,
-asks-listing-truncated): it is never read as no asks.
+asks-store-forbidden, asks-contract-mismatch, asks-rate-limited): it is
+never read as no asks.
 `;
 
 /** Refuse the command line before anything is read: the block, exit 1. */
