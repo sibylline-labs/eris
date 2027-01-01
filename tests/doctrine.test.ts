@@ -99,8 +99,22 @@ describe("eris doctrine: profile_gates", () => {
     const rows = r.stdout.split("\n").filter((l) => /^(spine|deep)\t/.test(l)).map((l) => l.split("\t"));
     expect(rows).toEqual([
       ["spine", "premise-gate", "lite"], ["spine", "sdk-check", "off"], ["spine", "plan-review", "off"], ["spine", "final-gates", "on"],
-      ["deep", "premise-gate", "lite"], ["deep", "sdk-check", "once-at-end"], ["deep", "plan-review", "on"], ["deep", "final-gates", "on"],
+      ["deep", "premise-gate", "on"], ["deep", "sdk-check", "once-at-end"], ["deep", "plan-review", "on"], ["deep", "final-gates", "on"],
     ]);
+  });
+
+  // admits: algorithmic: lite and once-at-end are unordered, so a rank picks one of them where the house contract resolves to on; only the printed gate map shows which.
+  it("joins lite and once-at-end to on, whichever the posture sets", async () => {
+    /** When the resolver ranks lite above once-at-end again, one of the two rows prints a lite or once-at-end the pushed policy never resolves to; observed at stdout. */
+    const s = box();
+    const file = join(s.dir, "doctrine.md");
+    const policy = "policy:\n  gates: { premise-gate: lite, sdk-check: once-at-end, plan-review: lite }\n  profile_gates:\n    deep: { premise-gate: once-at-end, sdk-check: lite, plan-review: lite }\n";
+    await Bun.write(file, `active: fast\n\n## fast\nFast\n\n\`\`\`yaml\n${policy}\`\`\`\n`);
+    const profiles = join(s.dir, "p.yaml");
+    await Bun.write(profiles, "deep: [premise-gate, sdk-check, plan-review]\n");
+    const r = await s.run(["doctrine", "gates", "--file", file, "--profiles", profiles]);
+    const rows = r.stdout.split("\n").filter((l) => /^deep\t/.test(l)).map((l) => l.split("\t"));
+    expect(rows).toEqual([["deep", "premise-gate", "on"], ["deep", "sdk-check", "on"], ["deep", "plan-review", "lite"]]);
   });
 
   // admits: algorithmic: a posture switch tells every open issue what changed; an entry with no effect must stay silent and one that raises a gate must read as a raise, which only the effective-mode view can tell.
