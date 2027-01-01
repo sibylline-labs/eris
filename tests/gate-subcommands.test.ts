@@ -1502,7 +1502,8 @@ describe("eris gate remediate", () => {
     const reg = await startRegistry((r) => {
       if (r.path.startsWith("/v1/asks")) {
         const a = asks.answer(r.method, r.body);
-        return { status: a.status, body: JSON.stringify(a.body) };
+        const body = r.method === "GET" && typeof a.body === "object" && a.body !== null ? { ...a.body, next: null } : a.body;
+        return { status: a.status, body: JSON.stringify(body) };
       }
       if (r.method === "GET" && r.path.startsWith("/v1/gates/receipts")) {
         return {
