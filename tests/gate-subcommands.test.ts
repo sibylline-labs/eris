@@ -5,6 +5,8 @@
  * HTTP, and once through the real entrypoint with a fake `claude` on PATH.
  */
 
+import { raiseNotice } from "../plugins/ask/notice";
+import { fakeAsks } from "./helpers/asks-fake";
 import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -127,9 +129,9 @@ interface Ran {
 }
 
 /** Run `eris gate <args>` on a build whose three subcommands launch rounds through `launch`. */
-async function gate(cwd: string, reg: Registry, args: string[], launch: LaunchRound): Promise<Ran> {
+async function gate(cwd: string, reg: Registry, args: string[], launch: LaunchRound, build: GateDefaults = {}): Promise<Ran> {
   const deps = { cwd, home: cwd, sleep: async () => undefined, jitter: () => 0 };
-  const base: GateDefaults = {};
+  const base = build;
   const run = gateSubcommands(base, launch, deps);
   const defaults: GateDefaults = {
     subcommands: {
@@ -754,6 +756,36 @@ describe("eris gate remediate", () => {
     return { d, store, launches, run };
   };
   const head = (n: number) => String(n).repeat(40);
+
+  // admits: integration: a max_rounds hand-off that raises no ask, a non-blocking or two-way one, one missing a round, or a second on re-run.
+  it("raises one blocking one-way ask carrying every round when it hands off", async () => {
+    const d = repo({ "src/a.ts": "export const x = 0;\n" });
+    put(d, { "doctrine.md": ON });
+    const store: StoredReceipt[] = [];
+    const asks = fakeAsks();
+    const receipts = receiptsAnswer(store);
+    const reg = await startRegistry((r) => {
+      if (!r.path.startsWith("/v1/asks")) return receipts(r);
+      const a = asks.answer(r.method, r.body);
+      return { status: a.status, body: JSON.stringify(a.body) };
+    });
+    cleanups.push(() => reg.close());
+    let spawns = 0;
+    const run = () =>
+      gate(d, reg, ["remediate", "--issue", ISSUE, "--on", "final-gates-fail", "--doctrine", join(d, "doctrine.md")], async () => ({ session: `ses_${++spawns}` }), { raiseAsk: raiseNotice });
+
+    append(store, review(head(1), "session:rev1", "session:author", true));
+    await run();
+    append(store, review(head(2), "session:rev2", "session:ses_1", true));
+    await run();
+    expect(asks.rows).toEqual([]);
+    append(store, review(head(3), "session:rev3", "session:ses_2", true));
+    expect((await run()).rc).toBe(3);
+    expect((await run()).rc).toBe(3);
+    expect(asks.rows.map((a) => [a.blocking, a.door])).toEqual([[true, "one-way"]]);
+    expect(asks.rows[0]!.question).toContain("round 1:");
+    expect(asks.rows[0]!.question).toContain("round 2:");
+  });
 
   it("launches one round per failing review up to max_rounds, then hands off and exits 3", async () => {
     /** When the bound fails: a round launched while one is open, a third round, or no hand-off once the rounds are spent. */

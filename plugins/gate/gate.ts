@@ -776,6 +776,7 @@ async function runCheck(rows: GateRows, args: string[], ctx: VerbContext, defaul
               actorInfo: who.actorInfo,
               writeRetry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS),
               receiptLink: link,
+              raiseAsk: defaults.raiseAsk,
             },
           }
         : {}),

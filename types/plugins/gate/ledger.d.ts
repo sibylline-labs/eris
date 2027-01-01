@@ -15,6 +15,7 @@
 import { type GateActor, type GateReceipt, type GatesEndpoint, type ListedReceipt, type ReceiptListingRead, type RetryOpts, type UNLOCK_ACTIONS } from "../../packages/gates-contract/src/index";
 import { type Git } from "./git";
 import type { ReceiptLink } from "./index";
+import { type NoticeSink } from "./notice";
 /** The gate a lock or its lift is recorded under, on the surface's ledger. */
 export declare const SURFACE_LOCK_GATE = "surface-lock";
 export type UnlockAction = (typeof UNLOCK_ACTIONS)[number];
@@ -102,6 +103,8 @@ export interface AnnounceInput {
     readonly readRetry: RetryOpts;
     readonly writeRetry: RetryOpts;
     readonly receiptLink?: ReceiptLink | null | undefined;
+    /** Where the announcement is also raised as an ask; absent raises none. */
+    readonly notice?: Omit<NoticeSink, "ep"> | undefined;
     readonly out: (line: string) => void;
     readonly warn: (line: string) => void;
 }

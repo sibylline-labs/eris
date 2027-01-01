@@ -20,7 +20,7 @@
  *  - `monotone`, `schema`, and `linear-review` are included by default and run with the build's
  *    `GateDefaults`, while a distribution may override any of them through `GateDefaults.subcommands`.
  */
-import type { ContractFailure, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "../../packages/gates-contract/src/index";
+import type { ContractFailure, GatesEndpoint, Outcome, GateActor, GateDoctrine, GateReviewReport, ReviewMainState, UClass } from "../../packages/gates-contract/src/index";
 import type { ExtraSecretRules } from "../../packages/outbound-scan/src/index";
 import { type Row, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import type { LinearReviewDeps } from "./linear-review";
@@ -182,7 +182,21 @@ export interface GateSubcommand {
     /** The subcommand's handler, receiving the args after `<sub>`. */
     readonly run: VerbHandler;
 }
-/** What a build supplies the gate verbs. */
+/** An ask a gate verb raises itself (notice.ts): an unlocked announcement, or a remediation hand-off. */
+export interface OperatorNotice {
+    readonly issue: string;
+    readonly question: string;
+    readonly blocking: boolean;
+    readonly door: "one-way" | "two-way";
+    readonly options: ReadonlyArray<{
+        readonly id: string;
+        readonly label: string;
+    }>;
+    readonly links: ReadonlyArray<string>;
+    readonly headSha?: string | undefined;
+    readonly actor: string;
+    readonly actorInfo?: GateActor | undefined;
+}
 /** What `GateDefaults.obligations` reads. */
 export interface ObligationsRequest {
     readonly cwd: string;
@@ -198,7 +212,12 @@ export interface DstObligation {
     /** The seeds a pull request's run must cover. */
     readonly minSeedsCi: number;
 }
+/** What a build supplies the gate verbs. */
 export interface GateDefaults {
+    /** Creates one ask on the gate store's host and bearer; absent raises none. */
+    readonly raiseAsk?: (ep: GatesEndpoint, notice: OperatorNotice) => Promise<Outcome<{
+        readonly id: string;
+    }>>;
     /** The door-class ladder `check` reads with no `--ladder` (static path or per-context resolver); absent, U0/U1 read R2 and U2/U3 read R1. */
     readonly ladderFile?: string | ((ctx: VerbContext) => string | undefined);
     /** The org's pulled tree (null: none pulled), or the failure that refuses an edited one. */

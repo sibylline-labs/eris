@@ -70,6 +70,20 @@ In a session (`ERIS_SESSION_ID`, `OPENCODE_SESSION_ID` or `CLAUDE_CODE_SESSION_I
 when the ask changes. It never starts a daemon and never fails the create: otherwise a `WARN` on stderr names
 the commands to run. It adds no `--type` filter, which would apply to every subscription the session holds.
 
+## Asks eris raises itself
+
+Two gate verbs create an ask without being asked to. Neither sends a `session`, so neither spends a
+session's budget, and neither is raised under a posture with `ask.mode: paused`. Each is raised once:
+an ask of the issue that already names it, in any state, is not repeated.
+
+| Raised by | Ask |
+|---|---|
+| `eris gate check --unlock ... --announce`, when it unlocks a one-way action | non-blocking, free text, naming the surfaces, head and receipts |
+| `eris gate remediate`, on a `max_rounds` hand-off | blocking, one-way, carrying every round's report; it holds the issue's terminal gate until answered |
+
+Answering the hand-off ask does not clear the hand-off: that stays the human-granted `remediate` `PASS`
+([GATE.md](GATE.md)).
+
 ## wait
 
 ```bash

@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-413",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-413",
+  "recorded_at": "2027-01-01T17:45:00.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-413.md",
+   "sha256": "c51bdb89546047131cec863a643368933a9d3adb79e0615bafac5a2831bf08f2",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE0WQwW7CMBBE73zFSL2AFAKBEJreOPbUqhUfsI7XiYVrI9sB8ffdQCsOtkdP1uzMvuB7jIY6Bo3a5kKePBT4/FrW1Xb27jWfWS6fEfli+coRcxM5DaBeaCGY9DJ4d1sUGESj0rXRNRu1Vg0r1RradaRptzesmorW7bqlTVtX5exwrNA5Jo+5nNFPVqQcw9mUre8LdIIyI8SHtbJeC0ckmzhN2JB1qYDniwQ7UxK8KHE4bh7Gk9w+Zf2Uuz8pIRqRIbGG9Yhh9Bob6Wg9ObjQnUBC1Kh7zveyCSY4F67Igywtne7z9k/n13/nD9kcvM1v6KVEKm/046CDBPch3zvi7Mbe+rSaPqyE2o7LnMrZLynwQVSWAQAA",
+    "bytes": 406
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 1d4fd4efb0b6ebb9fa5cada57feb61a0909a2941",
+    "sha256": "33e22c4ff216235eb0eb29dcd96bfed141c206ea63b4cbee60255a6bd52d0215"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff, 2 rounds; 0 blocking, 0 major open; 1 nit open)",
+    "sha256": "86a983f92d7ca75ad4dd4dc61b14b2808d32bd0cbe306e5934e903c03b33da4c"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-413",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-413",
+  "recorded_at": "2027-01-01T17:45:00.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-413.md",
+   "sha256": "8b2a1952ef442178527adf3263a08861c8940181ec8c18c6bea1861ffa9e1050",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE02S0W7bMAxF3/0VBPbSAU5mZ2mHNE/tgA3FhrVov4CWqFqILRkilTR/P8qNi74YMsXLey7tL3Bnj5QYk8cBEh09nWp4el5t2+/VQ7A0kT6CXK4owZVLxD3gq1ZrLaNdxTCcv9awgRRzsFxDr1Vo7dbZLbmu6W6o63YOrw1avP7hqLtpsdk1O9zstu26ei4yaOH+7+PPPw//ft8CgkM/kAWjBkKAoiUmE7VvHn5ChkBKDgk9a2MMyrJKOazhl38jW8PJS/+hWs0qIZbFbgNPdy8va3jUhDD6EFOxHaI56CATk9WhNicfXkF6WkASuczEcymHubvLAgPhUasYAPkAjOciwxDUyZDdV3iBA3SizCEKzVsDE8fRC4NRqc3T4M0c932O84llCdidoUyRdN4v93PCQsI4EoiXgWBSQv9WVzbGpH2qK5AFh/Okl7zQK4M3dMkflOEWRu0v9gUPTrqCIuvIxUTli2TJejBZou59r/HLOsnOVt8+bEYU09elTY/pQKl+/y2grFRfJswlzhgt7T9FniKz70oA1Mxt05SEvK7+A1FEEauhAgAA",
+    "bytes": 673
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 1d4fd4efb0b6ebb9fa5cada57feb61a0909a2941",
+    "sha256": "33e22c4ff216235eb0eb29dcd96bfed141c206ea63b4cbee60255a6bd52d0215"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff, 2 rounds; 0 blocking, 0 major open; 3 minor and 3 nit open)",
+    "sha256": "abe29261b2084017f40644555e5077cbeb418b64edcb82b9af79c9e97703e490"
+   }
+  ]
+ }
+]

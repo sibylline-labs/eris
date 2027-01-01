@@ -589,6 +589,9 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   closed deterministically by store `(created_at, comment_id)` order when concurrent runs overshoot
   `change_budget` so at most `change_budget` writers unlock, and re-reading door-reached and
   governed surface locks and budget slots after writes before returning `unlocked`.
+  The announcement is also raised as one non-blocking ask on the issue
+  ([ASK.md](ASK.md#asks-eris-raises-itself)); an ask that cannot be raised fails
+  the command with its `asks-*` slug, and a re-run raises it.
 - `--pr <N>` resolves PR `#<N>`'s head commit through `gh` against the checkout's `origin` remote and
   refuses (`gate-unlock-unresolved`, exit 3) if `gh` fails, `--head-sha` disagrees, or `HEAD` is
   neither the PR head nor the clean two-parent merge of `--base` and the PR head, or, on a
@@ -859,7 +862,8 @@ receipt on it. Its `remediate-round` evidence item holds the round as JSON
 (`round`, `max_rounds`, `loop`, `runtime`, `session`, `head`, `findings`,
 `report`). A hand-off writes `<git-dir>/eris/remediate-handoff.md`, listing
 every round's report (comment, head, reviewer, author, open findings), and
-records a `remediate` `BLOCKING` receipt on it. Only a later `remediate` `PASS`
+records a `remediate` `BLOCKING` receipt on it, then raises one blocking ask for it
+([ASK.md](ASK.md#asks-eris-raises-itself)). Only a later `remediate` `PASS`
 with a direct-root (`id === root_id`) v3 `door:signoff` (`door=remediate`) mandate stamp — or,
 when `mandate_active` is false/unset and before the org's `prose_cutover_at`, a non-doctrine human
 `--authorized` grant — clears it: a bare or doctrine-granted `PASS`, a delegated or mismatched v3
