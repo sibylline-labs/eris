@@ -22,7 +22,7 @@ import { changedPaths, commitBoundToHead, liveGit, memoReads, netEntries, soleMe
 import { gateBoundToHead } from "../plugins/gate/landing";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
-import { checkUnlock, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
+import { checkUnlock, defineFutureBoundToPr, oneWayDoorLine, reviewDispatch, unlockBar } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
 
 import { freshReviews, REVIEW_SKILLS, reviewed } from "./helpers/reviewed";
@@ -51,6 +51,7 @@ let sandbox: string;
 let home: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
+let listingExtra: Record<string, unknown>;
 let copies: Record<string, unknown>;
 let assets: Record<string, { sha256: string; bytes: number; contentType: string }>;
 let clock: number;
@@ -65,7 +66,7 @@ beforeAll(() => {
       const url = new URL(req.url);
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
-        return Response.json({ issue, receipts: store[issue] ?? [], invalid: 0, contract_version: "gates-contract/v1" });
+        return Response.json({ issue, receipts: store[issue] ?? [], invalid: 0, contract_version: "gates-contract/v1", ...listingExtra });
       }
       if (req.method === "GET" && url.pathname.startsWith("/v1/gates/artifacts/")) {
         const copy = copies[url.pathname.slice("/v1/gates/artifacts/".length)];
@@ -96,6 +97,7 @@ beforeEach(() => {
   mkdirSync(join(home, ".eris"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: LOGIN }), { mode: 0o600 });
   store = {};
+  listingExtra = {};
   copies = {};
   assets = {};
   clock = 0;
@@ -2692,9 +2694,16 @@ describe("checkUnlock merge: head-binding of define-future, user_impact, and sur
     const staleDf = await unlock(d, { issue: [defineFuture(base, ["door: two-way (+1 -0 ~0)"]), scoped("U1", head)] });
     expect({ rc: staleDf.rc, door: staleDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
 
-    // 2. File-artifact define-future fails closed to define-future stale-head.
+    // 2. Verified file-artifact define-future passes when paired with a head-bound U1 scope receipt,
+    // while a file-artifact define-future alone (no head-bound user_impact) still fails closed as user-impact stale-head.
     const fileDf = await unlock(d, { issue: [fileReceipt("define-future", ISSUE, { evidence: [line("door: two-way (+1 -0 ~0)")], user_impact: "U1" }), scoped("U1", head)] });
-    expect({ rc: fileDf.rc, door: fileDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+    expect({ rc: fileDf.rc, door: fileDf.stdout.split("\n")[0], last: fileDf.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+    const fileDfAlone = await unlock(d, { issue: [fileReceipt("define-future", ISSUE, { evidence: [line("door: two-way (+1 -0 ~0)")], user_impact: "U1" })] });
+    expect({ rc: fileDfAlone.rc, door: fileDfAlone.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tuser-impact stale-head" });
 
     // 3. Stale or file-artifact user_impact with no head-bound classification fails closed to user-impact stale-head.
     const staleImpact = await unlock(d, { issue: [scoped("U1", base)] });
@@ -2979,5 +2988,249 @@ describe("unlockBar qualifier union and judgeGate compound qualifiers", () => {
     expect(unlockedHigh.stdout).toContain("adversarial-review:high\tpass\tPASS\n");
     expect(unlockedHigh.stdout).toContain("adversarial-review:clean\tpass\tPASS\n");
     expect(unlockedHigh.stdout).toEndWith("@unlock\tunlocked\tmerge\n");
+  });
+});
+
+describe("checkUnlock merge: define-future PR binding and gate-unlock-human remediation", () => {
+  // admits: integration: a passing define-future recorded on a verified git-dir note, an earlier PR commit before implementation commits, or a PR commit before merging base previously fell back to one-way as stale-head; git ancestry against fork..head runs at runtime.
+  it("accepts verified git-dir notes, older PR commits, and post-merge PR commits for define-future while keeping drifted notes and base/off-branch/wrong-repo commits refused", async () => {
+    const { d, base } = shop();
+
+    // Commit 1 on PR branch: planning note committed early.
+    write(d, "thoughts/define-future.md", "# define-future\nempty delta\n");
+    git(d, "add", "thoughts/define-future.md");
+    git(d, "commit", "-q", "-m", "planning define-future");
+    const planCommit = git(d, "rev-parse", "HEAD");
+    const planSha = sha256Hex("# define-future\nempty delta\n");
+    const planDf = {
+      schema: "gate-receipt@v2",
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit: planCommit, path: "thoughts/define-future.md", sha256: planSha },
+      actor: "op@example.com",
+      evidence: [line("door: two-way (+0 -0 ~0)")],
+      recorded_at: "2026-11-20T08:00:00.000Z",
+    };
+
+    // Commit 2 on PR branch: implementation commit touching auth surface.
+    write(d, "src/auth/login.ts", "export const a = 3;\n");
+    git(d, "add", "src/auth/login.ts");
+    git(d, "commit", "-q", "-m", "implement change");
+    const implHead = git(d, "rev-parse", "HEAD");
+
+    // 1. Older PR commit define-future passes as two-way when paired with head-bound U1 scope.
+    const olderPr = await unlock(d, { issue: [planDf, scoped("U1", implHead)], headSha: implHead });
+    expect({ rc: olderPr.rc, door: olderPr.stdout.split("\n")[0], last: olderPr.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 2. Verified note under <git-dir>/eris/ (live file and deleted live file with carried copy) passes as two-way.
+    const gitDirNote = join(d, ".git", "eris", "define-future.md");
+    const noteBody = "# define-future\ndoor: two-way\n";
+    mkdirSync(join(d, ".git", "eris"), { recursive: true });
+    writeFileSync(gitDirNote, noteBody);
+    const liveNoteDf = {
+      schema: "gate-receipt@v2",
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "file" as const, path: gitDirNote, sha256: sha256Hex(noteBody) },
+      actor: "op@example.com",
+      evidence: [line("door: two-way (+0 -0 ~0)")],
+      recorded_at: "2026-11-20T08:00:00.000Z",
+    };
+    const fromGitDir = await unlock(d, { issue: [liveNoteDf, scoped("U1", implHead)], headSha: implHead });
+    expect({ rc: fromGitDir.rc, door: fromGitDir.stdout.split("\n")[0], last: fromGitDir.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // Stored/carried copy after live git-dir file is deleted also passes.
+    rmSync(gitDirNote);
+    const copyNoteDf = {
+      ...liveNoteDf,
+      artifact: { ...liveNoteDf.artifact, copy: gzipCopy(noteBody) },
+    };
+    const fromCopy = await unlock(d, { issue: [copyNoteDf, scoped("U1", implHead)], headSha: implHead });
+    expect({ rc: fromCopy.rc, door: fromCopy.stdout.split("\n")[0], last: fromCopy.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 3. Drifted/unverified file-artifact define-future fails closed as define-future drift.
+    const driftedNoteDf = await unlock(d, { issue: [liveNoteDf, scoped("U1", implHead)], headSha: implHead });
+    expect({ rc: driftedNoteDf.rc, door: driftedNoteDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future drift" });
+    expect(driftedNoteDf.stderr).toContain("define-future: drift");
+    expect(driftedNoteDf.stderr).toContain(`eris gate record define-future --issue ${ISSUE}`);
+
+    // 4. Post-merge PR commit: advance main, merge main into feat; planCommit is still in fork..head.
+    git(d, "checkout", "-q", "main");
+    write(d, "src/unrelated.ts", "export const u = 1;\n");
+    git(d, "add", "src/unrelated.ts");
+    git(d, "commit", "-q", "-m", "advance main");
+    git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const newMain = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "feat");
+    git(d, "merge", "-q", "--no-edit", "main");
+    const mergedHead = git(d, "rev-parse", "HEAD");
+    const postMerge = await unlock(d, { issue: [planDf, scoped("U1", mergedHead)], base: newMain, headSha: mergedHead });
+    expect({ rc: postMerge.rc, door: postMerge.stdout.split("\n")[0], last: postMerge.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
+
+    // 5. Commit already on base (at fork or earlier) fails closed as define-future stale-head.
+    const baseDf = await unlock(d, { issue: [defineFuture(base, ["door: two-way (+0 -0 ~0)"]), scoped("U1", mergedHead)], base: newMain, headSha: mergedHead });
+    expect({ rc: baseDf.rc, door: baseDf.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+    expect(baseDf.stderr).toContain("already on the base");
+    expect(baseDf.stderr).toContain("fell back to one-way");
+    expect(baseDf.stderr).toContain(`eris gate record define-future --issue ${ISSUE}`);
+
+    // 6. Off-branch commit fails closed as define-future stale-head.
+    git(d, "checkout", "-q", "-b", "other-branch", newMain);
+    write(d, "thoughts/define-future.md", "# other\n");
+    git(d, "add", "thoughts/define-future.md");
+    git(d, "commit", "-q", "-m", "off-branch df");
+    const offCommit = git(d, "rev-parse", "HEAD");
+    git(d, "checkout", "-q", "feat");
+    const offDf = {
+      ...planDf,
+      artifact: { _tag: "git" as const, repo: "acme/shop", ref: "other-branch", commit: offCommit, path: "thoughts/define-future.md", sha256: sha256Hex("# other\n") },
+    };
+    const offRes = await unlock(d, { issue: [offDf, scoped("U1", mergedHead)], base: newMain, headSha: mergedHead });
+    expect({ rc: offRes.rc, door: offRes.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+    expect(offRes.stderr).toContain("not an ancestor of the head");
+
+    // 7. Wrong repo fails closed as define-future stale-head.
+    const wrongRepoDf = {
+      ...planDf,
+      artifact: { ...planDf.artifact, repo: "other/repo", copy: gzipCopy("# define-future\nempty delta\n") },
+    };
+    const wrongRepoRes = await unlock(d, { issue: [wrongRepoDf, scoped("U1", mergedHead)], base: newMain, headSha: mergedHead });
+    expect({ rc: wrongRepoRes.rc, door: wrongRepoRes.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+    expect(wrongRepoRes.stderr).toContain("recorded on repo other/repo, not acme/shop");
+
+    // 8. Monotonic one-way history still holds even with a later verified file-artifact or older-PR define-future.
+    const histOneWay = await unlock(d, {
+      issue: [fileReceipt("define-future", ISSUE, { evidence: [line("door: one-way (+0 -1 ~0)")], authorized: "Pat asked: drop it" }), copyNoteDf, scoped("U1", mergedHead)],
+      base: newMain,
+      headSha: mergedHead,
+    });
+    expect({ rc: histOneWay.rc, door: histOneWay.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future history" });
+  });
+
+  // admits: integration: a stale define-future fallback to one-way must still unlock when the full one-way bar passes, and gate-unlock-human must print exact, tailored fix lines without unrelated advice.
+  it("unlocks a full one-way bar despite define-future stale-head, and tailors gate-unlock-human fix lines to the actual failure", async () => {
+    const { d, head, base } = shop();
+    const green = UNLOCKED(head);
+    const review = reviewed(bound("adversarial-review", head), { dir: d, base, head, surface: "auth" });
+
+    // 1. Stale define-future falls back to one-way, yet full one-way bar unlocks cleanly (doorWhy must not block unlock).
+    const fullBar = await unlock(d, {
+      ...green,
+      issue: [defineFuture(base, ["door: two-way (+0 -0 ~0)"]), scoped("U1", head), review, bound("posture-check", head)],
+    });
+    expect({ rc: fullBar.rc, door: fullBar.stdout.split("\n")[0], last: fullBar.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: "@door\tone-way\tdefine-future stale-head",
+      last: "@unlock\tunlocked\tmerge",
+    });
+
+    // 2. Unclassified merge names user-impact fallback + exact understand-scope command + real issue key (not <KEY>).
+    const unclassified = await unlock(d, { issue: [] });
+    expect(unclassified.rc).toBe(3);
+    expect(unclassified.stderr).toContain(`--issue ${ISSUE}`);
+    expect(unclassified.stderr).not.toContain("--issue <KEY>");
+    expect(unclassified.stderr).toContain("user-impact: unclassified");
+    expect(unclassified.stderr).toContain(`eris gate record understand-scope --issue ${ISSUE}`);
+    expect(unclassified.stderr).toContain("set signoff.unlock: on");
+
+    // 3. Under mandateActive: true, human door-signoff fix line uses --mandate <handle> instead of --authorized.
+    listingExtra = { mandate_active: true };
+    const mandateRes = await unlock(d, { issue: [defineFuture(base, ["door: two-way (+0 -0 ~0)"]), scoped("U1", head)] });
+    expect(mandateRes.rc).toBe(3);
+    expect(mandateRes.stderr).toContain("--mandate <handle>");
+    expect(mandateRes.stderr).not.toContain('--authorized "');
+    listingExtra = {};
+
+    // 4. Two-way merge held by signoff.two-way: human omits unrelated signoff.unlock: on and audit-surfaces advice.
+    const twoWayHeld = await unlock(d, {
+      issue: [defineFuture(head, ["door: two-way (+0 -0 ~0)"])],
+      doctrineText: POSTURE("{ one-way: human, two-way: human }"),
+    });
+    expect(twoWayHeld.rc).toBe(3);
+    expect(twoWayHeld.stderr).toContain("signoff.two-way: human");
+    expect(twoWayHeld.stderr).not.toContain("set signoff.unlock: on");
+    expect(twoWayHeld.stderr).not.toContain("re-run the surface audit");
+
+    // 5. Locked two-way surface names 'eris surface unlock <surface>' without unrelated signoff.unlock: on or audit-surfaces advice.
+    const locked = await unlock(d, {
+      issue: [defineFuture(head, ["door: two-way (+0 -0 ~0)"])],
+      ledger: [fileReceipt("surface-lock", LEDGER, { evidence: [line("locked auth: incident")], authorized: "Pat asked: freeze" })],
+    });
+    expect(locked.rc).toBe(3);
+    expect(locked.stderr).toContain("eris surface unlock");
+    expect(locked.stderr).not.toContain("set signoff.unlock: on");
+    expect(locked.stderr).not.toContain("re-run the surface audit");
+  });
+
+  // admits: algorithmic: defineFutureBoundToPr must fail closed (AU1) on git errors (exit 128 / spawn error) on either the head or fork ancestry check, rather than treating non-zero exit as "not an ancestor of fork".
+  it("fails closed in defineFutureBoundToPr on git errors, non-40-hex SHAs, and missing commits", async () => {
+    const c = "1".repeat(40);
+    const h = "2".repeat(40);
+    const f = "3".repeat(40);
+    const art = { _tag: "git" as const, repo: "acme/shop", ref: "feat", commit: c, path: "thoughts/df.md", sha256: sha256Hex("x") };
+
+    // Head check fails with exit 128 (e.g. missing object / corrupt git).
+    const headErrGit = {
+      env: {},
+      run: async () => ({ kind: "exit" as const, code: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: bad object") }),
+    };
+    const rHeadErr = await defineFutureBoundToPr(headErrGit, "/tmp", art, h, f, "acme/shop");
+    expect(rHeadErr.bound).toBe(false);
+    expect(rHeadErr.bound ? "" : rHeadErr.why).toContain("git could not check");
+
+    // Head check succeeds (exit 0), fork check fails with exit 128 (MUST NOT treat non-zero as exit 1!).
+    let calls = 0;
+    const forkErrGit = {
+      env: {},
+      run: async () => {
+        calls++;
+        return calls === 1
+          ? { kind: "ok" as const, code: 0 as const, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
+          : { kind: "exit" as const, code: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: bad object") };
+      },
+    };
+    const rForkErr = await defineFutureBoundToPr(forkErrGit, "/tmp", art, h, f, "acme/shop");
+    expect(rForkErr.bound).toBe(false);
+    expect(rForkErr.bound ? "" : rForkErr.why).toContain("git could not check");
+
+    // Fork check fails with spawn-failed (e.g. ENOENT).
+    let calls2 = 0;
+    const forkSpawnErrGit = {
+      env: {},
+      run: async () => {
+        calls2++;
+        return calls2 === 1
+          ? { kind: "ok" as const, code: 0 as const, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
+          : { kind: "spawn-failed" as const, errno: "ENOENT", message: "spawn git ENOENT", stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+      },
+    };
+    const rSpawnErr = await defineFutureBoundToPr(forkSpawnErrGit, "/tmp", art, h, f, "acme/shop");
+    expect(rSpawnErr.bound).toBe(false);
+    expect(rSpawnErr.bound ? "" : rSpawnErr.why).toContain("git could not check");
+
+    // Missing commit or non-40-hex commit / head / fork fail closed.
+    const noCommit = { _tag: "git" as const, repo: "acme/shop", ref: "feat", path: "thoughts/df.md", sha256: sha256Hex("x") };
+    expect((await defineFutureBoundToPr(headErrGit, "/tmp", noCommit, h, f, "acme/shop")).bound).toBe(false);
+    expect((await defineFutureBoundToPr(headErrGit, "/tmp", { ...art, commit: "abc123" }, h, f, "acme/shop")).bound).toBe(false);
+    expect((await defineFutureBoundToPr(headErrGit, "/tmp", art, "HEAD", f, "acme/shop")).bound).toBe(false);
+    expect((await defineFutureBoundToPr(headErrGit, "/tmp", art, h, "main", "acme/shop")).bound).toBe(false);
   });
 });

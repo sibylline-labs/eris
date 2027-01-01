@@ -47,9 +47,12 @@
  * refuses (`gate-unlock-unresolved`).
  *
  * A merge first reads the change's door (`mergeDoor`): the bar is for one-way doors only. Non-skipped
- * `define-future`, `user_impact`, and `surface-widen` receipts must be bound to the PR head (stale or
- * unbound receipts fail closed to one-way / uncovered while earlier `define-future` history and guarded
- * `U2`/`U3` classes remain monotonic). A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * `define-future` receipts must either be verified note/delta files (`file` artifacts verified by
+ * `statusOf`) or be committed on a commit of this PR (`git` artifacts matching the repo, equal to
+ * `head` or in `fork..head`; `defineFutureBoundToPr`). `user_impact` and `surface-widen` receipts
+ * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
+ * one-way / uncovered while earlier `define-future` history and guarded `U2`/`U3` classes remain
+ * monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
  * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
  * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
@@ -91,6 +94,7 @@ import {
   decodeListedReceipt,
   doorSignoffScope,
   invalidDoctrine,
+  isAtOrAfterCutover,
   isBlankGrant,
   isGateReviewReportEvidence,
   LINEAR_REVIEW_GATE,
@@ -530,6 +534,50 @@ export async function verifiedHeadSha(g: Git, top: string, headSha: string, chec
 function boundToHead(g: Git, top: string, artifact: GateArtifact, head: string): Promise<CommitBound> {
   if (artifact._tag !== "git" || artifact.commit === undefined) return Promise.resolve({ bound: false, why: "the receipt names no commit (a file artifact)" });
   return commitBoundToHead(g, top, artifact.commit, head);
+}
+
+/**
+ * Whether a passing `define-future` receipt is bound to this PR.
+ *
+ * `define-future` is a planning-stage, strictly door-closing signal: its artifact is either a
+ * verified note outside the git tree (`file`, e.g. `<git-dir>/eris/...`, whose bytes and digests
+ * `statusOf` already verified) or a committed note on a commit of this PR (`git`, full 40-hex SHA
+ * matching `expectedRepo`, equal to `head` or an ancestor of `head` that is strictly not already
+ * on the merge-base `fork`). Any git error fails closed (AU1).
+ */
+export async function defineFutureBoundToPr(
+  g: Git,
+  top: string,
+  artifact: GateArtifact,
+  head: string,
+  fork: string,
+  expectedRepo: string,
+): Promise<CommitBound> {
+  if (artifact._tag === "file") return { bound: true };
+  if (artifact.commit === undefined) return { bound: false, why: "the receipt names no commit" };
+  if (!SHA_40.test(artifact.commit)) return { bound: false, why: `recorded commit '${artifact.commit.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!SHA_40.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (!SHA_40.test(fork)) return { bound: false, why: `merge-base '${fork.slice(0, 40)}' is not a full 40-hex commit sha` };
+  if (expectedRepo !== "" && artifact.repo.toLowerCase() !== expectedRepo.toLowerCase()) {
+    return { bound: false, why: `recorded on repo ${artifact.repo}, not ${expectedRepo}` };
+  }
+  const lc = artifact.commit.toLowerCase();
+  const lh = head.toLowerCase();
+  const lf = fork.toLowerCase();
+  if (lc === lh) return { bound: true };
+  const inHead = await run(g, top, ["merge-base", "--is-ancestor", lc, lh]);
+  if (inHead.kind === "exit" && inHead.code === 1) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is not an ancestor of the head ${lh.slice(0, 12)}` };
+  }
+  if (!ok(inHead)) {
+    return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is an ancestor of the head ${lh.slice(0, 12)}` };
+  }
+  const inFork = await run(g, top, ["merge-base", "--is-ancestor", lc, lf]);
+  if (ok(inFork)) {
+    return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is already on the base ${lf.slice(0, 12)} (not a PR commit)` };
+  }
+  if (inFork.kind === "exit" && inFork.code === 1) return { bound: true };
+  return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is already on the base ${lf.slice(0, 12)}` };
 }
 
 /** Whether an external review gate's receipt is bound to `head` and to `--pr <N>`. */
@@ -1076,6 +1124,12 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   const posture = activePosture(read);
   const raise = posture?.policy?.signoff?.raise;
+  let lockedSurface = false;
+  let twoWayHuman = false;
+  let unlockNotOn = false;
+  let barGateFailed = false;
+  let auditFailed = false;
+  let announceMissing = false;
 
   /** Read a surface's ledger and print its lock; a locked surface adds its reason; an open ledger fails closed on any broken receipt marker (`invalid > 0`) or undecodable structured receipt. */
   const readLock = async (name: string, ledger: string | undefined) => {
@@ -1097,6 +1151,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     input.out(`@lock\t${lock.locked ? "locked" : "open"}\t${name}`);
     if (lock.locked) {
+      lockedSurface = true;
       const l = lock as { actor?: string; at?: string; reason?: string };
       reasons.push(`${name}: locked${l.actor !== undefined ? ` by ${l.actor}` : ""}${l.at !== undefined ? ` on ${monDd(l.at, input.now)}` : ""}${l.reason !== undefined ? ` (${l.reason})` : ""}; 'eris surface unlock ${name}' lifts it`);
     }
@@ -1180,6 +1235,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     } else if (posture === undefined) {
       reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a governance diff stays human-signed`);
     } else if (posture.policy?.signoff?.["two-way"] === "human") {
+      twoWayHuman = true;
       reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a governance diff stays human-signed`);
     }
     for (const name of [...governedSurfaces].sort()) {
@@ -1195,12 +1251,17 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const doored = input.action === "merge" && (crossings.length > 0 || doorFacts.changed.length > 0);
   const judgedDf = df === undefined || !doored ? undefined : await statusOf(judgeOn(input.issue, atHead), df, read);
   let dfStatus: string | undefined = judgedDf?.status;
+  let dfStaleWhy: string | undefined;
   if (df !== undefined && dfStatus === "pass") {
-    const b = await boundToHead(g, top, df.receipt.artifact, head);
-    if (!b.bound) dfStatus = "stale-head";
+    const b = await defineFutureBoundToPr(g, top, df.receipt.artifact, head, fork, expectedRepo);
+    if (!b.bound) {
+      dfStatus = "stale-head";
+      dfStaleWhy = b.why;
+    }
   }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
   const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean }[] = [];
+  let impactStaleWhy: string | undefined;
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
       history.push({ receipt: r, bytes: r.verdict === "SKIPPED" ? new Uint8Array() : await recordedBytes(input.ep, g, input.cwd, input.issue, r.artifact, input.readRetry) });
@@ -1208,11 +1269,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     for (const item of classedOf(input.issue, listing.receipts)) {
       const b = await boundToHead(g, top, item.receipt.artifact, head);
       if (!b.bound) {
+        impactStaleWhy = `${item.receipt.gate} (${b.why})`;
         classedItems.push({ receipt: item.receipt, at: item.at, valid: false });
         continue;
       }
       const j = await statusOf(judgeOn(input.issue, atHead), item, read);
-      classedItems.push({ receipt: item.receipt, at: item.at, valid: j.status === "pass" || j.status === "skipped" });
+      const valid = j.status === "pass" || j.status === "skipped";
+      if (!valid) impactStaleWhy = `${item.receipt.gate} (${j.status}${j.why !== undefined ? `: ${j.why}` : ""})`;
+      classedItems.push({ receipt: item.receipt, at: item.at, valid });
     }
   }
   const headClass = effectiveClassForHead(classedItems, {
@@ -1236,6 +1300,23 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         crossings,
         changedDoors: doorFacts.changed,
       });
+  let doorWhy: string | undefined;
+  let doorFix: string | undefined;
+  if (door?.door === "one-way") {
+    if (door.source === `${DEFINE_FUTURE} stale-head`) {
+      doorWhy = `${DEFINE_FUTURE}: stale-head${dfStaleWhy !== undefined ? ` (${dfStaleWhy})` : ""} (fell back to one-way)`;
+      doorFix = `If this change is two-way, re-record define-future on a PR commit or as a verified note file and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
+    } else if (dfStatus !== undefined && dfStatus !== "pass" && dfStatus !== "skipped" && door.source === `${DEFINE_FUTURE} ${dfStatus}`) {
+      doorWhy = `${DEFINE_FUTURE}: ${dfStatus}${judgedDf?.why !== undefined ? ` (${judgedDf.why})` : ""} (fell back to one-way)`;
+      doorFix = `If this change is two-way, record a passing define-future receipt (or a valid skip) on ${input.issue} and re-run: 'eris gate record define-future --issue ${input.issue} --verdict PASS --artifact <note-or-delta> --evidence "door: two-way (+0 -0 ~0)"'.`;
+    } else if (door.source === "user-impact stale-head") {
+      doorWhy = `user-impact: stale-head${impactStaleWhy !== undefined ? ` (${impactStaleWhy})` : ""} (fell back to one-way)`;
+      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --user-impact U1'.`;
+    } else if (door.source === "unclassified") {
+      doorWhy = `user-impact: unclassified (no user_impact receipt on ${input.issue}; fell back to one-way)`;
+      doorFix = `If this change is two-way, record a head-bound user-impact classification on a committed PR note and re-run: 'eris gate record understand-scope --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --user-impact U1'.`;
+    }
+  }
   if (door !== undefined) input.out(`@door\t${door.door}\t${door.source}`);
   // A two-way merge crossing a tier-1 surface merges on its own gates, with no review bar;
   // it still honours each crossed/reached surface's lock, any non-tighter governance edit, readable doctrine, and a posture that holds two-way doors for a human.
@@ -1262,6 +1343,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     } else if (posture === undefined) {
       reasons.push(`doctrine ${input.doctrine.file} has no active posture, so a two-way merge stays human-signed`);
     } else if (posture.policy?.signoff?.["two-way"] === "human") {
+      twoWayHuman = true;
       reasons.push(`doctrine ${posture.slug} sets signoff.two-way: human, so a two-way merge is human-signed`);
     }
   }
@@ -1269,7 +1351,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const hasBar = crossings.length > 0 || doorFacts.changed.length > 0 || governanceHuman;
   if (!twoWay && hasBar) {
     if (doctrineInvalid) reasons.push(`doctrine ${input.doctrine.file} has validation problems, so ${input.action} stays human-signed`);
-    else if (posture?.policy?.signoff?.unlock !== "on") reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
+    else if (posture?.policy?.signoff?.unlock !== "on") {
+      unlockNotOn = true;
+      reasons.push(`doctrine ${posture?.slug ?? "(none)"} does not set signoff.unlock: on`);
+    }
   }
   let dispatch = false;
   let dispatchLinear = false;
@@ -1404,9 +1489,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
       if (!b.bound) {
         status = "stale-head";
+        barGateFailed = true;
         reasons.push(`${name}: ${gate}: ${b.why}`);
       }
     } else if (status !== "pass") {
+      barGateFailed = true;
       const uncovered = covered !== undefined && "why" in covered ? `; the reviews of the crossed surfaces do not stand for it: ${covered.why}` : "";
       reasons.push(`${name}: ${gate}: ${status}${judged.why !== undefined ? ` (${judged.why}${uncovered})` : ""}`);
     }
@@ -1469,6 +1556,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (surface.ledger === undefined || ledgerReceipts === undefined) {
       input.out(`@baseline\tno-ledger\t${name}`);
       input.out(`@budget\t-\t${name}`);
+      auditFailed = true;
       reasons.push(`${name}: no ledger issue in the registry holds its audit-surfaces baseline`);
       continue;
     }
@@ -1493,7 +1581,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const age = auditMs === null ? Infinity : input.now.getTime() - auditMs;
     const baseline = audit === undefined ? "missing" : judged?.status !== "pass" ? "failing" : isAuditStale(age, ttl) ? "stale" : "fresh";
     input.out(`@baseline\t${baseline}\t${name}`);
-    if (baseline !== "fresh") reasons.push(`${name}: audit-surfaces baseline on ${ledger} is ${baseline}${baseline === "stale" ? ` (older than audit_ttl ${ttl})` : ""}`);
+    if (baseline !== "fresh") {
+      auditFailed = true;
+      reasons.push(`${name}: audit-surfaces baseline on ${ledger} is ${baseline}${baseline === "stale" ? ` (older than audit_ttl ${ttl})` : ""}`);
+    }
     if (audit === undefined) {
       input.out(`@budget\t-\t${name}`);
       continue;
@@ -1508,15 +1599,18 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     crossed.push({ name, ledger, budget, baselineAt: audit.at });
     if (own === 0) {
       if (!(spent < budget)) {
+        auditFailed = true;
         reasons.push(`${name}: change budget exhausted (${spent} of ${budget} unlocked actions since the baseline on ${ledger})`);
       }
     } else if (!slot!.withinBudget) {
+      auditFailed = true;
       const rankNote = slot!.rank !== undefined ? `, ranked #${slot!.rank} by store order` : "";
       reasons.push(`${name}: change budget exhausted (${spent} of ${budget} unlocked actions since the baseline on ${ledger}${rankNote})`);
     }
     if (input.announce === undefined) {
       input.out(`@announce\t${own > 0 ? "present" : "missing"}\t${name}`);
       if (own === 0) {
+        announceMissing = true;
         reasons.push(
           `${name}: no ${UNLOCKED_GATES[input.action]} announcement for head ${head.slice(0, 12)} on ${ledger}: the merging actor runs 'eris gate check --unlock ${input.action} --announce' at this head (it spends the budget and re-reads the lock)`,
         );
@@ -1613,8 +1707,10 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
     const recordedNote = announced.partial === true ? "announcement aborted after recording earlier surface(s)" : "nothing was recorded";
     if (announced.kind === "locked") {
+      lockedSurface = true;
       for (const n of announced.names) reasons.push(`${n}: locked while the announcement was being recorded; ${recordedNote}`);
     } else {
+      auditFailed = true;
       for (const s of announced.surfaces) {
         const rankNote = s.rank !== undefined ? `, ranked #${s.rank} by store order` : "";
         reasons.push(
@@ -1657,12 +1753,27 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (dispatch) input.out(`@dispatch\t${REVIEW_DISPATCH.gate}\t${reviewDispatch(input.issue, await mainClone(g, top))}`);
   if (dispatchLinear) input.out(`@dispatch\t${LINEAR_REVIEW_DISPATCH.gate}\t${linearReviewDispatch(input.issue, input.pr)}`);
   input.out(`@unlock\t${never !== null ? "never" : "human"}\t${input.action}`);
-  const all = never !== null ? [never, ...reasons] : reasons;
+  const all = [...(never !== null ? [never] : []), ...(doorWhy !== undefined ? [doorWhy] : []), ...reasons];
+  const mandateRequired =
+    listing.mandateActive === true ||
+    (listing.proseCutoverAt !== undefined && isAtOrAfterCutover(input.now.toISOString(), listing.proseCutoverAt));
+  const grantArg = mandateRequired ? "--mandate <handle>" : '--authorized "<name> asked: <request>"';
+  const closeSteps: string[] = [];
+  if (barGateFailed) closeSteps.push("record the failing bar gate(s) on the PR head (a @dispatch row is the command that launches it)");
+  if (auditFailed) closeSteps.push("re-run the surface audit and record audit-surfaces on the ledger");
+  if (announceMissing) closeSteps.push(`run 'eris gate check --issue ${input.issue} --unlock ${input.action} --announce' at this head`);
+  if (unlockNotOn) closeSteps.push("set signoff.unlock: on in the org's hosted posture and re-run the job");
+  if (lockedSurface) closeSteps.push("lift the surface lock with 'eris surface unlock <surface>'");
+  if (governanceHuman) closeSteps.push("cover wider monotone rows with a head-bound human surface-widen receipt or revert non-tighter governance edits");
+  if (twoWayHuman) closeSteps.push("switch the org's hosted posture off signoff.two-way: human or have a human sign off");
+  const fixLines: string[] = [
+    `A human signs at the PR head (the note or plan must be committed and pushed on the PR branch): 'eris gate record door-signoff --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: ${input.action}"${never !== null && input.action !== "merge" ? ` --evidence "hard-rule: ${HARD_RULE_IDS[input.action]}"` : ""} ${grantArg}'.`,
+  ];
+  if (doorFix !== undefined) fixLines.push(doorFix);
+  if (closeSteps.length > 0) fixLines.push(`Or close each reason: ${closeSteps.join("; ")}.`);
   return precondition(
     "gate-unlock-human",
     `${input.action} on ${input.issue} needs a human sign-off: ${all.join("; ")}`,
-    `A human signs at the PR head (the note or plan must be committed and pushed on the PR branch): 'eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: ${input.action}"${never !== null && input.action !== "merge" ? ` --evidence "hard-rule: ${HARD_RULE_IDS[input.action]}"` : ""} --authorized "<name> asked: <request>"'.\n` +
-      "Or close each reason: record the missing gate on the PR head (a @dispatch row is the command that launches it); re-run the surface audit and record audit-surfaces on the ledger;\n" +
-      "set signoff.unlock: on in the org's hosted posture and re-run the job.",
+    fixLines.join("\n"),
   );
 }
