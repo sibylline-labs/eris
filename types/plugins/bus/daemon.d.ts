@@ -82,7 +82,8 @@
  *  - An open attaches the most recently active binding first, then the rest in batches of
  *    `ATTACH_BATCH` once a roster arrives (or `ATTACH_FIRST_WAIT_MS` passes), one attach per binding.
  *  - A `bad_frame` answering an attach stops the wave and holds every `session_attach`, across
- *    reconnects, for a doubling backoff; the retry sends only what the roster does not list.
+ *    reconnects, for a doubling backoff; the retry sends only what the roster does not list, probing
+ *    one unlisted session at a time until a roster confirms it before resuming batching.
  *  - A paused or away session (session-sync.ts) is never attached on the hub, whatever path asks: `sendAttach` is the
  *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
  *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
@@ -96,8 +97,9 @@
  *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
  *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
  *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
- *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent or lane, no unhandled
- *    wake frame, no push connection) is a finished session: it is pruned and detached the same way once
+ *  - A binding with nothing to wake it for (no channel pattern, no agent or lane, no unhandled
+ *    wake frame, no push connection — and no PID for `claude-code`, while `opencode` may still carry
+ *    its shared server PID) is a finished session: it is pruned and detached the same way once
  *    idle `ONEOFF_IDLE_MS`, or `IDENTIFIED_IDLE_MS` when it names a repo, issue or caller (on the sweep,
  *    at daemon start and on hub open, so bindings an older build leaked go without a manual step).
  */
