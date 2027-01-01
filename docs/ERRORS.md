@@ -2089,11 +2089,29 @@ seconds, or a descendant tip this checkout lacks, also reads as not pushed.
 
 ### gate-door-signoff-unauthorized
 
-`eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--authorized` grant, or a
-grant that is not a human one (`doctrine:` and `repo:` grants never sign a door). `eris gate check` and
-`eris gate check --unlock` reject any passing `door-signoff` lacking a human grant, so recording it fails
-closed before uploading assets or posting anything. Pass `--authorized '<name> asked: <request>'`, or a
-passkey mandate for the door with `--mandate <handle>`. Exit 3.
+`eris gate record` refused a passing door-signoff write before uploading assets or posting anything, for
+one of two reasons:
+
+1. `eris gate record door-signoff` with `--verdict PASS` or `AMENDED` was given no `--mandate` and either
+   no `--authorized` grant or a non-human grant (`doctrine:` and `repo:` grants never sign a door).
+2. Mandate or prose cutover is active on the org (`mandate_active: true`, at or after `prose_cutover_at`,
+   or server time cannot be verified against `prose_cutover_at`), and `eris gate record` was asked to
+   record an unstamped / prose-only `--authorized` passing receipt for `door-signoff`, `surface-widen`,
+   `bleed-reducing`, `remediate` (`PASS`), or `--review-report` carrying `door: review-stale:<gate>`.
+   `eris gate check` and `eris gate check --unlock` reject such receipts as `prose-grant-retired`, so
+   recording fails closed instead of writing a useless `PASS`.
+
+Request a direct-root passkey mandate covering `sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<KEY>`
+and record with `--mandate`:
+
+```bash
+eris mandate request --scope "sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<KEY>" --wait
+eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: <door>" --mandate <handle>
+```
+
+(For `surface-widen`, `bleed-reducing`, `remediate`, or `review-stale:<gate>`, use that gate's name in
+`door=<door>` and `eris gate record <gate> ... --mandate <handle>`.) Before the org's prose cutover, a
+human grant (`--authorized '<name> asked: <request>'`) is also accepted. Nothing was sent. Exit 3.
 
 ### gate-mega-slice-uncarved
 
@@ -2154,9 +2172,14 @@ door at the first rung has no human sign-off, `@remediate` reads `violated` or `
 ### gate-impact-below-floor
 
 `eris gate record --impact <class>` names a class below the one this build computes from the external
-doors the change reaches. Nothing was recorded. Record the computed class or higher, or pass the
-human grant that accepts the lower one (`--authorized "<name> asked: <request>"`). Only a build that
-supplies `changeImpact` computes a class ([GATE.md](GATE.md#a-distributions-gate)). Exit 3.
+doors the change reaches without a valid waiver, or attempts a prose-only `--authorized` impact lowering
+(waiving a computed floor or lowering a prior guarded `U2`/`U3` class) while Mandate or prose cutover is
+active on the org (`mandate_active: true`, at or after `prose_cutover_at`, or unverifiable server time).
+Nothing was recorded. Record the computed class or higher, request a `gate:lower_impact` mandate
+(`eris mandate request --scope "sr:us:mandate:gate:lower_impact?impact=<class>&work_ref=linear:<KEY>" --wait`,
+then `eris gate record <gate> --issue <KEY> --verdict PASS --artifact <artifact> --impact <class> --mandate <handle>`),
+or before prose cutover pass `--authorized "<name> asked: <request>"`. Only a build that supplies
+`changeImpact` computes a floor ([GATE.md](GATE.md#a-distributions-gate)). Exit 3.
 
 ### gate-burden-unreadable
 
@@ -2284,8 +2307,11 @@ failing, or because `user-impact` is stale or unclassified, the error explains t
 remediation command to re-record that receipt if the change is two-way. When `adversarial-review` has
 no receipt bound to the head on a one-way merge, stdout prints a `@dispatch` row with the loop launch
 command. The `fix:` lines name the exact human `door-signoff` command for the issue (at the PR head,
-over a note or plan committed and pushed on the PR branch, using `--mandate <handle>` when mandates are
-required or `--authorized "<name> asked: <request>"` before cutover), any two-way door fallback
+over a note or plan committed and pushed on the PR branch; when Mandate or prose cutover is active or a
+prior `door-signoff` reads `prose-grant-retired`, both
+`eris mandate request --scope "sr:us:mandate:door:signoff?door=<action>&work_ref=linear:<KEY>" --wait` and
+`eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: <action>" --mandate <handle>`,
+or `--authorized "<name> asked: <request>"` before cutover), any two-way door fallback
 remediation, and only the close steps that apply to the failing reasons ([GATE.md](GATE.md#ci)). Exit 3.
 
 ### gate-unlock-unresolved

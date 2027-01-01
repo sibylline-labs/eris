@@ -34,6 +34,7 @@ import {
   activePosture,
   appendReceipt,
   ASSET_MAX_BYTES,
+  BLEED_REDUCING,
   COPY_MAX_BYTES,
   DEFINE_FUTURE_GATE,
   DOCTRINE_GRANT,
@@ -43,11 +44,13 @@ import {
   doctrineShaped,
   doctrineSkipBlocker,
   DOOR_SIGNOFF,
+  doorSignoffScope,
   type DoctrineRead,
   type EndorsedFinding,
   GATE_NAME,
   GATE_RECEIPT_SCHEMA,
   GATE_RECEIPT_SCHEMA_V3,
+  GATE_USER_IMPACTS,
   type GateActor,
   type GateArtifactCopy,
   type GateDoctrine,
@@ -85,6 +88,7 @@ import {
   readDoctrine,
   RECEIPT_GATE_MAX_LENGTH,
   RECEIPT_ISSUE_MAX_LENGTH,
+  REMEDIATE_GATE,
   repoGrantShaped,
   reviewEndorseScope,
   reviewReceiptBindingFailure,
@@ -102,13 +106,13 @@ import { shownWord } from "../../src/cli/plugin";
 import { FINAL_GATES, locateArtifact, rebuildEvidence, recordedAtEvidence } from "./artifact";
 import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
+import { effectiveClass } from "./floor";
 import { type Git, repoRoot } from "./git";
 import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
-import type { ReceiptMandateVerb } from "./mandate";
+import { doorSignoffMandateCommands, lowerImpactMandateCommands, proseCutoverState, type ReceiptMandateVerb, SURFACE_WIDEN } from "./mandate";
 import { evidenceLines, shapeGap } from "./shape";
 import { refuseMegaSlice, SCOPE_GATE } from "./slice";
-import { SURFACE_WIDEN } from "./unlock";
 
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
@@ -429,6 +433,7 @@ interface PriorListing {
   readonly receiptAt: ReadonlyMap<GateReceipt, string>;
   readonly mandateActive?: boolean | undefined;
   readonly proseCutoverAt?: string | undefined;
+  readonly serverTime?: string | undefined;
 }
 
 /** The issue's prior decoded receipts, oldest first by UTC epoch ns, plus whether Mandate or prose cutover is active on the org; fails closed on invalid marker counts, undecodable rows, or unparseable timestamps. */
@@ -443,7 +448,13 @@ async function priorReceipts(run: WriteRun, issue: string): Promise<PriorListing
   dated.sort((a, b) => (a.atNs < b.atNs ? -1 : a.atNs > b.atNs ? 1 : a.idx - b.idx));
   const receiptAt = new Map<GateReceipt, string>();
   for (const d of dated) receiptAt.set(d.receipt, d.at);
-  return { receipts: dated.map((d) => d.receipt), receiptAt, mandateActive: listing.mandateActive, proseCutoverAt: listing.proseCutoverAt };
+  return {
+    receipts: dated.map((d) => d.receipt),
+    receiptAt,
+    mandateActive: listing.mandateActive,
+    proseCutoverAt: listing.proseCutoverAt,
+    serverTime: listing.serverTime,
+  };
 }
 
 /** Local metadata for a `review:endorse` mandate accompanying `gate record --review-report`. */
@@ -535,6 +546,37 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 }
 
 const textsOf = (read: ReadonlyArray<ReadEvidence>): string[] => read.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+
+const HARD_RULE_VALUES: ReadonlySet<string> = new Set(["foreign-deploy", "data-destroying-effect"]);
+
+function extractSignoffEvidence(read: ReadonlyArray<ReadEvidence>, issue: string): { readonly door?: string | undefined; readonly hardRule?: string | undefined } {
+  const lines = textsOf(read).flatMap((t) => t.split(/\r\n|\r|\n/));
+  const doors = [...new Set(lines.filter((l) => l.startsWith("door: ")).map((l) => l.slice("door: ".length)))];
+  const candidate = doors.length === 1 ? doors[0] : undefined;
+  const door = candidate !== undefined && doorSignoffScope(candidate, issue) !== null ? candidate : undefined;
+  const hardRuleLine = lines.find((l) => l.startsWith("hard-rule: ") && HARD_RULE_VALUES.has(l.slice("hard-rule: ".length)));
+  const hardRule = hardRuleLine !== undefined ? hardRuleLine.slice("hard-rule: ".length) : undefined;
+  return { ...(door !== undefined ? { door } : {}), ...(hardRule !== undefined ? { hardRule } : {}) };
+}
+
+type CutoverDoorTarget =
+  | { readonly kind: "door-signoff"; readonly door?: string | undefined; readonly hardRule?: string | undefined }
+  | { readonly kind: "self-named"; readonly door: string }
+  | { readonly kind: "review-stale"; readonly door: string };
+
+function cutoverDoorTarget(gate: string, verdict: GateVerdict, issue: string, read: ReadonlyArray<ReadEvidence>, hasReports: boolean): CutoverDoorTarget | null {
+  if (!COPIED.has(verdict)) return null;
+  if (gate === DOOR_SIGNOFF) return { kind: "door-signoff", ...extractSignoffEvidence(read, issue) };
+  if (gate === SURFACE_WIDEN) return { kind: "self-named", door: SURFACE_WIDEN };
+  if (gate === BLEED_REDUCING) return { kind: "self-named", door: BLEED_REDUCING };
+  if (gate === REMEDIATE_GATE && verdict === "PASS") return { kind: "self-named", door: REMEDIATE_GATE };
+  if (hasReports) {
+    const staleDoor = `review-stale:${gate}`;
+    const lines = textsOf(read).flatMap((t) => t.split(/\r\n|\r|\n/));
+    if (lines.includes(`door: ${staleDoor}`)) return { kind: "review-stale", door: staleDoor };
+  }
+  return null;
+}
 
 /**
  * The targets `gate`'s latest passing receipt declares that `texts` neither names nor withdraws with
@@ -669,10 +711,15 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 
   // A mandate's stamp signs the door, so prose beside it is context.
   if (input.gate === DOOR_SIGNOFF && COPIED.has(verdict) && activeMandate === undefined && !isHumanGrant(authorized)) {
+    const { door, hardRule } = extractSignoffEvidence(read, input.issue);
+    const cmds = doorSignoffMandateCommands({ gate: DOOR_SIGNOFF, issue: input.issue, door, verdict: verdict === "AMENDED" ? "AMENDED" : "PASS", hardRule });
     return precondition(
       "gate-door-signoff-unauthorized",
-      `door-signoff ${verdict} requires a human --authorized grant (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
-      "Pass a human grant: --authorized '<name> asked: <request>', or a passkey mandate for the door: --mandate <handle>. A doctrine: or repo: grant never signs a door.",
+      `door-signoff ${verdict} requires a human --authorized grant or a passkey --mandate handle (${authorized === undefined ? "none given" : "the --authorized grant is not a human grant; doctrine: and repo: grants never sign a door"})`,
+      `Request a direct-root passkey mandate and record with --mandate:\n` +
+        `  ${cmds.requestCmd}\n` +
+        `  ${cmds.recordCmd}\n` +
+        `Or, before the org's prose cutover, pass a human grant: --authorized '<name> asked: <request>'. A doctrine: or repo: grant never signs a door.`,
     );
   }
 
@@ -713,6 +760,84 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       );
     }
     unboundDoorSignoff = true;
+  }
+
+  // Refuse prose-only writes on Mandate cutover gates before uploading assets or posting a useless receipt
+  // that `eris gate check` and `--unlock` would immediately reject as `prose-grant-retired`.
+  if (COPIED.has(verdict) && activeMandate === undefined) {
+    const passVerdict: "PASS" | "AMENDED" = verdict === "AMENDED" ? "AMENDED" : "PASS";
+    const cutoverDoor = cutoverDoorTarget(input.gate, verdict, input.issue, read, reports.length > 0);
+    if (cutoverDoor !== null) {
+      const prior = await loadPrior();
+      const cutover = proseCutoverState({
+        mandateActive: prior.mandateActive,
+        proseCutoverAt: prior.proseCutoverAt,
+        serverTime: prior.serverTime,
+        receiptCreatedAt: prior.receiptAt.values(),
+        now: run.now,
+      });
+      if (cutover.active) {
+        const cmds = doorSignoffMandateCommands({
+          gate: input.gate,
+          issue: input.issue,
+          door: cutoverDoor.door,
+          verdict: passVerdict,
+          hardRule: cutoverDoor.kind === "door-signoff" ? cutoverDoor.hardRule : undefined,
+          reviewReport: cutoverDoor.kind === "review-stale",
+        });
+        const why =
+          cutover.reason === "mandate-active"
+            ? `${input.gate} ${verdict} on ${input.issue}: Mandate is active on this org, so prose-only --authorized grants are retired (prose-grant-retired); recording without --mandate would write a receipt that 'eris gate check' rejects`
+            : cutover.reason === "server-time-missing"
+              ? `${input.gate} ${verdict} on ${input.issue}: cannot verify server time against prose_cutover_at ${cutover.cutoverAt}; recording without --mandate fails closed rather than writing a receipt that 'eris gate check' rejects as prose-grant-retired`
+              : `${input.gate} ${verdict} on ${input.issue}: prose grants retired at ${cutover.cutoverAt} on this org (prose-grant-retired); recording without --mandate would write a receipt that 'eris gate check' rejects`;
+        const multiNote =
+          cutoverDoor.kind === "door-signoff" && cutoverDoor.door === undefined
+            ? "\nPass one --evidence 'door: <door>' per receipt; each door requires its own direct-root passkey mandate."
+            : "";
+        return precondition(
+          "gate-door-signoff-unauthorized",
+          why,
+          `Request a direct-root passkey mandate covering ${cmds.scope}, then record with --mandate:\n` +
+            `  ${cmds.requestCmd}\n` +
+            `  ${cmds.recordCmd}${multiNote}`,
+        );
+      }
+    } else if (input.impact !== undefined && input.impact !== "U3" && isHumanGrant(authorized) && reports.length === 0) {
+      const prior = await loadPrior();
+      const cutover = proseCutoverState({
+        mandateActive: prior.mandateActive,
+        proseCutoverAt: prior.proseCutoverAt,
+        serverTime: prior.serverTime,
+        receiptCreatedAt: prior.receiptAt.values(),
+        now: run.now,
+      });
+      if (cutover.active) {
+        const hasFloorWaiver = textsOf(read).some((t) => t.split(/\r\n|\r|\n/).some((l) => /^impact-floor-waived:/i.test(l.trim())));
+        const priorCls = effectiveClass(prior.receipts, {
+          issue: input.issue,
+          receiptAt: prior.receiptAt,
+          proseCutoverAt: prior.proseCutoverAt,
+          requireMandate: prior.mandateActive === true,
+        }).cls;
+        const lowersGuarded =
+          (priorCls === "U2" || priorCls === "U3") && GATE_USER_IMPACTS.indexOf(input.impact) < GATE_USER_IMPACTS.indexOf(priorCls);
+        if (hasFloorWaiver || lowersGuarded) {
+          const cmds = lowerImpactMandateCommands({ gate: input.gate, issue: input.issue, impact: input.impact, verdict: passVerdict });
+          const why =
+            cutover.reason === "mandate-active"
+              ? `${input.gate} ${verdict} on ${input.issue}: Mandate is active on this org, so prose-only --authorized grants cannot lower user-impact to ${input.impact} (prose-grant-retired)`
+              : cutover.reason === "server-time-missing"
+                ? `${input.gate} ${verdict} on ${input.issue}: cannot verify server time against prose_cutover_at ${cutover.cutoverAt}; lowering user-impact to ${input.impact} without --mandate fails closed`
+                : `${input.gate} ${verdict} on ${input.issue}: prose grants retired at ${cutover.cutoverAt} on this org (prose-grant-retired); lowering user-impact to ${input.impact} requires a gate:lower_impact mandate`;
+          return precondition(
+            "gate-impact-below-floor",
+            why,
+            `Request a mandate covering ${cmds.scope}, then record with --mandate:\n  ${cmds.requestCmd}\n  ${cmds.recordCmd}`,
+          );
+        }
+      }
+    }
   }
 
   // Scanned before the first upload, so a scan that cannot run sends nothing.

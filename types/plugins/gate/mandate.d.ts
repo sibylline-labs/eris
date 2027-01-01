@@ -19,6 +19,61 @@
  */
 import * as Redacted from "effect/Redacted";
 import { DOOR_SIGNOFF_VERB, GATE_LOWER_IMPACT_VERB, type GateActor, type GateReviewFinding, type GateReviewReport, type GateUserImpact, type GateVerdict, type MandateHandle, SURFACE_UNLOCK_VERB } from "../../packages/gates-contract/src/index";
+/** The gate whose passing human-signed receipt approves wider monotone rows. */
+export declare const SURFACE_WIDEN = "surface-widen";
+/** Whether Mandate or prose cutover is active for a receipt write or unlock fix hint (fail-closed on missing/malformed server Date). */
+export type ProseCutoverState = {
+    readonly active: false;
+} | {
+    readonly active: true;
+    readonly reason: "mandate-active";
+} | {
+    readonly active: true;
+    readonly reason: "server-time-missing";
+    readonly cutoverAt: string;
+} | {
+    readonly active: true;
+    readonly reason: "past-cutover";
+    readonly cutoverAt: string;
+};
+/**
+ * Evaluate whether prose-only `--authorized` grants are retired on this org.
+ * Fails closed when `mandateActive` is true, when any known server/receipt/client timestamp is at
+ * or after `proseCutoverAt`, or when `proseCutoverAt` is set without a valid HTTP `Date` header.
+ */
+export declare function proseCutoverState(input: {
+    readonly mandateActive?: boolean | undefined;
+    readonly proseCutoverAt?: string | undefined;
+    readonly serverTime?: string | undefined;
+    readonly receiptCreatedAt?: Iterable<string> | undefined;
+    readonly now: Date;
+}): ProseCutoverState;
+/** Exact `eris mandate request` and `eris gate record --mandate` commands for a `door:signoff` cutover gate. */
+export declare function doorSignoffMandateCommands(input: {
+    readonly gate: string;
+    readonly issue: string;
+    readonly door?: string | undefined;
+    readonly verdict?: "PASS" | "AMENDED" | undefined;
+    readonly artifact?: string | undefined;
+    readonly hardRule?: string | undefined;
+    readonly reviewReport?: boolean | undefined;
+}): {
+    readonly scope: string;
+    readonly requestCmd: string;
+    readonly recordCmd: string;
+};
+/** Exact `eris mandate request` and `eris gate record --mandate` commands for a `gate:lower_impact` cutover lowering. */
+export declare function lowerImpactMandateCommands(input: {
+    readonly gate: string;
+    readonly issue: string;
+    readonly impact: GateUserImpact;
+    readonly verdict?: "PASS" | "AMENDED" | undefined;
+    readonly artifact?: string | undefined;
+}): {
+    readonly scope: string;
+    readonly requestCmd: string;
+    readonly recordCmd: string;
+};
 /** The authority verb `eris gate skip --mandate` presents. */
 export declare const MANDATE_VERB = "gate:skip";
 /** The authority verb `eris gate record --review-report --mandate` presents. */

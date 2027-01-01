@@ -32,8 +32,10 @@ import { gateHandler } from "../plugins/gate/gate";
 import { liveGit, memoReads } from "../plugins/gate/git";
 import type { GateDefaults } from "../plugins/gate/index";
 import { lockState } from "../plugins/gate/ledger";
+import { doorSignoffMandateCommands, proseCutoverState } from "../plugins/gate/mandate";
 import { checkUnlock, mergeDoor } from "../plugins/gate/unlock";
 import { CliExit } from "../src/cli/ts-verb";
+import { sandbox as blackboxSandbox } from "./helpers/blackbox";
 import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 
 setDefaultTimeout(60_000);
@@ -76,6 +78,8 @@ let clock: number;
 let cutoverAt: string | null | undefined;
 /** What the listing reports as `mandate_active`: absent when undefined. */
 let mandateActive: boolean | undefined;
+/** Optional HTTP Date header on GET /v1/gates/receipts replies. */
+let responseDate: string | undefined;
 /** Whether the store refuses an unstamped SKIPPED (the server side of the cutover). */
 let refuseProse: boolean;
 
@@ -124,14 +128,17 @@ beforeAll(() => {
       if (s.method === "GET" && s.path === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         const receipts = (store[issue] ?? []).map((r) => ({ comment_id: r.comment_id, created_at: r.created_at, marker_version: r.marker_version, payload: r.payload, source: "olympus", record_sha256: r.record_sha256 }));
-        return Response.json({
-          issue,
-          receipts,
-          invalid: 0,
-          ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
-          ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}),
-          contract_version: "gates-contract/v1",
-        });
+        return Response.json(
+          {
+            issue,
+            receipts,
+            invalid: 0,
+            ...(mandateActive !== undefined ? { mandate_active: mandateActive } : {}),
+            ...(cutoverAt !== undefined ? { prose_cutover_at: cutoverAt } : {}),
+            contract_version: "gates-contract/v1",
+          },
+          responseDate !== undefined ? { headers: { date: responseDate } } : undefined,
+        );
       }
       if (s.method === "POST" && s.path === "/v1/gates/receipts") return handlePost(JSON.parse(s.body));
       if (s.method === "GET" && s.path.startsWith("/v1/gates/artifacts/")) {
@@ -157,6 +164,7 @@ beforeEach(() => {
   clock = 0;
   cutoverAt = undefined;
   mandateActive = undefined;
+  responseDate = undefined;
   refuseProse = false;
 });
 
@@ -1305,5 +1313,660 @@ describe("check --unlock merge after the cutover", () => {
     expect(staleBleed.rc).toBe(3);
     expect(staleBleed.stdout).toContain(`@door\t${HUMAN_BEFORE}\tU0\n`);
     expect(staleBleed.stderr).toContain("stale-head");
+  });
+
+  // admits: integration: when Mandate or prose cutover is active (mandate_active: true, server Date >= cutover, skewed local clock, missing/malformed Date, or prior receipt past cutover), eris gate record must refuse prose-only passing door-signoff and other cutover gates (surface-widen, bleed-reducing, remediate PASS, and prose impact lowering) before uploading or posting, naming exact eris mandate request and eris gate record --mandate commands, while preserving genuine pre-cutover prose, --mandate, BLOCKING, and remediate AMENDED.
+  it("refuses prose-only door-signoff and cutover gates on record under Mandate or prose cutover with exact mandate commands", async () => {
+    /** When recordGate allows prose-only --authorized writes past cutover or under mandate_active, it posts useless PASS receipts that check and --unlock immediately reject as prose-grant-retired — observed at exit 3, slug, empty POST delta, and exact command lines on stderr. */
+    const git = (cwd: string, ...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: home },
+      });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-cutover-record-")));
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+    writeFileSync(join(repo, "signoff.md"), "# sign-off\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "init");
+    git(repo, "update-ref", "refs/remotes/origin/main", git(repo, "rev-parse", "HEAD"));
+
+    const runIn = async (
+      args: string[],
+      opts?: { readonly cwd?: string; readonly now?: Date; readonly fetch?: typeof globalThis.fetch; readonly defaults?: GateDefaults; readonly env?: Record<string, string> },
+    ) => {
+      let stdout = "";
+      let stderr = "";
+      const handler = gateHandler(opts?.defaults ?? {}, {
+        cwd: opts?.cwd ?? repo,
+        home,
+        now: () => opts?.now ?? NOW,
+        sleep: async () => undefined,
+        jitter: () => 0,
+        ...(opts?.fetch !== undefined ? { fetch: opts.fetch } : {}),
+      });
+      let rc: number;
+      try {
+        rc = await handler(args, {
+          erisDir: REPO,
+          env: { ...baseEnv(), ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}`, ...(opts?.env ?? {}) },
+          stdout: { write: (s: string) => ((stdout += s), true) },
+          stderr: { write: (s: string) => ((stderr += s), true) },
+          format: "text",
+        });
+      } catch (e) {
+        if (!(e instanceof CliExit)) throw e;
+        rc = e.code;
+      }
+      return { rc, stdout, stderr };
+    };
+
+    const mergeScope = doorSignoffScope("merge", ISSUE)!;
+    const mergeReq = `eris mandate request --scope "${mergeScope}" --wait`;
+    const mergeRec = `eris gate record door-signoff --issue ${ISSUE} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --mandate <handle>`;
+
+    // 1. mandate_active: true (even with prose_cutover_at unset): refuses prose door-signoff PASS with 0 POSTs and exact commands.
+    mandateActive = true;
+    cutoverAt = undefined;
+    const before1 = posts().length;
+    const underMandate = await runIn([
+      "record",
+      "door-signoff",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "signoff.md",
+      "--evidence",
+      "door: merge",
+      "--authorized",
+      "alice asked: merge it",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(underMandate.rc).toBe(3);
+    expect(underMandate.stdout).toBe("");
+    expect(underMandate.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(underMandate.stderr).toContain("prose-grant-retired");
+    expect(underMandate.stderr).toContain(mergeReq);
+    expect(underMandate.stderr).toContain(mergeRec);
+    expect(posts().length).toBe(before1);
+
+    // 1b. Hard-rule door-signoff preserves --evidence "hard-rule: foreign-deploy" and door=deploy scope.
+    const deployScope = doorSignoffScope("deploy", ISSUE)!;
+    const hardRuleRefused = await runIn([
+      "record",
+      "door-signoff",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "signoff.md",
+      "--evidence",
+      "door: deploy",
+      "--evidence",
+      "hard-rule: foreign-deploy",
+      "--authorized",
+      "alice asked: deploy",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(hardRuleRefused.rc).toBe(3);
+    expect(hardRuleRefused.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(hardRuleRefused.stderr).toContain(`eris mandate request --scope "${deployScope}" --wait`);
+    expect(hardRuleRefused.stderr).toContain('--evidence "door: deploy" --evidence "hard-rule: foreign-deploy" --mandate <handle>');
+    expect(posts().length).toBe(before1);
+
+    // 1c. Non-unlock door (U1:auth) and missing/multi/bearer door lines fail closed without echoing unsafe door values.
+    const authDoorScope = doorSignoffScope("U1:auth", ISSUE)!;
+    const authDoor = await runIn([
+      "record",
+      "door-signoff",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "signoff.md",
+      "--evidence",
+      "door: U1:auth",
+      "--authorized",
+      "alice asked: approve auth",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(authDoor.rc).toBe(3);
+    expect(authDoor.stderr).toContain(`eris mandate request --scope "${authDoorScope}" --wait`);
+    expect(authDoor.stderr).toContain(`--evidence "door: U1:auth" --mandate <handle>`);
+
+    const multiDoor = await runIn([
+      "record",
+      "door-signoff",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "signoff.md",
+      "--evidence",
+      "door: U1:auth",
+      "--evidence",
+      "door: U1:billing",
+      "--authorized",
+      "alice asked: approve both",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(multiDoor.rc).toBe(3);
+    expect(multiDoor.stderr).toContain(`sr:us:mandate:door:signoff?door=<door>&work_ref=linear:${ISSUE}`);
+    expect(posts().length).toBe(before1);
+
+    // 1d. BLOCKING door-signoff stays allowed under mandate_active: true, and --mandate succeeds.
+    const blockingDoor = await runIn([
+      "record",
+      "door-signoff",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "BLOCKING",
+      "--artifact",
+      "signoff.md",
+      "--evidence",
+      "door: merge",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(blockingDoor.rc).toBe(0);
+
+    const stampedDoor = await runIn(
+      [
+        "record",
+        "door-signoff",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--evidence",
+        "door: merge",
+        "--mandate",
+        HANDLE,
+      ],
+      { env: { OPENCODE_SESSION_ID: "ses_cutover_a" } },
+    );
+    expect(stampedDoor.rc).toBe(0);
+
+    // 2. Other Mandate prose-cutover gates: surface-widen, bleed-reducing, remediate PASS refuse under mandate_active: true,
+    //    while remediate AMENDED and BLOCKING stay allowed.
+    const beforeCutoverGates = posts().length;
+    for (const [gateName, expectedArt] of [
+      ["surface-widen", "<committed-note-on-pr-branch>"],
+      ["bleed-reducing", "<artifact>"],
+      ["remediate", "<artifact>"],
+    ] as const) {
+      const scope = doorSignoffScope(gateName, ISSUE)!;
+      const r = await runIn([
+        "record",
+        gateName,
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--authorized",
+        "alice asked: approve",
+        "--actor",
+        "alice@example.com",
+      ]);
+      expect({ gateName, rc: r.rc }).toEqual({ gateName, rc: 3 });
+      expect(r.stderr).toContain("slug: gate-door-signoff-unauthorized");
+      expect(r.stderr).toContain(`eris mandate request --scope "${scope}" --wait`);
+      expect(r.stderr).toContain(`eris gate record ${gateName} --issue ${ISSUE} --verdict PASS --artifact ${expectedArt} --mandate <handle>`);
+    }
+    expect(posts().length).toBe(beforeCutoverGates);
+
+    const remediateAmended = await runIn([
+      "record",
+      "remediate",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "AMENDED",
+      "--artifact",
+      "signoff.md",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(remediateAmended.rc).toBe(0);
+
+    // 2b. Prose impact-class lowering (waiving computed floor or lowering prior U2) refuses under mandate_active: true.
+    const floorDefaults: GateDefaults = { changeImpact: async () => ({ floor: "U2", ingress: [], refusals: [], reason: "door reaches billing" }) };
+    const beforeLower = posts().length;
+    const lowerFloorRefused = await runIn(
+      [
+        "record",
+        "final-gates",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--impact",
+        "U1",
+        "--authorized",
+        "alice asked: lower to U1",
+        "--actor",
+        "alice@example.com",
+      ],
+      { defaults: floorDefaults },
+    );
+    expect(lowerFloorRefused.rc).toBe(3);
+    expect(lowerFloorRefused.stderr).toContain("slug: gate-impact-below-floor");
+    expect(lowerFloorRefused.stderr).toContain(`eris mandate request --scope "${gateLowerImpactScope("U1", ISSUE)!}" --wait`);
+    expect(lowerFloorRefused.stderr).toContain(`eris gate record final-gates --issue ${ISSUE} --verdict PASS --artifact <artifact> --impact U1 --mandate <handle>`);
+    expect(posts().length).toBe(beforeLower);
+
+    // 2c. Prose impact lowering below a prior U2 receipt (without changeImpact) also refuses under mandate_active: true.
+    store[ISSUE] = [
+      {
+        comment_id: "c-u2-prior",
+        created_at: "2026-11-18T11:59:00.000Z",
+        marker_version: "v2",
+        payload: {
+          schema: "gate-receipt@v2",
+          gate: "understand-scope",
+          issue: ISSUE,
+          verdict: "PASS",
+          user_impact: "U2",
+          artifact: { _tag: "file", path: join(repo, "signoff.md"), sha256: sha256Hex("# sign-off\n") },
+          actor: "op@example.com",
+          evidence: [],
+          recorded_at: "2026-11-18T11:59:00.000Z",
+        },
+        record_sha256: "",
+      },
+    ];
+    const lowerPriorRefused = await runIn([
+      "record",
+      "final-gates",
+      "--issue",
+      ISSUE,
+      "--verdict",
+      "PASS",
+      "--artifact",
+      "signoff.md",
+      "--impact",
+      "U1",
+      "--authorized",
+      "alice asked: lower prior U2",
+      "--actor",
+      "alice@example.com",
+    ]);
+    expect(lowerPriorRefused.rc).toBe(3);
+    expect(lowerPriorRefused.stderr).toContain("slug: gate-impact-below-floor");
+    expect(lowerPriorRefused.stderr).toContain(`eris mandate request --scope "${gateLowerImpactScope("U1", ISSUE)!}" --wait`);
+    expect(posts().length).toBe(beforeLower);
+
+    // 2d. Direct unit assertions for proseCutoverState and doorSignoffMandateCommands (including bearer/invalid sanitization and self-named redirect).
+    expect(proseCutoverState({ now: NOW })).toEqual({ active: false });
+    expect(proseCutoverState({ mandateActive: true, now: NOW })).toEqual({ active: true, reason: "mandate-active" });
+    expect(proseCutoverState({ proseCutoverAt: AFTER_ROWS, serverTime: undefined, now: NOW })).toEqual({
+      active: true,
+      reason: "server-time-missing",
+      cutoverAt: AFTER_ROWS,
+    });
+    expect(proseCutoverState({ proseCutoverAt: AFTER_ROWS, serverTime: "", now: NOW })).toEqual({
+      active: true,
+      reason: "server-time-missing",
+      cutoverAt: AFTER_ROWS,
+    });
+    expect(proseCutoverState({ proseCutoverAt: AFTER_ROWS, serverTime: "2026-11-18T12:00:00.000Z", now: NOW })).toEqual({ active: false });
+    expect(proseCutoverState({ proseCutoverAt: BEFORE_ROWS, serverTime: "2026-11-18T12:00:00.000Z", now: new Date("2020-01-01T00:00:00Z") })).toEqual({
+      active: true,
+      reason: "past-cutover",
+      cutoverAt: BEFORE_ROWS,
+    });
+    const fakeBearerDoor = ["mnd", ORG, "X".repeat(43)].join("_");
+    const sanitizedCmds = doorSignoffMandateCommands({ gate: "door-signoff", issue: ISSUE, door: fakeBearerDoor });
+    expect(sanitizedCmds.scope).toBe(`sr:us:mandate:door:signoff?door=<door>&work_ref=linear:${ISSUE}`);
+    expect(sanitizedCmds.requestCmd).not.toContain(fakeBearerDoor);
+    expect(sanitizedCmds.recordCmd).not.toContain(fakeBearerDoor);
+    const redirectedRemediate = doorSignoffMandateCommands({ gate: "door-signoff", issue: ISSUE, door: "remediate" });
+    expect(redirectedRemediate.recordCmd).toContain(`eris gate record remediate --issue ${ISSUE} --verdict PASS`);
+    const staleReviewCmds = doorSignoffMandateCommands({ gate: "adversarial-review", issue: ISSUE, door: "review-stale:adversarial-review", reviewReport: true });
+    expect(staleReviewCmds.scope).toBe(doorSignoffScope("review-stale:adversarial-review", ISSUE)!);
+    expect(staleReviewCmds.recordCmd).toContain(`eris gate record adversarial-review --issue ${ISSUE} --verdict PASS --review-report <file> --evidence "door: review-stale:adversarial-review" --mandate <handle>`);
+
+    // 3. Clock-skew and missing/malformed HTTP Date fail closed against prose_cutover_at; genuine pre-cutover passes!
+    store = {};
+    mandateActive = false;
+    cutoverAt = "2026-11-18T10:00:00.000Z";
+    responseDate = "Wed, 18 Nov 2026 12:00:00 GMT";
+    const skewedNow = new Date("2020-01-01T00:00:00.000Z");
+    const beforeSkew = posts().length;
+    const skewed = await runIn(
+      [
+        "record",
+        "door-signoff",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--evidence",
+        "door: merge",
+        "--authorized",
+        "alice asked: merge",
+        "--actor",
+        "alice@example.com",
+      ],
+      { now: skewedNow },
+    );
+    expect(skewed.rc).toBe(3);
+    expect(skewed.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(skewed.stderr).toContain(mergeReq);
+    expect(posts().length).toBe(beforeSkew);
+
+    const stripDateFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetch(input, init);
+      const headers = new Headers(res.headers);
+      headers.delete("date");
+      return new Response(await res.arrayBuffer(), { status: res.status, headers });
+    }) as typeof globalThis.fetch;
+    const noDate = await runIn(
+      [
+        "record",
+        "door-signoff",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--evidence",
+        "door: merge",
+        "--authorized",
+        "alice asked: merge",
+        "--actor",
+        "alice@example.com",
+      ],
+      { now: skewedNow, fetch: stripDateFetch },
+    );
+    expect(noDate.rc).toBe(3);
+    expect(noDate.stderr).toContain("slug: gate-door-signoff-unauthorized");
+    expect(noDate.stderr).toContain("cannot verify server time");
+    expect(noDate.stderr).toContain(mergeReq);
+    expect(posts().length).toBe(beforeSkew);
+
+    // Genuine pre-cutover (server Date 09:00Z < 10:00Z, local now 09:00Z < 10:00Z, no receipts >= 10:00Z): prose still succeeds.
+    responseDate = "Wed, 18 Nov 2026 09:00:00 GMT";
+    const preCutover = await runIn(
+      [
+        "record",
+        "door-signoff",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        "signoff.md",
+        "--evidence",
+        "door: merge",
+        "--authorized",
+        "alice asked: merge",
+        "--actor",
+        "alice@example.com",
+      ],
+      { now: new Date("2026-11-18T09:00:00.000Z") },
+    );
+    expect(preCutover.rc).toBe(0);
+    expect(posts().length).toBe(beforeSkew + 1);
+  });
+
+  // admits: integration: checkUnlock under mandate_active, past prose_cutover_at (even with skewed local clock), or prose-grant-retired must print exact eris mandate request and eris gate record door-signoff --mandate commands naming sr:us:mandate:door:signoff?door=<action>&work_ref=linear:<KEY>.
+  it("prints exact mandate request and door-signoff record commands in unlock fix lines when Mandate or prose cutover is active", async () => {
+    /** When unlock prints only --mandate <handle> without the eris mandate request scope command, operators cannot sign the door without guessing the scope SRI — observed on GateFailure.fix across merge and hard-rule deploy unlocks. */
+    const git = (cwd: string, ...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], {
+        cwd,
+        env: { PATH: process.env.PATH, HOME: home },
+      });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    const repo = realpathSync(mkdtempSync(join(sandbox, "repo-unlock-fix-")));
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+    mkdirSync(join(repo, ".claude"), { recursive: true });
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/**\n");
+    writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "base");
+    const base = git(repo, "rev-parse", "HEAD");
+    git(repo, "update-ref", "refs/remotes/origin/main", base);
+    git(repo, "checkout", "-q", "-b", "feat");
+    writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "change");
+    const head = git(repo, "rev-parse", "HEAD");
+
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const gitArtifact = { _tag: "git" as const, repo: "acme/app", ref: "feat", commit: head, path: "src/a.ts", sha256: sha256Hex("export const a = 2;\n") };
+    const dfLine = "door: one-way (+0 -1 ~0)";
+    const mergeLine = "door: merge";
+    store = {
+      [ISSUE]: [
+        {
+          comment_id: "c-df",
+          created_at: "2026-11-18T12:00:00.000Z",
+          marker_version: "v2",
+          payload: {
+            schema: "gate-receipt@v2",
+            gate: "define-future",
+            issue: ISSUE,
+            verdict: "PASS",
+            artifact: gitArtifact,
+            actor: "op@example.com",
+            evidence: [{ kind: "text", content: dfLine, sha256: sha256Hex(dfLine) }],
+            recorded_at: "2026-11-18T12:00:00.000Z",
+          },
+          record_sha256: "",
+        },
+        {
+          comment_id: "c-prose-ds",
+          created_at: "2026-11-18T12:00:05.000Z",
+          marker_version: "v2",
+          payload: {
+            schema: "gate-receipt@v2",
+            gate: "door-signoff",
+            issue: ISSUE,
+            verdict: "PASS",
+            artifact: gitArtifact,
+            authorized: "alice asked: merge",
+            actor: "alice@example.com",
+            evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
+            recorded_at: "2026-11-18T12:00:05.000Z",
+          },
+          record_sha256: "",
+        },
+      ],
+    };
+
+    const runUnlock = async (action: "merge" | "deploy", now = NOW, extra?: { readonly target?: string }) => {
+      let stdout = "";
+      try {
+        await checkUnlock({
+          ep: ep.value,
+          g: memoReads(liveGit(baseEnv())),
+          cwd: repo,
+          issue: ISSUE,
+          action,
+          base: "origin/main",
+          registry: ".claude/surfaces.yml",
+          doctrine: { read: readDoctrine("active: strict\n\n## strict\n\n```yaml\npolicy:\n  signoff:\n    one-way: human\n    two-way: self\n```\n"), file: "d.md" },
+          now,
+          readRetry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+          out: (l) => void (stdout += `${l}\n`),
+          warn: () => {},
+          ...(extra?.target !== undefined ? { target: extra.target } : {}),
+        });
+        return { rc: 0, stdout, fix: "", what: "" };
+      } catch (e) {
+        if (e instanceof GateFailure) return { rc: e.failure.exit, stdout, fix: e.failure.fix, what: e.failure.what };
+        throw e;
+      }
+    };
+
+    // 1. prose-grant-retired even with backward-skewed local clock: prints exact mandate request + record commands.
+    mandateActive = false;
+    cutoverAt = BEFORE_ROWS;
+    responseDate = "Wed, 18 Nov 2026 12:00:10 GMT";
+    const retired = await runUnlock("merge", new Date("2020-01-01T00:00:00.000Z"));
+    expect(retired.rc).toBe(3);
+    expect(retired.stdout).toContain("door-signoff\tprose-grant-retired\tPASS\n");
+    expect(retired.fix).toContain(`eris mandate request --scope "${doorSignoffScope("merge", ISSUE)!}" --wait`);
+    expect(retired.fix).toContain(`eris gate record door-signoff --issue ${ISSUE} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --mandate <handle>`);
+
+    // 2. mandate_active: true with no door-signoff and hard-rule deploy: names deploy scope + hard-rule: foreign-deploy.
+    store[ISSUE] = [store[ISSUE]![0]!];
+    mandateActive = true;
+    cutoverAt = undefined;
+    const hardDeploy = await runUnlock("deploy", NOW, { target: "other-org/prod" });
+    expect(hardDeploy.rc).toBe(3);
+    expect(hardDeploy.fix).toContain(`eris mandate request --scope "${doorSignoffScope("deploy", ISSUE)!}" --wait`);
+    expect(hardDeploy.fix).toContain(`eris gate record door-signoff --issue ${ISSUE} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: deploy" --evidence "hard-rule: foreign-deploy" --mandate <handle>`);
+  });
+
+  // admits: boundary-io: exercises the real eris CLI entrypoint and compiled ERIS_BIN binary oracle over loopback HTTP for both prose-cutover door-signoff refusal and --unlock merge prose-grant-retired fix lines.
+  it("refuses prose door-signoff and prints exact mandate commands through the real CLI and compiled binary oracle", async () => {
+    /** When the compiled ERIS_BIN binary diverges from handler tests on plugin wiring or error rendering, real callers see missing commands or stale prose writes — observed across exit code, stdout, stderr, and zero POSTs against loopback HTTP. */
+    const sb = blackboxSandbox("eris-door-cutover-");
+    try {
+      const repo = join(sb.dir, "repo");
+      mkdirSync(join(repo, ".claude"), { recursive: true });
+      mkdirSync(join(repo, "src"), { recursive: true });
+      const runGit = (...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], {
+          cwd: repo,
+          env: sb.env,
+        });
+        if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+        return r.stdout.toString().trim();
+      };
+      runGit("init", "-q", "-b", "main");
+      runGit("remote", "add", "origin", "https://github.com/acme/app.git");
+      writeFileSync(join(repo, ".claude", "surfaces.yml"), "surfaces:\n  auth:\n    paths:\n      - src/**\n");
+      writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+      writeFileSync(join(repo, "signoff.md"), "# sign-off\n");
+      runGit("add", ".");
+      runGit("commit", "-q", "-m", "base");
+      const base = runGit("rev-parse", "HEAD");
+      runGit("update-ref", "refs/remotes/origin/main", base);
+      runGit("checkout", "-q", "-b", "feat");
+      writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
+      runGit("add", ".");
+      runGit("commit", "-q", "-m", "change");
+      const head = runGit("rev-parse", "HEAD");
+      runGit("update-ref", "refs/remotes/origin/feat", head);
+
+      const gitArtifact = { _tag: "git" as const, repo: "acme/app", ref: "feat", commit: head, path: "signoff.md", sha256: sha256Hex("# sign-off\n") };
+      const dfLine = "door: one-way (+0 -1 ~0)";
+      const mergeLine = "door: merge";
+      store = {
+        [ISSUE]: [
+          {
+            comment_id: "c-bb-df",
+            created_at: "2026-11-18T12:00:00.000Z",
+            marker_version: "v2",
+            payload: {
+              schema: "gate-receipt@v2",
+              gate: "define-future",
+              issue: ISSUE,
+              verdict: "PASS",
+              artifact: gitArtifact,
+              actor: "op@example.com",
+              evidence: [{ kind: "text", content: dfLine, sha256: sha256Hex(dfLine) }],
+              recorded_at: "2026-11-18T12:00:00.000Z",
+            },
+            record_sha256: "",
+          },
+          {
+            comment_id: "c-bb-prose",
+            created_at: "2026-11-18T12:00:05.000Z",
+            marker_version: "v2",
+            payload: {
+              schema: "gate-receipt@v2",
+              gate: "door-signoff",
+              issue: ISSUE,
+              verdict: "PASS",
+              artifact: gitArtifact,
+              authorized: "alice asked: merge",
+              actor: "alice@example.com",
+              evidence: [{ kind: "text", content: mergeLine, sha256: sha256Hex(mergeLine) }],
+              recorded_at: "2026-11-18T12:00:05.000Z",
+            },
+            record_sha256: "",
+          },
+        ],
+      };
+      mandateActive = true;
+      cutoverAt = undefined;
+      sb.cwd = repo;
+      const bbEnv = { ERIS_YAKS_TOKEN: LOGIN, ERIS_YAKS_URL: `http://127.0.0.1:${server.port}` };
+      const expectedScope = doorSignoffScope("merge", ISSUE)!;
+      const expectedReq = `eris mandate request --scope "${expectedScope}" --wait`;
+      const expectedRec = `eris gate record door-signoff --issue ${ISSUE} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --mandate <handle>`;
+
+      const beforePosts = posts().length;
+      const rec = await sb.run(
+        [
+          "gate",
+          "record",
+          "door-signoff",
+          "--issue",
+          ISSUE,
+          "--verdict",
+          "PASS",
+          "--artifact",
+          "signoff.md",
+          "--evidence",
+          "door: merge",
+          "--authorized",
+          "alice asked: merge it",
+          "--actor",
+          "alice@example.com",
+        ],
+        { env: bbEnv },
+      );
+      expect(rec.status).toBe(3);
+      expect(rec.stdout).toBe("");
+      expect(rec.stderr).toContain("slug: gate-door-signoff-unauthorized");
+      expect(rec.stderr).toContain(expectedReq);
+      expect(rec.stderr).toContain(expectedRec);
+      expect(posts().length).toBe(beforePosts);
+
+      const docPath = join(sb.dir, "doctrine.md");
+      writeFileSync(docPath, "active: strict\n\n## strict\n\n```yaml\npolicy:\n  signoff:\n    one-way: human\n    two-way: self\n```\n");
+      const unl = await sb.run(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--doctrine", docPath], { env: bbEnv });
+      expect(unl.status).toBe(3);
+      expect(unl.stdout).toContain("door-signoff\tprose-grant-retired\tPASS\n");
+      expect(unl.stdout).toContain("@unlock\thuman\tmerge\n");
+      expect(unl.stderr).toContain("slug: gate-unlock-human");
+      expect(unl.stderr).toContain(expectedReq);
+      expect(unl.stderr).toContain(expectedRec);
+    } finally {
+      sb.cleanup();
+    }
   });
 });

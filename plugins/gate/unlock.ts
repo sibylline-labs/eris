@@ -96,7 +96,6 @@ import {
   decodeListedReceipt,
   doorSignoffScope,
   invalidDoctrine,
-  isAtOrAfterCutover,
   isBlankGrant,
   isGateReviewReportEvidence,
   isValidTargetRepo,
@@ -126,10 +125,11 @@ import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, Rece
 import { barPaths, gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
+import { doorSignoffMandateCommands, proseCutoverState, SURFACE_WIDEN } from "./mandate";
 import { assertRegularGovernanceTree, changedBetween, classifyMonotone, type Dim, isStrictlyTighterGovernance, named, readMonotoneSides, rowLine, type Signoff, uncovered } from "./monotone";
 import { type MatchedSurface, matchSurfaces, surfacesInvalid, vocabularyPath } from "./registry";
 
-export { linkedDoors, registryAt, UNLOCKED_GATES, type UnlockAction };
+export { linkedDoors, registryAt, SURFACE_WIDEN, UNLOCKED_GATES, type UnlockAction };
 
 /** Every bar holds posture-check: the diff itself passed the surface posture gate. */
 export const ALWAYS_UNLOCK_GATES = ["posture-check"] as const;
@@ -145,9 +145,6 @@ export const HARD_RULE_IDS = { deploy: "foreign-deploy", effect: "data-destroyin
 
 /** The qualifier that requires a strict `PASS`: an `AMENDED` pass is not clean. */
 export const CLEAN_QUALIFIER = "clean";
-
-/** The R0 gate whose human-granted artifact approves the wider monotone rows it carries verbatim. */
-export const SURFACE_WIDEN = "surface-widen";
 
 /** The gate whose receipt names the change's door (`door: one-way (+1 -0 ~1)`). */
 export const DEFINE_FUTURE = DEFINE_FUTURE_GATE;
@@ -1826,21 +1823,48 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (dispatchLinear) input.out(`@dispatch\t${LINEAR_REVIEW_DISPATCH.gate}\t${linearReviewDispatch(input.issue, input.pr)}`);
   input.out(`@unlock\t${never !== null ? "never" : "human"}\t${input.action}`);
   const all = [...(never !== null ? [never] : []), ...(doorWhy !== undefined ? [doorWhy] : []), ...reasons];
-  const mandateRequired =
-    listing.mandateActive === true ||
-    (listing.proseCutoverAt !== undefined && isAtOrAfterCutover(input.now.toISOString(), listing.proseCutoverAt));
-  const grantArg = mandateRequired ? "--mandate <handle>" : '--authorized "<name> asked: <request>"';
+  const cutover = proseCutoverState({
+    mandateActive: listing.mandateActive,
+    proseCutoverAt: listing.proseCutoverAt,
+    serverTime: listing.serverTime,
+    receiptCreatedAt: listing.receipts.map((r) => r.createdAt),
+    now: input.now,
+  });
+  const mandateRequired = cutover.active || held.status === "prose-grant-retired";
+  const hardRuleId = never !== null && input.action !== "merge" ? HARD_RULE_IDS[input.action] : undefined;
   const closeSteps: string[] = [];
   if (barGateFailed) closeSteps.push("record the failing bar gate(s) on the PR head (a @dispatch row is the command that launches it)");
   if (auditFailed) closeSteps.push("re-run the surface audit and record audit-surfaces on the ledger");
   if (announceMissing) closeSteps.push(`run '${announceCommand(input)}' at this head`);
   if (unlockNotOn) closeSteps.push("set signoff.unlock: on in the org's hosted posture and re-run the job");
   if (lockedSurface) closeSteps.push("lift the surface lock with 'eris surface unlock <surface>'");
-  if (governanceHuman) closeSteps.push("cover wider monotone rows with a head-bound human surface-widen receipt or revert non-tighter governance edits");
+  if (governanceHuman) {
+    closeSteps.push(
+      mandateRequired
+        ? `cover wider monotone rows with a head-bound mandate-stamped surface-widen receipt (scope ${doorSignoffScope(SURFACE_WIDEN, input.issue) ?? `sr:us:mandate:door:signoff?door=${SURFACE_WIDEN}&work_ref=linear:${input.issue}`}) or revert non-tighter governance edits`
+        : "cover wider monotone rows with a head-bound human surface-widen receipt or revert non-tighter governance edits",
+    );
+  }
   if (twoWayHuman) closeSteps.push("switch the org's hosted posture off signoff.two-way: human or have a human sign off");
-  const fixLines: string[] = [
-    `A human signs at the PR head (the note or plan must be committed and pushed on the PR branch): 'eris gate record door-signoff --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: ${input.action}"${never !== null && input.action !== "merge" ? ` --evidence "hard-rule: ${HARD_RULE_IDS[input.action]}"` : ""} ${grantArg}'.`,
-  ];
+  const fixLines: string[] = mandateRequired
+    ? (() => {
+        const cmds = doorSignoffMandateCommands({
+          gate: DOOR_SIGNOFF,
+          issue: input.issue,
+          door: input.action,
+          verdict: "PASS",
+          artifact: "<committed-note-on-pr-branch>",
+          hardRule: hardRuleId,
+        });
+        return [
+          "A human signs at the PR head with a direct-root passkey mandate (the note or plan must be committed and pushed on the PR branch; prose --authorized grants are retired):",
+          `  ${cmds.requestCmd}`,
+          `  ${cmds.recordCmd}`,
+        ];
+      })()
+    : [
+        `A human signs at the PR head (the note or plan must be committed and pushed on the PR branch): 'eris gate record door-signoff --issue ${input.issue} --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: ${input.action}"${hardRuleId !== undefined ? ` --evidence "hard-rule: ${hardRuleId}"` : ""} --authorized "<name> asked: <request>"'.`,
+      ];
   if (doorFix !== undefined) fixLines.push(doorFix);
   if (closeSteps.length > 0) fixLines.push(`Or close each reason: ${closeSteps.join("; ")}.`);
   return precondition(

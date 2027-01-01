@@ -129,6 +129,21 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   `gate:lower_impact` may be delegated, on a handle whose scope names exactly that class. No
   `--authorized` is needed beside it, and a `gate:lower_impact` mandate also waives a computed impact
   floor. `ERIS_MANDATE` is never read for these: pass the handle in `--mandate`.
+
+  When Mandate or prose cutover is active on the org (`mandate_active: true`, at or after
+  `prose_cutover_at`, or server time cannot be verified against `prose_cutover_at`), `eris gate record`
+  refuses to write a prose-only `--authorized` (or unstamped) passing receipt for `door-signoff`,
+  `surface-widen`, `bleed-reducing`, `remediate` (`PASS`), or `--review-report` carrying
+  `door: review-stale:<gate>` before uploading assets or posting anything
+  ([`gate-door-signoff-unauthorized`](ERRORS.md#gate-door-signoff-unauthorized), exit 3), and refuses
+  prose-only `--authorized` impact lowerings (`gate-impact-below-floor`, exit 3), rather than recording
+  a receipt that `eris gate check` and `--unlock` reject as `prose-grant-retired`. Request a direct-root
+  passkey mandate and record with `--mandate`:
+
+  ```bash
+  eris mandate request --scope "sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<KEY>" --wait
+  eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: <door>" --mandate <handle>
+  ```
 - `--rubric <name@version>` (repeatable) records each rubric the artifact was judged against.
 - `--impact U0|U1|U2|U3` proposes the issue's user-impact class. A later receipt lowers a U2 or U3
   class only with `--authorized <grant>` or a `gate:lower_impact` mandate.
@@ -174,6 +189,14 @@ no cutover for the org). Past it:
   `unauthorized-skip`, never falling back to prose `authorized` or `repo:no-eris-yaml`); an
   unstamped SKIPPED created (by the store's time) at or after `prose_cutover_at` reads
   `unauthorized-skip`, while one created before it keeps the verdict it had;
+- `eris gate record` refuses prose-only `--authorized` (or unstamped) passing writes on cutover gates
+  (`door-signoff`, `surface-widen`, `bleed-reducing`, `remediate` `PASS`, and `--review-report` with
+  `door: review-stale:<gate>`) before uploading assets or posting anything
+  ([`gate-door-signoff-unauthorized`](ERRORS.md#gate-door-signoff-unauthorized), exit 3; and
+  [`gate-impact-below-floor`](ERRORS.md#gate-impact-below-floor) for prose impact-class lowerings),
+  printing the exact `eris mandate request --scope "sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<KEY>" --wait`
+  and `eris gate record ... --mandate <handle>` commands instead of recording a receipt `check` /
+  `--unlock` would reject as `prose-grant-retired`;
 - `check` and `check --unlock` accept a server-stamped direct-root (`id === root_id`) v3
   `door:signoff` `MandateStamp` matching
   `sr:us:mandate:door:signoff?door=<door>&work_ref=linear:<issue>` on `door-signoff` (human-before
@@ -418,9 +441,10 @@ After the gate rows, in this order:
   the check fails unless each human-before door has a passing `door-signoff` receipt with a direct-root
   (`id === root_id`) v3 `door:signoff` mandate stamp (or, before the org's `prose_cutover_at`, a human
   `--authorized` grant plus an exact `door: <door>` text evidence line matching that door — `eris gate
-  record door-signoff` refuses a `PASS`/`AMENDED` receipt missing a human `--authorized` grant with
-  `gate-door-signoff-unauthorized`; past `prose_cutover_at`, un-stamped prose fails as
-  `prose-grant-retired`, and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
+  record door-signoff` refuses a `PASS`/`AMENDED` receipt missing a human grant or using prose-only
+  `--authorized` while Mandate / prose cutover is active with `gate-door-signoff-unauthorized`; past
+  `prose_cutover_at` or under `mandate_active: true`, un-stamped prose fails as `prose-grant-retired`,
+  and any delegated or mismatched v3 stamp fails as `mandate-scope-mismatch`).
   **Human-before `door-signoff` head-binding policy:** when `--head-sha <sha>` is supplied to `check`,
   a human-before `door-signoff` requires a committed `git` artifact whose commit is bound to `--head-sha`
   (`commitBoundToHead`: `file` artifacts, missing commits, repo mismatches, or code changes after

@@ -669,13 +669,15 @@ export async function judgeMonotone(input: {
       gap = s.why !== null ? `${input.issue}'s surface-widen receipt: ${s.why}` : `${input.issue}'s surface-widen artifact lacks ${missed.length} wider row(s)`;
     }
   }
+  const key = input.issue ?? "<KEY>";
   precondition(
     "gate-monotone-wider",
     `${wider.length} dimension(s) widen the surface bar (${gap}): ${named(wider, "; ")}`,
     "Tighten instead, or have a human approve the widening:\n" +
       "  save the '@monotone' rows this run printed, without the '@monotone<TAB>' prefix, to a file, then commit and push it;\n" +
-      "  eris gate record surface-widen --issue <KEY> --verdict PASS --artifact <that file>\n" +
-      '    --authorized "<name> asked: <request>" (a doctrine: grant never approves a widening);\n' +
+      `  under Mandate / past prose cutover: eris mandate request --scope "sr:us:mandate:door:signoff?door=surface-widen&work_ref=linear:${key}" --wait\n` +
+      `  eris gate record surface-widen --issue ${key} --verdict PASS --artifact <that file> --mandate <handle>\n` +
+      '  (or before prose cutover: --authorized "<name> asked: <request>"; a doctrine: grant never approves a widening);\n' +
       "  then re-run the check.",
   );
 }

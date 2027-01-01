@@ -30,7 +30,7 @@ import { type ExtraSecretRules } from "../../packages/outbound-scan/src/index";
 import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
-import type { ReceiptMandateVerb } from "./mandate";
+import { type ReceiptMandateVerb } from "./mandate";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
