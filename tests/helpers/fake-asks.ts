@@ -173,16 +173,6 @@ export function makeFakeAsks(opts: FakeAsksOptions = {}): FakeAsks {
                 recommend: valid.recommend ?? null,
                 timeout_hours: valid.timeout_hours ?? null,
               });
-              const head = curState.items.find(
-                ({ ask }) =>
-                  ask.state === "open" &&
-                  clusterKey({ ...ask, question: normalizeQuestion(ask.question), timeout_hours: timeoutHoursOf(ask) }) === key &&
-                  (ask.blocking || !valid.blocking) &&
-                  (ask.door === "one-way" || valid.door === "two-way"),
-              );
-              if (head !== undefined) {
-                return Effect.flatMap(decodeAsk({ ...head.ask, duplicates: (head.ask.duplicates ?? 0) + 1 }), replace);
-              }
               if (valid.session !== undefined) {
                 const open = curState.items.filter((x) => x.ask.state === "open" && x.session === valid.session?.key).map((x) => x.ask);
                 if (open.length >= valid.session.budget) {
@@ -193,6 +183,16 @@ export function makeFakeAsks(opts: FakeAsksOptions = {}): FakeAsks {
                     ),
                   );
                 }
+              }
+              const head = curState.items.find(
+                ({ ask }) =>
+                  ask.state === "open" &&
+                  clusterKey({ ...ask, question: normalizeQuestion(ask.question), timeout_hours: timeoutHoursOf(ask) }) === key &&
+                  (ask.blocking || !valid.blocking) &&
+                  (ask.door === "one-way" || valid.door === "two-way"),
+              );
+              if (head !== undefined) {
+                return Effect.flatMap(decodeAsk({ ...head.ask, duplicates: (head.ask.duplicates ?? 0) + 1 }), replace);
               }
               return Effect.flatMap(
                 Ref.modify(state, (s) => [s.seq + 1, { ...s, seq: s.seq + 1 }] as const),
