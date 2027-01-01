@@ -1001,6 +1001,7 @@ const RecordReply = Schema.Struct({
   issue: Schema.String,
   gate: Schema.String,
   created_at: Schema.String,
+  // Validated against `SHA256_HEX` in `appendReceipt` after secret-echo detection so a reflected secret is never quoted on decode.
   record_sha256: Schema.optionalKey(Schema.String),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
@@ -1232,6 +1233,9 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   }
   if (textReflectsToken(rawBody, ep.token)) {
     return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed a credential`));
+  }
+  if (d.value.record_sha256 !== undefined && !SHA256_HEX.test(d.value.record_sha256)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a record_sha256 that is not 64 lowercase hex`));
   }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }

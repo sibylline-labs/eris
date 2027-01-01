@@ -90,6 +90,7 @@ import {
   reviewReceiptBindingFailure,
   reviewReportDigest,
   safeCommentId,
+  SHA256_HEX,
   sha256Hex,
   UNLOCK_ACTIONS,
   uploadAsset,
@@ -783,15 +784,16 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       ),
     ),
   );
-  // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; the same
-  // hash (or none) means it kept the v2 unstamped, which grants nothing.
-  if (activeMandate !== undefined && (comment.recordSha256 === undefined || comment.recordSha256 === sha)) {
+  const recordSha = comment.recordSha256;
+  // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; a missing,
+  // empty, non-64-hex, or v2-equal hash (case-insensitive) means it did not confirm a v3 stamp.
+  if (activeMandate !== undefined && (recordSha === undefined || !SHA256_HEX.test(recordSha) || recordSha.toLowerCase() === sha.toLowerCase())) {
     mandateNotStamped(comment.id, authorized !== undefined, verdict, input.mandateVerb);
   }
-  // A mandate-stamped receipt is stored as v3 under `comment.recordSha256`, not the submitted v2 `sha`.
-  const linkSha = activeMandate !== undefined && comment.recordSha256 !== undefined ? comment.recordSha256 : sha;
+  // A mandate-stamped receipt is stored as v3 under `recordSha`, not the submitted v2 `sha`.
+  const linkSha = activeMandate !== undefined && recordSha !== undefined && SHA256_HEX.test(recordSha) ? recordSha : sha;
   const linkUrl = input.receiptLink != null ? input.receiptLink.url(linkSha) : undefined;
-  const linkMismatch = activeMandate === undefined && linkUrl !== undefined && comment.recordSha256 !== undefined && comment.recordSha256 !== sha ? (true as const) : undefined;
+  const linkMismatch = activeMandate === undefined && linkUrl !== undefined && recordSha !== undefined && recordSha !== sha ? (true as const) : undefined;
   return {
     receipt,
     commentId: comment.id,

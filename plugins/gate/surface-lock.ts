@@ -21,6 +21,7 @@ import {
   type MandateHandle,
   retryRateLimited,
   SURFACE_UNLOCK_VERB,
+  surfaceUnlockScope,
 } from "eris/gates-contract";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
@@ -46,6 +47,21 @@ export function surfaceLedger(cwd: string, registry: string, name: string): { re
     return usage(`${name}: has no ledger in ${registry}, so no action on it ever unlocks`, "A surface without a ledger is already human-signed; there is nothing to lock.");
   }
   return { file, ledger: surface.ledger };
+}
+
+/** Canonical `surface:unlock` scope for `name` when the registry names a ledger for it, else null. */
+function tryUnlockScope(cwd: string, registry: string, name: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(resolve(cwd, registry), "utf8");
+  } catch {
+    return null;
+  }
+  const v = validateSurfacesYaml(text);
+  if (!v.ok) return null;
+  const surface = Object.hasOwn(v.value.surfaces, name) ? v.value.surfaces[name] : undefined;
+  if (surface?.ledger === undefined) return null;
+  return surfaceUnlockScope(name, surface.ledger);
 }
 
 export interface SetLockInput {
@@ -99,12 +115,19 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
   } else {
     const trimmed = input.authorized?.trim() ?? "";
     if (!isHumanGrant(trimmed)) {
+      if (input.to === "open") {
+        const scope = tryUnlockScope(run.cwd, input.registry, input.name);
+        const covering = scope !== null ? `scope ${scope}` : "surface:unlock";
+        return precondition(
+          "surface-lock-unauthorized",
+          `surface unlock ${input.name}: ${isBlankGrant(trimmed) ? "no --mandate handle or --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
+          `Lift a lock with a direct-root passkey mandate covering ${covering} (--mandate <handle>) or, before the org's prose cutover, a human grant (--authorized 'Dan asked: <request>'). A doctrine: grant never signs.`,
+        );
+      }
       return precondition(
         "surface-lock-unauthorized",
-        `surface ${input.to === "locked" ? "lock" : "unlock"} ${input.name}: ${isBlankGrant(trimmed) ? "no --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
-        input.to === "open"
-          ? "Lift a lock with a direct-root passkey mandate (--mandate <handle>) or, before the org's prose cutover, a human grant (--authorized 'Dan asked: <request>'). A doctrine: grant never signs."
-          : "A lock and its lift are human writes: --authorized 'Dan asked: <request>'. A doctrine: grant never signs.",
+        `surface lock ${input.name}: ${isBlankGrant(trimmed) ? "no --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
+        "A lock and its lift are human writes: --authorized 'Dan asked: <request>'. A doctrine: grant never signs.",
       );
     }
     grant = trimmed;
@@ -139,10 +162,12 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
           : serverTimeMissing
             ? `surface unlock ${input.name}: cannot verify server time against prose_cutover_at ${listing.proseCutoverAt}; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`
             : `surface unlock ${input.name}: prose surface-lock lifts retired at ${listing.proseCutoverAt} on this org; lifting a lock requires a direct-root v3 surface:unlock mandate stamp`;
+      const scope = surfaceUnlockScope(input.name, ledger);
+      const covering = scope !== null ? `scope ${scope}` : "surface:unlock";
       return precondition(
         "surface-lock-unauthorized",
         why,
-        `Re-run with a direct-root passkey mandate covering surface:unlock: eris surface unlock ${input.name} --mandate <handle>.`,
+        `Re-run with a direct-root passkey mandate covering ${covering}: eris surface unlock ${input.name} --mandate <handle>.`,
       );
     }
   }

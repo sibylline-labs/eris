@@ -80,6 +80,7 @@ let responseDate: string | undefined;
 let invalidCount = 0;
 let ignoreMandateHandle = false;
 let omitRecordSha = false;
+let overrideRecordSha: ((submittedSha: string, stampedSha: string) => string) | undefined;
 let mandateUnavailable = false;
 let rateLimitRemaining = 0;
 
@@ -188,7 +189,9 @@ beforeAll(() => {
             },
           };
         }
+        const submittedSha = sha256Hex(JSON.stringify(body.receipt));
         const sha = sha256Hex(JSON.stringify(payload));
+        const replySha = overrideRecordSha !== undefined ? overrideRecordSha(submittedSha, sha) : sha;
         const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2" as const, payload, record_sha256: sha };
         (store[body.issue] ??= []).push(row);
         return Response.json(
@@ -197,7 +200,7 @@ beforeAll(() => {
             issue: body.issue,
             gate: String(body.receipt.gate),
             created_at: row.created_at,
-            ...(omitRecordSha ? {} : { record_sha256: sha }),
+            ...(omitRecordSha ? {} : { record_sha256: replySha }),
             contract_version: "gates-contract/v1",
           },
           { status: 201 },
@@ -272,6 +275,7 @@ beforeEach(() => {
   invalidCount = 0;
   ignoreMandateHandle = false;
   omitRecordSha = false;
+  overrideRecordSha = undefined;
   mandateUnavailable = false;
   rateLimitRemaining = 0;
 });
@@ -1040,5 +1044,92 @@ describe("surface unlock --mandate", () => {
     expect(lifted.err).not.toContain(submittedSha);
     expect(mismatches).toEqual([]);
     expect(everything([lifted])).not.toContain(HANDLE_ROOT);
+  });
+
+  // admits: boundary-io: a gateway returning empty, uppercase v2-equal, or non-hex path/query record_sha256 on surface unlock --mandate must fail closed (exit 3) before setting mandateStamped or passing untrusted strings into receiptLink.url; observed at exit code, stderr, and receiptLink.url calls.
+  it("fails closed on empty, uppercase v2-equal, and non-hex record_sha256 without setting mandateStamped or calling receiptLink.url", async () => {
+    const cases: Array<readonly [string, (submittedSha: string) => string]> = [
+      ["empty string", () => ""],
+      ["uppercase unstamped v2 hash", (submittedSha) => submittedSha.toUpperCase()],
+      ["path/query injection", () => "../../evil?x=1#frag"],
+    ];
+    for (const [label, makeReplySha] of cases) {
+      store = {};
+      mandates.get(HANDLE_ROOT)!.usesSpent = 0;
+      uses = [];
+      await lock();
+      mandateActive = true;
+      overrideRecordSha = (submittedSha) => makeReplySha(submittedSha);
+      const seenShas: string[] = [];
+      const linkDefaults: GateDefaults = {
+        receiptLink: () => ({
+          url: (sha) => {
+            seenShas.push(sha);
+            return `https://viewer.example.com/receipt/${sha}`;
+          },
+          note: (url) => `, View ${url}`,
+        }),
+      };
+
+      const res = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT, "--reason", label], {}, linkDefaults, SESSION_ENV);
+      expect(res.code, label).toBe(3);
+      expect(res.out, label).toBe("");
+      expect(res.err, label).not.toContain("mandate stamped");
+      expect(res.err, label).not.toContain("../../evil");
+      expect(res.err, label).not.toContain(HANDLE_ROOT);
+      expect(seenShas, label).toEqual([]);
+    }
+    overrideRecordSha = undefined;
+  });
+
+  // admits: boundary-io: without --mandate, surface unlock refusals on a Mandate-active or post-cutover org and when neither --mandate nor --authorized (or a non-human grant) is given must name --mandate and the canonical surfaceUnlockScope(surface, ledger) without posting; ledgerless/unknown surfaces fall back cleanly without changing exit 3.
+  it("names --mandate and canonical surfaceUnlockScope in surface unlock refusals without --mandate", async () => {
+    // 1. Neither --mandate nor --authorized given: exit 3 surface-lock-unauthorized, 0 HTTP requests, names --mandate and canonical scope.
+    const reqBeforeLocal = requests;
+    const neither = await surface(["unlock", "auth"]);
+    expect(neither.code).toBe(3);
+    expect(neither.err).toContain("slug: surface-lock-unauthorized");
+    expect(neither.err).toContain("no --mandate handle or --authorized grant");
+    expect(neither.err).toContain("--mandate <handle>");
+    expect(neither.err).toContain(UNLOCK_SCOPE);
+    expect(requests).toBe(reqBeforeLocal);
+
+    // 2. Non-human --authorized (doctrine:) without --mandate: also names --mandate and canonical scope.
+    const nonHuman = await surface(["unlock", "auth", "--authorized", "doctrine:auto"]);
+    expect(nonHuman.code).toBe(3);
+    expect(nonHuman.err).toContain("slug: surface-lock-unauthorized");
+    expect(nonHuman.err).toContain("--mandate <handle>");
+    expect(nonHuman.err).toContain(UNLOCK_SCOPE);
+    expect(requests).toBe(reqBeforeLocal);
+
+    // 3. Ledgerless or unknown surface without --mandate or --authorized stays exit 3 surface-lock-unauthorized with fallback wording.
+    const ledgerless = await surface(["unlock", "billing"]);
+    expect(ledgerless.code).toBe(3);
+    expect(ledgerless.err).toContain("slug: surface-lock-unauthorized");
+    expect(ledgerless.err).toContain("no --mandate handle or --authorized grant");
+    expect(ledgerless.err).toContain("--mandate <handle>");
+
+    // 4. Mandate-active org with prose --authorized and no --mandate: exit 3 surface-lock-unauthorized, 0 POSTs, names --mandate and canonical scope.
+    await lock();
+    mandateActive = true;
+    const postsBeforeMandate = posts.length;
+    const underMandate = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "resume"]);
+    expect(underMandate.code).toBe(3);
+    expect(underMandate.err).toContain("slug: surface-lock-unauthorized");
+    expect(underMandate.err).toContain("Mandate is active");
+    expect(underMandate.err).toContain("--mandate <handle>");
+    expect(underMandate.err).toContain(UNLOCK_SCOPE);
+    expect(posts.length).toBe(postsBeforeMandate);
+
+    // 5. Post-cutover org (mandate_active unset) with prose --authorized and no --mandate: also names --mandate and canonical scope.
+    mandateActive = false;
+    proseCutoverAt = "2026-11-17T08:00:00.000Z";
+    responseDate = "Tue, 17 Nov 2026 12:00:00 GMT";
+    const postCutover = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "resume"]);
+    expect(postCutover.code).toBe(3);
+    expect(postCutover.err).toContain("slug: surface-lock-unauthorized");
+    expect(postCutover.err).toContain("--mandate <handle>");
+    expect(postCutover.err).toContain(UNLOCK_SCOPE);
+    expect(posts.length).toBe(postsBeforeMandate);
   });
 });

@@ -348,9 +348,74 @@ describe("appendReceipt", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.failure.slug).toBe("gate-contract-mismatch");
+      expect(r.failure.what).toContain("echoed the mandate handle");
       expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(MANDATE_RAW);
       expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(secret43);
     }
+  });
+
+  // admits: boundary-io: appendReceipt must reject any present record_sha256 that is not 64 lowercase hex (empty, uppercase, path/query traversal) with gate-contract-mismatch without echoing the bad string, AFTER checking credential/mandate-secret reflection; observed over loopback HTTP.
+  it("fails closed with gate-contract-mismatch on non-64-lowercase-hex record_sha256 after secret-echo checks", async () => {
+    const redacted = Redacted.make(parseMandateHandle(MANDATE_RAW)!);
+    // Secret reflection in record_sha256 must still trigger credential-echo detection before SHA-256 shape validation.
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json(
+        {
+          comment_id: "c-tok",
+          issue: "ABC-1",
+          gate: "e2e",
+          created_at: "2026-11-17T10:00:02.000Z",
+          record_sha256: TOKEN,
+          contract_version: "gates-contract/v1",
+        },
+        { status: 201 },
+      );
+    const tokEcho = await appendReceipt(endpoint(), { commentId: "k-tok", issue: "ABC-1", receipt: receiptV2(), prose: "p" });
+    expect(tokEcho.ok).toBe(false);
+    if (!tokEcho.ok) {
+      expect(tokEcho.failure.slug).toBe("gate-contract-mismatch");
+      expect(tokEcho.failure.what).toContain("echoed a credential");
+      expect(`${tokEcho.failure.what} ${tokEcho.failure.fix}`).not.toContain(TOKEN);
+    }
+
+    const badShas = ["", sha256Hex("stamped-v3").toUpperCase(), "../../evil?x=1#frag", "deadbeef"];
+    for (const badSha of badShas) {
+      routes["POST /v1/gates/receipts"] = () =>
+        Response.json(
+          {
+            comment_id: "c-bad-sha",
+            issue: "ABC-1",
+            gate: "e2e",
+            created_at: "2026-11-17T10:00:02.000Z",
+            record_sha256: badSha,
+            contract_version: "gates-contract/v1",
+          },
+          { status: 201 },
+        );
+      const r = await appendReceipt(endpoint(), { commentId: "k-bad-sha", issue: "ABC-1", receipt: receiptV2({ verdict: "SKIPPED" }), prose: "p", mandateHandle: redacted });
+      expect(r.ok, JSON.stringify(badSha)).toBe(false);
+      if (!r.ok) {
+        expect(r.failure.slug, JSON.stringify(badSha)).toBe("gate-contract-mismatch");
+        expect(r.failure.what, JSON.stringify(badSha)).toContain("record_sha256");
+        if (badSha.length > 0) expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(badSha);
+        expect(`${r.failure.what} ${r.failure.fix}`).not.toContain(MANDATE_RAW);
+      }
+    }
+
+    // Omitting record_sha256 stays valid at the transport layer (recordGate enforces stamping when mandateHandle is used).
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json(
+        {
+          comment_id: "c-no-sha",
+          issue: "ABC-1",
+          gate: "e2e",
+          created_at: "2026-11-17T10:00:02.000Z",
+          contract_version: "gates-contract/v1",
+        },
+        { status: 201 },
+      );
+    const omitted = await appendReceipt(endpoint(), { commentId: "k-no-sha", issue: "ABC-1", receipt: receiptV2(), prose: "p" });
+    expect(omitted).toEqual({ ok: true, value: { id: "c-no-sha", createdAt: "2026-11-17T10:00:02.000Z" } });
   });
 
   // admits: boundary-io: direct Redacted.value unwrap in appendReceipt bypasses parseMandateHandle and sends malformed handles over HTTP or computes broken 43-char echo slices.
