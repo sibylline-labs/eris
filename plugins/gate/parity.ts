@@ -13,7 +13,11 @@
  *    per-command deadline (`--timeout`, default 30 s).
  *  - Any non-ok `RunResult` (non-zero exit, timeout, signal, spawn error) fails closed as
  *    `gate-parity-runner-failed` (exit 3), so two broken commands never pass as 0 diffs.
+ *  - A command that needs a shell (an operator, a redirect, an expansion, a glob) is refused as
+ *    `gate-usage` before anything runs: as plain arguments it would run some other command.
  *  - An empty corpus fails closed as `gate-parity-corpus-invalid` (exit 3).
+ *  - A side that prints nothing on every record fails closed as `gate-parity-empty-output` (exit 3)
+ *    and writes no artifact: two silent commands match without showing anything.
  *  - `--out` is written before exiting 3 on an `identical`-mode mismatch (`gate-parity-diff`), so the
  *    caller can inspect the diff report without committing any permanent shadow test.
  */
@@ -35,6 +39,7 @@ import {
   resolveConcurrency,
   runPool,
   sanitizeDisplay,
+  warn,
   withoutBearers,
   type Runner,
   type RunResult,
@@ -70,7 +75,8 @@ Run an ephemeral migration-time differential comparison between --old and --new
 over every record in --corpus, print a deterministic diff summary, and optionally
 write a ready-to-record markdown artifact to --out (no permanent shadow tests).
 
-  --old          Command producing incumbent output for each record (required)
+  --old          Command producing incumbent output for each record (required);
+                 run without a shell, so wrap shell syntax in sh -c '<line>'
   --new          Command producing replacement output for each record (required)
   --corpus       Path to JSONL or line-delimited corpus file (required)
   --mode         identical (exit 3 on any diff) or redesign (exit 0 with diff
@@ -111,6 +117,8 @@ export interface ParityReport {
   readonly matched: number;
   readonly diffs: number;
   readonly status: "pass" | "diff";
+  /** Records on which both sides printed nothing: matched, but evidence of nothing beyond that. */
+  readonly silent: number;
   readonly out?: string | undefined;
   readonly records: readonly ParityRecordResult[];
 }
@@ -153,17 +161,43 @@ function parityUsageError(what: string): ErisError {
   return ErisError.usage("gate-usage", { what, fix: `usage: ${USAGE_LINE}`, docs: "docs/ERRORS.md#gate-usage" });
 }
 
+/** What a shell acts on anywhere outside quotes (POSIX 2.2), beside `$`, and a newline between words. */
+const SHELL_UNQUOTED: ReadonlySet<string> = new Set(["|", "&", ";", "<", ">", "(", ")", "`", "*", "?", "["]);
+/** What a shell acts on at the start of a word: home expansion and a comment. */
+const SHELL_WORD_START: ReadonlySet<string> = new Set(["~", "#"]);
+/** What makes a `$` an expansion, inside double quotes as well as outside; before anything else it is literal. */
+const SHELL_EXPANSION = /^\$[A-Za-z0-9_{(@*#?$!-]/;
+
+/** Why a command that relies on a shell is refused, and how to write it. */
+function needsShell(flag: string, syntax: string): { readonly ok: false; readonly reason: string } {
+  return {
+    ok: false,
+    reason: `${flag}: holds shell syntax '${syntax}', and the command runs without a shell; wrap it as sh -c '<line>', or single-quote it to pass it as text`,
+  };
+}
+
 /**
- * Tokenize a command string into argv without invoking a shell: POSIX single/double quotes and
- * backslash escapes. Refuses empty commands, unclosed quotes, and trailing escapes (`gate-usage`).
+ * Tokenize a command string into argv without invoking a shell: POSIX single/double quotes,
+ * backslash escapes and line continuations. Refuses empty commands, unclosed quotes, trailing
+ * escapes, and syntax only a shell would act on (`gate-usage`).
  */
 export function splitCommand(raw: string, flag: string): { readonly ok: true; readonly argv: string[] } | { readonly ok: false; readonly reason: string } {
   const argv: string[] = [];
   let cur = "";
   let hasToken = false;
   let quote: "'" | '"' | null = null;
+  const end = raw.trimEnd().length;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
+    if (quote !== "'") {
+      if (ch === "\\" && raw[i + 1] === "\n") {
+        i++;
+        continue;
+      }
+      const expansion = ch === "$" ? SHELL_EXPANSION.exec(raw.slice(i, i + 2)) : null;
+      if (expansion !== null) return needsShell(flag, expansion[0]);
+      if (ch === "`") return needsShell(flag, ch);
+    }
     if (quote === "'") {
       if (ch === "'") quote = null;
       else cur += ch;
@@ -186,6 +220,8 @@ export function splitCommand(raw: string, flag: string): { readonly ok: true; re
       }
       continue;
     }
+    if (SHELL_UNQUOTED.has(ch) || (!hasToken && SHELL_WORD_START.has(ch))) return needsShell(flag, ch);
+    if (ch === "\n" && i < end && (hasToken || argv.length > 0)) return needsShell(flag, "\\n");
     if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       if (hasToken) {
         argv.push(cur);
@@ -452,6 +488,11 @@ function summarizeRecord(r: ParityRecordResult): string {
   return parts.join("; ");
 }
 
+/** The records both sides were silent on, or null when there are none. */
+function silentLine(report: ParityReport): string | null {
+  return report.silent === 0 ? null : `${report.silent}/${report.total} record(s) matched only because both sides printed nothing`;
+}
+
 function summarizeDiffLine(report: ParityReport): string {
   if (report.diffs === 0) return `0 (${report.matched}/${report.total} matched)`;
   const sample = report.records
@@ -479,6 +520,8 @@ export function renderParityMarkdown(report: ParityReport): string {
       "> Before recording a redesign parity receipt, pass `--evidence` lines for `waived` (`<delta> -> <decision/issue reference>`), `tests-transferred`, and `e2e`.",
     );
   }
+  const silent = silentLine(report);
+  if (silent !== null) lines.push("", `> ${silent}.`);
   lines.push(
     "",
     "## Configuration",
@@ -546,6 +589,26 @@ function renderTextSummary(report: ParityReport): string {
   return `${lines.join("\n")}\n`;
 }
 
+const isBlank = (out: string): boolean => out.trim() === "";
+
+/** Which outputs of one record were blank: each command's own, then what was compared. */
+interface Blanks {
+  readonly oldRaw: boolean;
+  readonly newRaw: boolean;
+  readonly oldOut: boolean;
+  readonly newOut: boolean;
+}
+
+/** The first command that printed nothing on every record, or null: its side of the comparison shows nothing. */
+function silentCommand(blanks: readonly Blanks[]): string | null {
+  const all = (key: keyof Blanks): boolean => blanks.every((b) => b[key]);
+  if (all("oldRaw")) return "--old";
+  if (all("newRaw")) return "--new";
+  if (all("oldOut")) return "--normalize on --old";
+  if (all("newOut")) return "--normalize on --new";
+  return null;
+}
+
 /** Execute `--old` vs `--new` across the corpus, returning the deterministic `ParityReport`. */
 export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) {
   const oldSplit = splitCommand(input.oldCmd, "--old");
@@ -593,7 +656,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
   };
 
   type Outcome =
-    | { readonly ok: true; readonly result: ParityRecordResult }
+    | { readonly ok: true; readonly result: ParityRecordResult; readonly blanks: Blanks }
     | { readonly ok: false; readonly error: string };
 
   const outcomes = yield* Effect.promise(() =>
@@ -620,7 +683,11 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
         oldOut = nOld;
         newOut = nNew;
       }
-      return { ok: true, result: compareOutputs(index, oldOut, newOut) };
+      return {
+        ok: true,
+        result: compareOutputs(index, oldOut, newOut),
+        blanks: { oldRaw: isBlank(oldRaw), newRaw: isBlank(newRaw), oldOut: isBlank(oldOut), newOut: isBlank(newOut) },
+      };
     }),
   );
 
@@ -633,7 +700,16 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
     });
   }
 
-  const records = outcomes.map((o) => (o as Extract<Outcome, { readonly ok: true }>).result);
+  const compared = outcomes.map((o) => o as Extract<Outcome, { readonly ok: true }>);
+  const silentCmd = silentCommand(compared.map((o) => o.blanks));
+  if (silentCmd !== null) {
+    return yield* ErisError.precondition("gate-parity-empty-output", {
+      what: `${silentCmd} printed nothing on all ${compared.length} record(s), so the comparison shows nothing`,
+      fix: "Run the command by hand on one corpus record and make it print what consumers see; if silence is the expected result, add a record that prints, or have the command print a marker.",
+      docs: "docs/ERRORS.md#gate-parity-empty-output",
+    });
+  }
+  const records = compared.map((o) => o.result);
   const matched = records.filter((r) => r.matched).length;
   const diffs = records.length - matched;
   const report: ParityReport = {
@@ -647,6 +723,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
     matched,
     diffs,
     status: diffs === 0 ? "pass" : "diff",
+    silent: compared.filter((o) => o.blanks.oldOut && o.blanks.newOut).length,
     ...(input.outPath !== undefined ? { out: input.outPath } : {}),
     records,
   };
@@ -722,6 +799,8 @@ export function parityHandler(defaults: GateDefaults = {}, deps: ParityDeps = {}
       ctx.stdout.write(renderTextSummary(report));
     }
     if (report.out !== undefined) info(`wrote parity artifact: ${report.out}`, ctx.stderr);
+    const silent = silentLine(report);
+    if (silent !== null) warn(`gate parity: ${silent}`, ctx.stderr);
     if (report.diffs === 0) {
       ok(`parity pass (${report.matched}/${report.total} matched, mode ${report.mode})`, ctx.stderr);
       return 0;

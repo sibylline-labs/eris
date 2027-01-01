@@ -9,7 +9,7 @@
  */
 
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gateHandler } from "../plugins/gate/gate";
@@ -84,6 +84,46 @@ describe("splitCommand", () => {
     expect(splitCommand("   ", "--old")).toEqual({ ok: false, reason: "--old: command is blank" });
     expect(splitCommand("bun -e 'unclosed", "--new")).toEqual({ ok: false, reason: "--new: unclosed single quote" });
     expect(splitCommand('bun -e "unclosed', "--new")).toEqual({ ok: false, reason: "--new: unclosed double quote" });
+  });
+
+  // admits: algorithmic: the quote-aware scan decides which characters a shell would have acted on; missing one runs a different command from the one written, and refusing a quoted one breaks commands that need no shell.
+  it("refuses what only a shell would act on, and keeps the same characters when quoted", () => {
+    for (const raw of [
+      "cd /x && bun a.ts",
+      "a || b",
+      "a | b",
+      "a; b",
+      "a &",
+      "a > out",
+      "a 2>&1",
+      "a < in",
+      "(a)",
+      "a $(b)",
+      "a `b`",
+      "a $HOME",
+      "a ${HOME}",
+      'bun -e "$(cat probe)"',
+      'a "`b`"',
+      'a "$HOME/x"',
+      'a "$1"',
+      "a\nb",
+      "cat *.txt",
+      "a b?",
+      "a [bc]",
+      "~/bin/a",
+      "a # note",
+    ]) {
+      expect({ raw, ok: splitCommand(raw, "--old").ok }).toEqual({ raw, ok: false });
+    }
+    expect(splitCommand("cd /x && bun a.ts", "--old")).toMatchObject({ reason: expect.stringMatching(/^--old: .*&/) });
+    const literal: ReadonlyArray<readonly [string, readonly string[]]> = [
+      ["sh -c 'cd /x && bun a.ts | tee \"$OUT\"'", ["sh", "-c", 'cd /x && bun a.ts | tee "$OUT"']],
+      ['jq "$.a | keys"', ["jq", "$.a | keys"]],
+      ['a "\\$HOME" \\$HOME \\*', ["a", "$HOME", "$HOME", "*"]],
+      ["a x#y x~y cost$", ["a", "x#y", "x~y", "cost$"]],
+      ["a \\\n  b\n", ["a", "b"]],
+    ];
+    for (const [raw, argv] of literal) expect(splitCommand(raw, "--new")).toEqual({ ok: true, argv: [...argv] });
   });
 });
 
@@ -333,5 +373,40 @@ describe("eris gate parity", () => {
       status: 0,
       stdout: "parity\tpass\tmode=identical\tcorpus=1\tmatched=1\tdiffs=0\n",
     });
+  });
+
+  // admits: boundary-io: two real subprocesses that exit 0 and print nothing must not read as a match, and a `cd <dir> && ...` line must not reach /usr/bin/cd; observed at the exit code, the slug and the absent artifact.
+  it("fails closed when a side prints nothing on every record, and names the silent records otherwise", async () => {
+    const dir = workdir();
+    const silent = writeScript(dir, "silent.ts", "await Bun.stdin.text();\n");
+    const echo = writeScript(dir, "echo.ts", "console.log((await Bun.stdin.text()).trim());\n");
+    const some = writeScript(dir, "some.ts", 'const l = (await Bun.stdin.text()).trim(); if (l !== "b") console.log(l);\n');
+    const corpus = writeCorpus(dir, ["a", "b"], "two.jsonl");
+    const out = join(dir, "parity.md");
+    const run = (oldCmd: string, newCmd: string, mode: string, extra: string[] = []) =>
+      runParityVerb(dir, ["--old", oldCmd, "--new", newCmd, "--corpus", corpus, "--mode", mode, "--out", out, ...extra]);
+
+    for (const [o, n, mode, extra, side] of [
+      [silent, silent, "identical", [], "--old"],
+      [echo, silent, "redesign", [], "--new"],
+      [echo, echo, "identical", ["--normalize", `${BUN} ${silent}`], "--normalize"],
+    ] as const) {
+      const r = await run(`${BUN} ${o}`, `${BUN} ${n}`, mode, [...extra]);
+      expect({ rc: r.rc, stdout: r.stdout }).toEqual({ rc: 3, stdout: "" });
+      expect(r.stderr).toContain("slug: gate-parity-empty-output");
+      expect(r.stderr).toContain(side);
+    }
+    const shell = await run(`cd ${dir} && ${BUN} ${echo}`, `cd ${dir} && ${BUN} ${some}`, "identical");
+    expect({ rc: shell.rc, stdout: shell.stdout }).toEqual({ rc: 2, stdout: "" });
+    expect(shell.stderr).toContain("slug: gate-usage");
+    expect(shell.stderr).toContain("sh -c");
+    expect(existsSync(out)).toBe(false);
+
+    // One silent record among printing ones is a real match, and the run says so.
+    const partly = await run(`${BUN} ${some}`, `${BUN} ${some}`, "identical");
+    expect({ rc: partly.rc, stdout: partly.stdout }).toEqual({ rc: 0, stdout: "parity\tpass\tmode=identical\tcorpus=2\tmatched=2\tdiffs=0\n" });
+    expect(partly.stderr).toContain("WARN");
+    expect(partly.stderr).toContain("1/2");
+    expect(readFileSync(out, "utf8")).toContain("1/2");
   });
 });

@@ -80,9 +80,16 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   computed floor so waivers never silently survive later floor escalation); a floor gate's receipt
   (`final-gates`, `user-impact`) gains one `ingress: <door>` line per door the change adds or widens
   (so `deployed` owes its `first-contact`), and one `replaces: <ref>` line per detected replacement
-  not already declared on the issue (unless a passing receipt explicitly declares `replaces: none <reason>`),
+  that neither this receipt nor another gate's declares (unless a passing receipt explicitly declares `replaces: none <reason>`),
   printing a `WARN` on stderr naming each auto-appended `replaces:` target so callers know a `parity`
   receipt is now owed.
+- A passing floor-gate receipt supersedes the one before it, so `record` declares that receipt's
+  `replaces:` targets again and names them in a `WARN` on stderr. Pass
+  `--evidence "replaces: none <reason>"` to withdraw them.
+- A passing receipt for a gate with an [evidence shape](#evidence-shapes) is refused before anything is
+  sent when `check` would read it as `incomplete`
+  ([`gate-evidence-incomplete`](ERRORS.md#gate-evidence-incomplete), exit 3), naming each bad or
+  missing key. Each key takes its own line: `mode: identical; corpus: 95` is one line with one key.
 - A passing (`PASS` or `AMENDED`) `define-future` receipt over a non-empty `eris.graph-target` delta
   with no `--screenshot` still records (exit 0) and prints the same `WARN burden:` line on stderr
   that `check` raises, pointing at `eris graph diff ... --image <png>`.
@@ -798,7 +805,11 @@ inputs, write its report to `--out`, and record the `parity` floor receipt again
 
 - Each non-empty line in `--corpus` (JSONL or plain text) is fed to `--old` and `--new` via stdin
   by default, or as the trailing argv operand under `--input-mode arg`. Commands are split into argv
-  arrays without invoking a shell, run with eris bearer environment variables stripped, bounded
+  arrays without invoking a shell, so one that needs a shell is refused
+  ([`gate-usage`](ERRORS.md#gate-usage), exit 2) before anything runs: an unquoted operator, redirect,
+  glob or newline, a word-initial `~` or `#`, or a `$` or backtick expansion, inside double quotes too.
+  Write it as `sh -c 'cd app && bun run.ts'`; under `--input-mode arg` name the operand,
+  `sh -c 'bun run.ts "$1" | jq .' sh`. Single quotes pass the same characters as text. Commands run with eris bearer environment variables stripped, bounded
   concurrency (`ERIS_BATCH_CONCURRENCY`), and a per-command timeout (`--timeout`, default 30 s).
 - Optional `--normalize <cmd>` pipes each command's stdout through a normalizer before diffing (for
   example, stripping timestamps or non-semantic whitespace).
@@ -809,6 +820,9 @@ inputs, write its report to `--out`, and record the `parity` floor receipt again
 - Any command failure (non-zero exit, signal, timeout, or spawn failure) fails closed
   (`gate-parity-runner-failed`, exit 3), and an empty corpus fails closed
   (`gate-parity-corpus-invalid`, exit 3).
+- A side that prints nothing on every record fails closed in both modes, and no artifact is written
+  (`gate-parity-empty-output`, exit 3). When only some records are silent on both sides they count as
+  matched, and a `WARN` on stderr, the artifact and the JSON report's `silent` field say how many.
 - stdout is `parity\t<pass|diff>\tmode=<mode>\tcorpus=<N>\tmatched=<M>\tdiffs=<D>` followed by
   concise diff lines, or one JSON report object under `--output json`.
 - `--out <path>` writes a ready-to-record markdown artifact carrying `mode:`, `corpus:`, `diff:`,

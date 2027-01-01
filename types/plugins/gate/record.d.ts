@@ -17,6 +17,11 @@
  *    `define-future` in a repo with no root `eris.yaml`. A human grant is prose, recorded as given.
  *  - A passing `understand-scope` over more registered surfaces than one change may cross is refused
  *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
+ *  - A passing receipt whose evidence `check` would read as `incomplete` (shape.ts) is refused before
+ *    any upload, write or mandate use: the run that recorded it could not heal it.
+ *  - A passing floor-gate receipt declares again the replaced targets of the one it supersedes, unless
+ *    it says `replaces: none <reason>`: check reads only a gate's latest, so a dropped line would drop
+ *    the parity it owes.
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";

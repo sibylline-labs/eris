@@ -241,8 +241,10 @@ export function activeReplaces(
 
 /**
  * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`
- * reports that neither `given` nor `prior` already declare. Suppressed when `given` (or `prior`,
- * with no active replacements) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
+ * reports that neither `given` nor another gate's receipt in `prior` declares. A floor gate's own
+ * declarations do not count: the receipt being recorded supersedes them, and `undeclaredReplaces`
+ * reads only the latest. Suppressed when `given` (or a gate off the floor, with no active
+ * replacements on the issue) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
  */
 export function replacesEvidence(
   impact: ChangeImpact | null,
@@ -255,9 +257,9 @@ export function replacesEvidence(
   if (refs.length === 0) return [];
   const givenDecl = parseReplacesLines(evidenceLines(given));
   if (givenDecl.noneDeclared && givenDecl.targets.size === 0) return [];
-  const priorDecl = declaredReplaces(prior, receiptAt, opts);
-  if (priorDecl.noneDeclared && givenDecl.targets.size === 0 && priorDecl.targets.size === 0) return [];
-  const known = new Set([...priorDecl.targets, ...givenDecl.targets]);
+  const lasting = declaredReplaces(prior.filter((r) => !isFloorGate(r.gate)), receiptAt, opts);
+  if (lasting.noneDeclared && givenDecl.targets.size === 0 && activeReplaces(prior, receiptAt, opts).size === 0) return [];
+  const known = new Set([...lasting.targets, ...givenDecl.targets]);
   return refs.filter((ref) => !known.has(ref)).map((ref) => `replaces: ${ref}`);
 }
 
