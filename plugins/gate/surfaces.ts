@@ -20,7 +20,7 @@
 import { posix } from "node:path";
 import { ERIS_CONFIG_TS, ERIS_YAML, MANIFEST_FILES, parseManifestText } from "../../src/cli/plugin";
 import { precondition } from "./failure";
-import { changedPaths, type Git, knownFiles, mergeBase, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { changedPaths, forkOf, type Git, knownFiles, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
 import { headManifest, manifestAt, type RootManifest } from "./manifest";
 import { changedBetween } from "./monotone";
 
@@ -159,8 +159,9 @@ export async function discoverPathsSurfaces(g: Git, cwd: string, base: string, h
     if (targetHead === null || targetHead.toLowerCase() !== wanted) {
       return unresolved(`--head-sha ${headSha.slice(0, 12)}: does not name a commit in this checkout`, "Fetch the PR head commit in this checkout, or pass a valid 40-hex --head-sha.");
     }
-    const fork = await mergeBase(g, top, tip, targetHead);
-    if (fork === null) return unresolved(`--base ${base}: shares no history with ${targetHead.slice(0, 12)}`, "Name the branch this change forked from.");
+    const left = await forkOf(g, top, tip, targetHead);
+    if (left.sha === undefined) return unresolved(`--base ${base}: ${left.why}`, left.fix ?? "Name the branch this change forked from.");
+    const fork = left.sha;
     const tracked = await changedBetween(g, top, fork, targetHead);
     if (tracked === null) {
       return unresolved(`--base ${base}: git could not list the changes between ${base} and ${targetHead.slice(0, 12)}`, "Re-run; check git works in this checkout.");
@@ -186,8 +187,9 @@ export async function discoverPathsSurfaces(g: Git, cwd: string, base: string, h
     return { changed, surfaces, known };
   }
 
-  const fork = await mergeBase(g, top, tip, "HEAD");
-  if (fork === null) return unresolved(`--base ${base}: shares no history with HEAD`, "Name the branch this change forked from.");
+  const left = await forkOf(g, top, tip, "HEAD");
+  if (left.sha === undefined) return unresolved(`--base ${base}: ${left.why}`, left.fix ?? "Name the branch this change forked from.");
+  const fork = left.sha;
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);
   if (tracked === null || untracked === null) return unresolved(`--base ${base}: git could not list the changes`, "Re-run; check 'git status' works in this checkout.");

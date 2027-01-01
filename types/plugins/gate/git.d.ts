@@ -37,8 +37,21 @@ export declare function run(g: Git, dir: string, args: readonly string[]): Promi
 export declare function repoRoot(g: Git, dir?: string): Promise<string | null>;
 /** The full sha of `rev`, or null when it does not resolve. */
 export declare function revParse(g: Git, rev: string, dir?: string): Promise<string | null>;
-/** The best common ancestor of `a` and `b`, or null when they share none. */
-export declare function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null>;
+/** Where two commits left each other, or why no one commit says: `why` completes "<base> ...", and `bases` holds every merge-base there is. */
+export type Fork = {
+    readonly sha: string;
+} | {
+    readonly sha?: undefined;
+    readonly bases: ReadonlyArray<string>;
+    readonly why: string;
+    readonly fix?: string;
+};
+/**
+ * The one merge-base of `a` and `b`. Two branches that have merged each other can have several, and each
+ * shows another change: judged from one of them, a merge that throws the base's work away reads as no
+ * change at all. git lists them in date order, so none is picked.
+ */
+export declare function forkOf(g: Git, dir: string, a: string, b: string): Promise<Fork>;
 /** Whether `ancestor` is `descendant` or in its history; no when either does not resolve. */
 export declare function isAncestor(g: Git, dir: string, ancestor: string, descendant: string): Promise<boolean>;
 /** Every path the working tree changes against `rev` (deletes, both sides of a rename, and submodule gitlink updates), or null when git failed. */

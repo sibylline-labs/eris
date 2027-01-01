@@ -37,6 +37,7 @@ interface PolicyRule {
 
 interface GatesPolicyDoc {
   schema: string;
+  surfaces?: Record<string, { class_taxonomy?: string }>;
   receipts?: {
     path?: string;
     jwks_path?: string;
@@ -287,11 +288,28 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
       "packages/gates-contract/src/monotone.ts",
       "packages/gates-contract/src/routing.ts",
       "packages/gates-contract/src/ratchet.ts",
+      "plugins/gate/git.ts",
+      "plugins/gate/artifact.ts",
+      "plugins/gate/mandate.ts",
+      "plugins/gate/check.ts",
+      "plugins/gate/gate.ts",
+      "plugins/gate/ci-verb.ts",
+      "plugins/mandate/service.ts",
+      "plugins/doctrine/approval.ts",
+      "packages/gates-contract/src/client.ts",
+      "gates.yaml",
+      ".claude/surfaces.yml",
+      "docs/dev/surfaces/auth.md",
+      "docs/dev/surfaces/secrets.md",
     ];
+    expect(requiredModules.filter((mod) => !existsSync(join(REPO, mod)))).toEqual([]);
     for (const mod of requiredModules) expect({ mod, matched: matchesAuth(mod) }).toEqual({ mod, matched: true });
 
-    // Paired negative control: unrelated docs and policy files do not match the auth source rule.
-    for (const unrelated of ["README.md", "docs/dev/surfaces/auth.md", "gates.yaml", "package.json", ".gates/jwks.json"]) {
+    // The class list the rule's reviews are graded against is declared, so an edit to it is compared with the base's.
+    expect(policy.surfaces).toEqual({ auth: { class_taxonomy: "docs/dev/surfaces/auth.md" } });
+
+    // Paired negative control: unrelated docs, plugins and manifests match no path of the rule.
+    for (const unrelated of ["README.md", "docs/GATE.md", "docs/dev/TESTING.md", "plugins/doctrine/pull.ts", "plugins/gates/init.ts", "package.json"]) {
       expect({ unrelated, matched: matchesAuth(unrelated) }).toEqual({ unrelated, matched: false });
     }
   });
@@ -350,6 +368,14 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
           expect(code).not.toBe("receipt_issue_missing");
         }
       }
+
+      // Each directory the rule covers, through the pinned CLI's own matcher: a newline in a file name escapes its `**`.
+      for (const file of ["plugins/mandate/service.ts", "plugins/mandate/a\nb.ts", "plugins/mandate/deep/er/a\nb.ts", "docs/dev/surfaces/a\nb.md"]) {
+        const held = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", "--file", file, "--format", "json"]);
+        expect({ file, status: held.status }).toEqual({ file, status: 1 });
+      }
+      const unrelated = runGates(["eval", "--policy", "gates.yaml", "--issue", "PR-999", "--file", "docs/GATE.md", "--format", "json"]);
+      expect(unrelated.status).toBe(0);
 
       mkdirSync(join(REPO, ".scratch"), { recursive: true });
       const dir = mkdtempSync(join(REPO, ".scratch", "gates-eval-"));

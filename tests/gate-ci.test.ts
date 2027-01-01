@@ -12,11 +12,17 @@ import { join, resolve } from "node:path";
 import { appendReceipt, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings, sha256Hex } from "eris/gates-contract";
 import { getOnlyFetch, issueKeyFrom, type KeySource } from "../plugins/gate/ci";
 import { getOnlyEndpoint } from "../plugins/gate/ci-verb";
+import { resolveTargetHead } from "../plugins/gate/artifact";
+import { baseGap } from "../plugins/gate/contained";
 import { GateFailure } from "../plugins/gate/failure";
+import { frontendTouch } from "../plugins/gate/frontend";
 import { gateHandler } from "../plugins/gate/gate";
+import { liveGit } from "../plugins/gate/git";
 import type { ChangeDoor, ChangeImpact, GateDefaults } from "../plugins/gate/index";
 import { classifyMonotone, type Dim, type MonotoneSide } from "../plugins/gate/monotone";
 import { validateSurfacesYaml } from "../plugins/gate/registry";
+import { crossedSurfaces } from "../plugins/gate/slice";
+import { discoverPathsSurfaces } from "../plugins/gate/surfaces";
 import { CliExit } from "../src/cli/ts-verb";
 
 import { type FakeGh, fakeGh } from "./helpers/fake-gh";
@@ -160,6 +166,32 @@ function shop(change: (d: string) => void = (d) => write(d, "src/auth/login.ts",
   write(d, "review.md", NOTE);
   git(d, "add", "-A");
   git(d, "commit", "-q", "-m", "change");
+  return { d, head: git(d, "rev-parse", "HEAD"), base: git(d, "rev-parse", "main") };
+}
+
+/**
+ * `main` fixes the auth surface and merges `feat`; `feat` merges that fix with `-s ours`, which throws it
+ * away. The two then have two merge-bases, and git lists the one `later` names first: from `feat`'s, the
+ * change is empty. `seed` adds files to the base commit.
+ */
+function crissCross(later: "fix" | "feat", seed: (d: string) => void = () => {}) {
+  const { d } = shop((x) => write(x, "src/other.ts", "y\n"), seed);
+  const day = (n: number) => ({ GIT_AUTHOR_DATE: `2026-11-0${n}T00:00:00Z`, GIT_COMMITTER_DATE: `2026-11-0${n}T00:00:00Z` });
+  const on = (n: number, ...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false", ...args], { cwd: d, env: { PATH: process.env.PATH, HOME: home, ...day(n) } });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+  };
+  on(later === "feat" ? 3 : 2, "commit", "-q", "--amend", "--no-edit", "--reset-author");
+  const feat = git(d, "rev-parse", "HEAD");
+  git(d, "checkout", "-q", "main");
+  write(d, "src/auth/login.ts", "export const a = 'fixed';\n");
+  on(later === "fix" ? 3 : 2, "commit", "-q", "-a", "-m", "fix");
+  const fix = git(d, "rev-parse", "HEAD");
+  on(4, "merge", "-q", "--no-ff", "--no-edit", feat);
+  git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(d, "checkout", "-q", "feat");
+  on(4, "merge", "-q", "--no-edit", "-s", "ours", fix);
+  expect(git(d, "merge-base", "main", "feat")).toBe(later === "fix" ? fix : feat);
   return { d, head: git(d, "rev-parse", "HEAD"), base: git(d, "rev-parse", "main") };
 }
 
@@ -643,6 +675,41 @@ describe("eris gate ci: an untracked PR", () => {
     const warned = await gateCi(d, ev);
     expect({ code: warned.code, out: warned.out }).toEqual({ code: 0, out: `${await policyRow()}@issue\t-\tnone\n@ci\tsurfaces\tpass\n@ci\tmonotone\tpass\n` });
     expect(warned.err).toContain("WARN gate ci: the PR names no issue key");
+  });
+
+  // admits: integration: git lists one of several merge-bases first by commit date, so a pull request that throws away a fix to a registered path read as an empty change under one order and was held under the other.
+  it.each(["fix", "feat"] as const)("refuses a pull request with two merge-bases, the %s commit listed first, until the base is merged", async (later) => {
+    /** When any leg judges from one of the two, the order with an empty diff exits 0 and merging it reverts the fix; observed at the exit, the legs' rows and the remedy. */
+    const { d, head, base } = crissCross(later);
+    put("ABC-1", bound("plan-review", head));
+    const keyed = await gateCi(d, event(head, base));
+    expect(keyed.code).toBe(3);
+    expect(keyed.out).toContain("@ci\tmonotone\tfail\n");
+    expect(keyed.out).toContain("@ci\tunlock\tfail\n");
+    expect(keyed.err).toContain("has 2 merge-bases with");
+    expect(keyed.err).toContain("Merge the base into the branch");
+    const bot = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect({ code: bot.code, surfaces: bot.out.includes("@ci\tsurfaces\tfail\n") }).toEqual({ code: 3, surfaces: true });
+
+    git(d, "merge", "-q", "--no-edit", "main");
+    const merged = git(d, "rev-parse", "HEAD");
+    const judged = await gateCi(d, event(merged, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect({ code: judged.code, named: judged.out.includes("@surface-path\tsrc/auth/login.ts\n") }).toEqual({ code: 3, named: true });
+    expect(judged.err).not.toContain("has 2 merge-bases");
+  });
+
+  // admits: integration: each reader of a change finds its own merge-base, so one left on git's first pick passes what the others refuse; observed on each over the order whose diff is empty.
+  it("no reader of a change picks one of two merge-bases", async () => {
+    const { d, head } = crissCross("feat", (x) => write(x, "eris.yaml", "service: shop\nrepo:\n  frontend_roots: [src]\ndiscover:\n  language: typescript\n  paths: [src]\n"));
+    const g = liveGit({ ...process.env, HOME: home });
+    const why = (p: Promise<unknown>) => p.then(() => "passed", (e) => (e instanceof GateFailure ? e.failure.what : String(e)));
+    for (const sha of [undefined, head]) {
+      expect(await why(frontendTouch(g, d, "main", sha))).toContain("has 2 merge-bases with");
+      expect(await why(discoverPathsSurfaces(g, d, "main", sha))).toContain("has 2 merge-bases with");
+    }
+    for (const base of [undefined, "main"]) expect(await why(crossedSurfaces({ g, cwd: d, base, texts: [] }))).toContain("has 2 merge-bases with");
+    expect(await baseGap(g, d, git(d, "rev-parse", "main"), head, 1, "main")).toContain("has 2 merge-bases with");
+    expect(await resolveTargetHead({ ...g, env: { ...g.env, ERIS_CLONES_FILE: join(home, "none.json") } }, d, "acme/shop", "main")).toEqual({ headSha: head, diffSha256: "" });
   });
 
   // admits: integration: an allowlisted bot must never change a registered surface without a ticket; the match runs over the PR's merge-base diff in real git.

@@ -1217,7 +1217,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   };
   const omitted = input.applyModes === true && finalChecked && !input.gates.includes(PLAN_REVIEW) && !forbid.includes(PLAN_REVIEW);
   const owedHold = omitted ? await holdOf(PLAN_REVIEW) : null;
-  const gates = owedHold?.kind === "crossed" ? [...input.gates, PLAN_REVIEW] : input.gates;
+  const gates = owedHold?.kind === "crossed" || owedHold?.kind === "ambiguous" ? [...input.gates, PLAN_REVIEW] : input.gates;
   if (owedHold?.kind === "unread") input.warn(`WARN ${PLAN_REVIEW}: whether this profile owes it is not checked: ${owedHold.why}`);
   for (const gate of gates) {
     const source = modeSource(posture?.policy, gate, input.profile);

@@ -88,13 +88,26 @@ export async function revParse(g: Git, rev: string, dir = "."): Promise<string |
 
 const isOptionOrEmpty = (rev: string): boolean => rev === "" || /^-/.test(rev);
 
-/** The best common ancestor of `a` and `b`, or null when they share none. */
-export async function mergeBase(g: Git, dir: string, a: string, b: string): Promise<string | null> {
-  if (isOptionOrEmpty(a) || isOptionOrEmpty(b)) return null;
-  const r = await inspect(g, dir, ["merge-base", a, b]);
-  if (!ok(r)) return null;
-  const out = captured(r.stdout);
-  return out === "" ? null : out;
+/** Where two commits left each other, or why no one commit says: `why` completes "<base> ...", and `bases` holds every merge-base there is. */
+export type Fork =
+  | { readonly sha: string }
+  | { readonly sha?: undefined; readonly bases: ReadonlyArray<string>; readonly why: string; readonly fix?: string };
+
+const MERGE_THE_BASE = "Merge the base into the branch, which leaves one merge-base, then re-run. If --base is not the branch this change targets, pass that one.";
+
+/**
+ * The one merge-base of `a` and `b`. Two branches that have merged each other can have several, and each
+ * shows another change: judged from one of them, a merge that throws the base's work away reads as no
+ * change at all. git lists them in date order, so none is picked.
+ */
+// lift-candidate: git-read-helpers — the sole merge-base, or why there is none
+export async function forkOf(g: Git, dir: string, a: string, b: string): Promise<Fork> {
+  const r = isOptionOrEmpty(a) || isOptionOrEmpty(b) ? null : await inspect(g, dir, ["merge-base", "--all", a, b]);
+  const bases = r !== null && ok(r) ? r.stdout.toString("utf8").split("\n").filter((l) => l !== "") : [];
+  if (bases.length === 1) return { sha: bases[0]! };
+  const other = FULL_SHA.test(b) ? b.slice(0, 12) : b;
+  if (bases.length === 0) return { bases, why: `shares no history with ${other}` };
+  return { bases, why: `has ${bases.length} merge-bases with ${other} (${bases.map((s) => s.slice(0, 12)).join(", ")}), and each shows a different change`, fix: MERGE_THE_BASE };
 }
 
 /** Whether `ancestor` is `descendant` or in its history; no when either does not resolve. */
@@ -254,9 +267,7 @@ export async function steppedPaths(g: Git, top: string, from: string, to: string
 
 /** The one merge-base of `a` and `b`, or null when git fails or they have none or several. */
 export async function soleMergeBase(g: Git, top: string, a: string, b: string): Promise<string | null> {
-  const r = await run(g, top, ["merge-base", "--all", a, b]);
-  const found = ok(r) ? r.stdout.toString("utf8").split("\n").filter((l) => l !== "") : [];
-  return found.length === 1 ? found[0]! : null;
+  return (await forkOf(g, top, a, b)).sha ?? null;
 }
 
 /** `from`'s first-parent commits back to `stop`, each with its parents, newest first; null when git fails or `stop` is not on that chain. */

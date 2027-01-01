@@ -26,7 +26,7 @@ import { targetRoot } from "./artifact";
 import type { CheckInput } from "./check";
 import { defaultTip } from "./contained";
 import { GateFailure } from "./failure";
-import { changedPaths, type Git, mergeBase, NOTE_PREFIX, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { changedPaths, forkOf, type Git, NOTE_PREFIX, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
 import { changedBetween } from "./monotone";
 import { matchSurfaces } from "./registry";
 import { registryAt } from "./unlock";
@@ -38,9 +38,13 @@ const DEFAULT_REGISTRY = ".claude/surfaces.yml";
 const ESTATE_FILES = ["eris.config.ts", "eris.yaml", "pragma.ts"] as const;
 const SHOWN = 3;
 
-/** Why the two reviews cannot be turned off for a change: it touches a registered surface, nothing says which paths are tier-1, or it cannot be read. `empty` holds nothing. */
+/**
+ * Why the two reviews cannot be turned off for a change: it touches a registered surface, its base and head have
+ * several merge-bases (`ambiguous`: one of them may show a crossing another hides), nothing says which paths are
+ * tier-1, or it cannot be read. `empty` holds nothing.
+ */
 export interface TierOneHold {
-  readonly kind: "crossed" | "unregistered" | "unread" | "empty";
+  readonly kind: "crossed" | "ambiguous" | "unregistered" | "unread" | "empty";
   readonly why: string;
 }
 
@@ -61,10 +65,13 @@ interface RegistryRead {
   readonly file: SurfacesFile;
 }
 
-/** Every registry `paths` name at `revs`; one that is there and does not decode throws. */
-async function registriesAt(g: Git, top: string, revs: ReadonlyArray<string>, paths: ReadonlyArray<string>): Promise<RegistryRead[]> {
-  const reads = [...new Set(revs)].flatMap((rev) => paths.map(async (path) => ({ path, file: await registryAt(g, top, rev, path) })));
-  return (await Promise.all(reads)).filter((r): r is RegistryRead => r.file !== null);
+/** Every registry `paths` name at `revs`, and why each one that is there could not be read: a crossing the others prove still counts. */
+async function registriesAt(g: Git, top: string, revs: ReadonlyArray<string>, paths: ReadonlyArray<string>): Promise<{ readonly read: RegistryRead[]; readonly failed: unknown[] }> {
+  const reads = await Promise.allSettled([...new Set(revs)].flatMap((rev) => paths.map(async (path) => ({ path, file: await registryAt(g, top, rev, path) }))));
+  return {
+    read: reads.flatMap((r) => (r.status === "fulfilled" && r.value.file !== null ? [{ path: r.value.path, file: r.value.file }] : [])),
+    failed: reads.flatMap((r) => (r.status === "rejected" ? [r.reason] : [])),
+  };
 }
 
 /** The registered surfaces `changed` touches under `registries`, or null for none. */
@@ -85,21 +92,22 @@ async function readHold(input: Pick<CheckInput, "g" | "cwd" | "head" | "registry
   if (tip === null) return held(head?.base === undefined ? "origin's default branch is not known here; pass --base" : `base ${head.base} names no commit in this checkout`);
   const at = await revParse(g, head?.headSha ?? "HEAD", top);
   if (at === null) return held(`${head?.headSha ?? "HEAD"} names no commit in this checkout`);
-  const fork = await mergeBase(g, top, tip, at);
-  if (fork === null) return held(`the base and ${at.slice(0, 12)} share no history in this checkout`);
+  const left = await forkOf(g, top, tip, at);
+  if (left.sha === undefined) return left.fix === undefined ? held(`the base ${left.why} in this checkout`) : { kind: "ambiguous", why: `the base ${left.why}: merge the base into the branch` };
+  const fork = left.sha;
 
   const [committed, ...uncommitted] = await Promise.all([changedBetween(g, top, fork, at), ...(head?.headSha !== undefined ? [] : [changedPaths(g, top, fork), untrackedFiles(g, top)])]);
   if (committed === undefined || committed === null || uncommitted.some((l) => l === null)) return held("git could not list what the change touches");
   const changed = [...new Set([...committed, ...uncommitted.flatMap((l) => l ?? [])])];
 
-  // The base's registries first: a head copy that does not decode must not mask a crossing they prove.
+  // A crossing any registry proves comes before a failure to read another: a broken copy must not mask it.
   const paths = [...new Set([DEFAULT_REGISTRY, registry])];
-  const base = await registriesAt(g, top, [fork, tip], paths);
-  const crossed = crossing(base, changed);
+  const [onBase, onHead] = await Promise.all([registriesAt(g, top, [fork, tip], paths), registriesAt(g, top, [at], paths)]);
+  const [base, added] = [onBase.read, onHead.read];
+  const crossed = crossing(base, changed) ?? crossing(added, changed);
   if (crossed !== null) return crossed;
-  const added = await registriesAt(g, top, [at], paths);
-  const crossedAtHead = crossing(added, changed);
-  if (crossedAtHead !== null) return crossedAtHead;
+  const failed = [...onBase.failed, ...onHead.failed];
+  if (failed.length > 0) throw failed[0];
   if (registry !== DEFAULT_REGISTRY && ![...base, ...added].some((r) => r.path === registry)) return held(`--registry ${shown(registry)} names no file on the base or the head`);
 
   const unseen: TierOneHold | null =

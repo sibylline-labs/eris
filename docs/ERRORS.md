@@ -2102,7 +2102,7 @@ what the branch changes since `--base` (default `origin/main`), untracked files 
 names on any `--evidence 'surfaces: <name>, ...'` line. Split the work into smaller pull requests and record
 each one's scope, or pass `--evidence 'carve-override: <why>'` with a reason of 12 characters or more. On a
 branch stacked on another, pass `--base <that branch>`. It is also raised when git cannot list the branch's
-changes. Nothing was sent. Exit 3.
+changes, or the branch and its base have [several merge-bases](GATE.md#several-merge-bases). Nothing was sent. Exit 3.
 
 ### gate-skip-unauthorized
 
@@ -2157,8 +2157,8 @@ non-empty list of evidence kinds (`text`, `log`, `test-run`, `e2e`, `screenshot`
 ### gate-burden-unresolved
 
 `eris gate check --burden` could not say which surfaces the change crosses: the directory is not in a
-git checkout, `--base` names no commit or shares no history with HEAD, git could not list the
-changes, the checkout has no root manifest, the root opts nothing into discovery
+git checkout, `--base` names no commit, shares no history with HEAD or has
+[several merge-bases](GATE.md#several-merge-bases) with it, git could not list the changes, the checkout has no root manifest, the root opts nothing into discovery
 (`discover.language` + `discover.paths`) or its discover block cannot be read, or the estate has leaf
 `eris.yaml` files under the root (this build resolves surfaces from the root's claims only, so a
 leaf's narrower claim could own a changed path). Exit 3.
@@ -2169,7 +2169,8 @@ leaf's narrower claim could own a changed path). Exit 3.
 floor's `e2e` row needs a browser run: the root manifest cannot be read or is not YAML,
 `repo.frontend_roots` is not a list of repo-relative directories, git could not list the changes, or
 roots are listed and the base (`--base`, the PR's base under `gate ci`, else `origin/main`) names no
-commit sharing history with HEAD. Fetch the base branch, or fix the list. Exit 3.
+commit sharing history with HEAD, or has [several merge-bases](GATE.md#several-merge-bases) with it. Fetch the base
+branch, merge it, or fix the list. Exit 3.
 
 ### gate-ladder-invalid
 
@@ -2229,7 +2230,8 @@ printed (without the `@monotone` prefix) to a file, commit and push it, record
 
 `eris gate ci`'s monotone leg could not read the two sides: the directory is not in a git checkout,
 the event's base sha names no commit here or shares no history with `HEAD`, or git could not list the
-changes or read a file at the merge-base. Check out the PR with `fetch-depth: 0`. Exit 3.
+changes or read a file at the merge-base. Check out the PR with `fetch-depth: 0`. It is also raised when the
+base and head have [several merge-bases](GATE.md#several-merge-bases): merge the base into the branch. Exit 3.
 
 ### gate-ratchet-invalid
 
@@ -2281,6 +2283,9 @@ names no commit or shares no history with `HEAD`, the event's head sha is neithe
 parent (`HEAD^2`) of a two-parent merge onto the base tip whose tree is their clean merge, the base
 and head share no merge-base, or git could not list the changed paths or read the registry at a
 commit. Check out the PR with `fetch-depth: 0` ([GATE.md](GATE.md#ci)). Exit 3.
+
+`gate ci` and `check --unlock` raise it too when the base and head have
+[several merge-bases](GATE.md#several-merge-bases). Merge the base into the branch and re-run. Exit 3.
 
 `check --unlock` also raises it when `--pr <N>` cannot be resolved against the checkout's hosted
 `origin` via `gh`, when `--head-sha` disagrees with PR `#<N>`'s head, or when `HEAD` is neither the PR

@@ -26,7 +26,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type GateArtifact, type GateReceipt, headMatches, isSafeGitArtifactPath, sha256Hex } from "eris/gates-contract";
 import { precondition } from "./failure";
-import { cloneRoot, type CommitBound, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, worktreeForBranch } from "./git";
+import { cloneRoot, type CommitBound, commitBoundToHead, type Git, isAncestor, ok, remoteSlug, repoRoot, revParse, run, soleMergeBase, worktreeForBranch } from "./git";
 
 const real = (p: string): string => {
   try {
@@ -559,9 +559,8 @@ export async function resolveTargetHead(
     baseRef = "origin/main";
   }
   if (baseRef === "" || /^-/.test(baseRef)) return unverified;
-  const mb = await run(g, headRoot, ["merge-base", baseRef, headSha]);
-  const fork = ok(mb) ? mb.stdout.toString("utf8").trim() : "";
-  if (fork === "" || /^-/.test(fork)) return unverified;
+  const fork = await soleMergeBase(g, headRoot, baseRef, headSha);
+  if (fork === null) return unverified;
   const diff = await run(g, headRoot, ["diff", "--no-ext-diff", "--no-color", "--ignore-submodules=none", fork, headSha, "--"]);
   return ok(diff) ? { headSha, diffSha256: sha256Hex(diff.stdout) } : unverified;
 }

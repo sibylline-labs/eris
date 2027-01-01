@@ -18,7 +18,7 @@ import { owedBy, targetChanges } from "../plugins/gate/burden";
 import { GateFailure } from "../plugins/gate/failure";
 import { gateHandler, type GateDeps } from "../plugins/gate/gate";
 import type { ChangeDoor, ChangeImpact, ChangeImpactRequest } from "../plugins/gate/index";
-import { changedPaths, commitBoundToHead, liveGit, memoReads, mergeBase, netEntries } from "../plugins/gate/git";
+import { changedPaths, commitBoundToHead, liveGit, memoReads, netEntries, soleMergeBase } from "../plugins/gate/git";
 import { gateBoundToHead } from "../plugins/gate/landing";
 import { DEFAULT_RUNGS, doorRung } from "../plugins/gate/ladder";
 import { changedBetween, isStrictlyTighterGovernance } from "../plugins/gate/monotone";
@@ -401,7 +401,8 @@ describe("checkUnlock merge: the diff carries another open pull request", () => 
       for (const pr of [20, undefined]) {
         if (wrong === base && pr === undefined) continue;
         const r = await unlock(d, { issue: [scoped("U1", head)], base: wrong, openPrs, ...(pr !== undefined ? { pr } : {}) });
-        expect({ wrong, pr, rc: r.rc, named: r.stderr.includes("#20 targets main, and --base") }).toEqual({ wrong, pr, rc: 3, named: true });
+        // With no pull request to name the target, the two merge-bases the merges left are the reason.
+        expect({ wrong, pr, rc: r.rc, named: r.stderr.includes(pr === undefined ? "base feat: has 2 merge-bases with HEAD" : "#20 targets main, and --base") }).toEqual({ wrong, pr, rc: 3, named: true });
       }
     }
   });
@@ -966,7 +967,7 @@ describe("checkUnlock merge: the door decides the bar", () => {
     expect(await changedPaths(g, repo, "--cached")).toBeNull();
     expect(await changedPaths(g, repo, "--ignore-submodules=all")).toBeNull();
     expect(await changedBetween(g, repo, baseSha, "--cached")).toBeNull();
-    expect(await mergeBase(g, repo, baseSha, "--independent")).toBeNull();
+    expect(await soleMergeBase(g, repo, baseSha, "--independent")).toBeNull();
     expect((await commitBoundToHead(g, repo, "--all", headSha)).bound).toBe(false);
 
     // Dirtying a file inside the submodule without changing its commit must stay ignored against HEAD.
@@ -1613,7 +1614,9 @@ describe("receipts recorded before a merge of the base", () => {
     const at = commit(b.d, "second");
     ciCheckout(b.d, at);
     const got = await unlock(b.d, { pr: 1, headSha: at, issue: [signed(at)] });
-    expect({ rc: got.rc, says: got.stderr.includes("could not be read: merge the base into the branch") }).toEqual({ rc: 3, says: true });
+    expect({ rc: got.rc, says: /#1 targets main, which has 2 merge-bases with \w{12} .*: merge origin\/main into the branch/.test(got.stderr) }).toEqual({ rc: 3, says: true });
+    const unnamed = await unlock(b.d, { headSha: at, issue: [signed(at)] });
+    expect({ rc: unnamed.rc, says: unnamed.stderr.includes("could not be read: merge the base into the branch") }).toEqual({ rc: 3, says: true });
     git(b.d, "checkout", "-q", "feat");
     const head = mergeMain(b.d);
     ciCheckout(b.d, head);

@@ -39,7 +39,7 @@ import {
 } from "eris/gates-contract";
 import { MANIFEST_FILES, type ManifestFileName, manifestSyntax, parseManifestText, TWO_MANIFESTS } from "../../src/cli/plugin";
 import { precondition } from "./failure";
-import { changedPaths, type Git, mergeBase, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { changedPaths, forkOf, type Git, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
 
 export {
@@ -426,8 +426,9 @@ export async function readMonotoneSides(input: {
   const targetRev = headRev ?? "HEAD";
   const headTip = await revParse(g, targetRev, top);
   if (headTip === null) return unresolved(`head ${targetRev}: does not name a commit in this checkout`, "Check out the PR with fetch-depth: 0 so its head commit is present.");
-  const fork = await mergeBase(g, top, tip, headTip);
-  if (fork === null) return unresolved(`base ${input.base}: shares no history with ${targetRev}`, "Check out the PR with fetch-depth: 0 so its base and head share history.");
+  const at = await forkOf(g, top, tip, headTip);
+  if (at.sha === undefined) return unresolved(`base ${input.base}: ${at.why}`, at.fix ?? "Check out the PR with fetch-depth: 0 so its base and head share history.");
+  const fork = at.sha;
 
   const failed = (what: string) => unresolved(what, "Re-run; check 'git status' works in this checkout.");
   const canonicalGitPath = (path: string): string | null => {

@@ -21,7 +21,7 @@ import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates, grandfatheredRow } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
 import { GateFailure, stop, unwrap } from "./failure";
-import { type Git, liveGit, memoReads, mergeBase, originSlug, repoRoot, revParse } from "./git";
+import { forkOf, type Git, liveGit, memoReads, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
 import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
@@ -123,14 +123,15 @@ async function surfacesLeg(
   out: (l: string) => void,
   changeImpact?: GateDefaults["changeImpact"],
 ): Promise<void> {
-  const unresolved = (what: string): never => stop({ slug: "gate-unlock-unresolved", what, fix: "Check out the PR with fetch-depth: 0 so its base and head commits are present.", docs: "docs/ERRORS.md#gate-unlock-unresolved", exit: 3 });
+  const unresolved = (what: string, fix = "Check out the PR with fetch-depth: 0 so its base and head commits are present."): never => stop({ slug: "gate-unlock-unresolved", what, fix, docs: "docs/ERRORS.md#gate-unlock-unresolved", exit: 3 });
   const top = await repoRoot(g, cwd);
   if (top === null) return unresolved(`${cwd} is not inside a git checkout`);
   const { base, head } = ev.pull_request;
   const tip = await revParse(g, base.sha, top);
   if (tip === null) return unresolved(`base ${base.sha}: does not name a commit in this checkout`);
-  const fork = await mergeBase(g, top, tip, head.sha);
-  if (fork === null) return unresolved(`no merge-base of base ${base.sha.slice(0, 12)} and head ${head.sha.slice(0, 12)} in this checkout`);
+  const at = await forkOf(g, top, tip, head.sha);
+  if (at.sha === undefined) return unresolved(`base ${base.sha.slice(0, 12)} ${at.why}`, at.fix);
+  const fork = at.sha;
   // A commit range, never the worktree: a pull_request checkout is the merge commit.
   const changed = await changedBetween(g, top, fork, head.sha);
   if (changed === null) return unresolved("git could not list the PR's changes");
