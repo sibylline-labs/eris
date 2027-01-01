@@ -303,6 +303,7 @@ interface HandOff {
   readonly comment: string;
   readonly max: number;
   readonly lines: ReadonlyArray<string>;
+  readonly mandateNote: string;
   readonly link?: string | undefined;
   readonly paused: boolean;
 }
@@ -320,8 +321,9 @@ const askHandOff = (input: RemediateInput, h: HandOff) =>
           issue: input.issue,
           question:
             `${title}: max_rounds ${h.max} reached with open findings. Sign off? The sign-off is recorded with ` +
-            `'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"'.\n` +
-            h.lines.join("\n"),
+            `'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"'${h.mandateNote}.\n` +
+            // Newest first: a cut question loses the oldest round.
+            [...h.lines].reverse().join("\n"),
           blocking: true,
           door: "one-way",
           options: [
@@ -332,7 +334,7 @@ const askHandOff = (input: RemediateInput, h: HandOff) =>
           actor: input.actor,
           actorInfo: input.actorInfo,
         },
-        title,
+        [title],
       );
       why = failed?.slug ?? null;
     } catch (e) {
@@ -907,6 +909,12 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
       }
     }
   }
+  const mandateNote =
+    listing.mandateActive === true
+      ? " (under Mandate, requires a direct-root v3 door:signoff mandate stamp for door=remediate)"
+      : listing.proseCutoverAt !== undefined
+        ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)`
+        : "";
   const plan = planRound(eff, state, input.trigger, {
     runtimes: input.runtimes,
     runtimeDefaultExplicit: posture?.policy?.remediate?.runtime?.default !== undefined,
@@ -924,19 +932,13 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     case "pending":
       return { kind: "pending", n: plan.n, max: plan.max, session: plan.session } as RemediateOutcome;
     case "handed-off":
-      yield* askHandOff(input, { comment: plan.comment, max: plan.max, lines: reportLines(state), paused: asksPaused });
+      yield* askHandOff(input, { comment: plan.comment, max: plan.max, lines: reportLines(state), mandateNote, paused: asksPaused });
       return { kind: "hand-off", max: plan.max, comment: plan.comment, recorded: false } as RemediateOutcome;
     case "exhausted": {
       const dir = join(yield* gitDir(input.git, input.cwd), "eris");
       const artifact = join(dir, "remediate-handoff.md");
       const lines = reportLines(state);
       mkdirSync(dir, { recursive: true });
-      const mandateNote =
-        listing.mandateActive === true
-          ? " (under Mandate, requires a direct-root v3 door:signoff mandate stamp for door=remediate)"
-          : listing.proseCutoverAt !== undefined
-            ? ` (past prose cutover ${listing.proseCutoverAt}, requires a direct-root v3 door:signoff mandate stamp for door=remediate)`
-            : "";
       yield* Effect.try({
         try: () =>
           writeAtomicText(
@@ -969,7 +971,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
           ),
         catch: fromGateFailure,
       });
-      yield* askHandOff(input, { comment: written.commentId, max: plan.max, lines, link: written.linkUrl, paused: asksPaused });
+      yield* askHandOff(input, { comment: written.commentId, max: plan.max, lines, mandateNote, link: written.linkUrl, paused: asksPaused });
       return { kind: "hand-off", max: plan.max, comment: written.commentId, recorded: true } as RemediateOutcome;
     }
     case "launch": {

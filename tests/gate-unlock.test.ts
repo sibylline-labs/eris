@@ -306,7 +306,6 @@ describe("gate check --unlock", () => {
     expect(overridden.err).toContain("WARN door-signoff overrides hard rule data-destroying-effect");
   });
 
-  // admits: state-machine: `--announce` must be idempotent across retries (same deterministic v5 UUID, single budget spend) and must abort without writing if a surface is locked between decision read and announce write.
   // admits: integration: an announced unlock reaching the operator as no ask, as two across a re-run, or as one that blocks; and a refused create passing as announced, with no retry left.
   it("raises one non-blocking ask per announcement, and fails the announce until the ask is raised", async () => {
     const f = makeRepoWithSurface("notice");
@@ -327,8 +326,22 @@ describe("gate check --unlock", () => {
     expect(asks.rows.map((a) => [String(a.binds.issue), a.blocking, a.free_text])).toEqual([[String(ISSUE), false, true]]);
     expect(asks.rows[0]!.question).toContain("Unlocked one-way merge on auth");
     expect(asks.rows[0]!.question).toContain(LEDGER);
+
+    // A second head whose create fails is raised by its re-run: the first head's ask does not stand for it.
+    writeFileSync(join(f.repo, "src", "auth", "login.ts"), "export const v = 3;\n");
+    git(f.repo, ["commit", "-am", "touch auth again"]);
+    const next = git(f.repo, ["rev-parse", "HEAD"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    seedReceipt(ISSUE, "posture-check", { ...f.loginArtifact, commit: next, sha256: sha256Hex("export const v = 3;\n") });
+    asks.refuse = 503;
+    expect((await announce()).code).toBe(3);
+    asks.refuse = 0;
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows).toHaveLength(2);
+    expect(asks.rows[1]!.question).toContain(next.slice(0, 12));
   });
 
+  // admits: state-machine: `--announce` must be idempotent across retries (same deterministic v5 UUID, single budget spend) and must abort without writing if a surface is locked between decision read and announce write.
   it("announces idempotently with v5 UUID and aborts without writing if locked mid-flight", async () => {
     const f = makeRepoWithSurface("announce");
     seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
