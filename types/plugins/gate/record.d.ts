@@ -19,7 +19,7 @@
  *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
  *  - A passing receipt whose evidence `check` would read as `incomplete` (shape.ts) is refused before
  *    any upload, write or mandate use: the run that recorded it could not heal it.
- *  - A passing floor-gate receipt keeps the `replaces:` lines of the one it supersedes, unless it says
+ *  - A passing floor-gate receipt keeps the replaced targets of the one it supersedes, unless it says
  *    `replaces: none <reason>` itself: check reads only a gate's latest, so a dropped target would drop
  *    the parity it owes.
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.

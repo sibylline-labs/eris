@@ -1639,11 +1639,14 @@ describe("evidence shapes: merged is not live", () => {
     expect((await record([], replacing)).code).toBe(0);
     expect(last()).toEqual([]);
 
-    // `replaces: none <reason>` is kept as well: the gate's own by declaring it again, another floor gate's by leaving it to stand.
+    // A `replaces: none <reason>` speaks for the change it was written about: superseded, it is not carried, and check asks again.
     store[ISSUE] = [];
-    put(passing("final-gates", ["replaces: none (false positive)"]));
+    put(passing("final-gates", ["replaces: none (earlier diff)"]));
     expect((await record([], replacing)).code).toBe(0);
-    expect(last()).toEqual(["replaces: none (false positive)"]);
+    expect(last()).toEqual([]);
+    expect((await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing })).out).toContain("@parity\tundeclared");
+
+    // Another floor gate's still stands, because its receipt is not superseded.
     store[ISSUE] = [];
     put(passing("user-impact", ["replaces: none (false positive)"], { user_impact: "U0" }));
     put(passing("final-gates", []));

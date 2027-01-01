@@ -108,6 +108,9 @@ describe("splitCommand", () => {
       'a "$1"',
       'a "$\\\nHOME"',
       "a $\\\n\\\n(b)",
+      "a $'b'",
+      "a $\\\n'b'",
+      'a $"b"',
       "a\nb",
       "cat *.txt",
       "a b?",
@@ -122,6 +125,7 @@ describe("splitCommand", () => {
       ["sh -c 'cd /x && bun a.ts | tee \"$OUT\"'", ["sh", "-c", 'cd /x && bun a.ts | tee "$OUT"']],
       ['jq "$.a | keys"', ["jq", "$.a | keys"]],
       ['a "\\$HOME" \\$HOME \\*', ["a", "$HOME", "$HOME", "*"]],
+      [`a "it$'s" "5$"`, ["a", "it$'s", "5$"]],
       ["a x#y x~y cost$", ["a", "x#y", "x~y", "cost$"]],
       ["a \\\n  b\n", ["a", "b"]],
     ];
@@ -398,6 +402,15 @@ describe("eris gate parity", () => {
       expect(r.stderr).toContain("slug: gate-parity-empty-output");
       expect(r.stderr).toContain(side);
     }
+    // Blank is not silent when the two sides' whitespace differs: that is a difference to report.
+    const line = writeScript(dir, "line.ts", 'await Bun.stdin.text(); console.log("");\n');
+    const gap = writeScript(dir, "gap.ts", 'await Bun.stdin.text(); console.log("  ");\n');
+    const spaces = await run(`${BUN} ${line}`, `${BUN} ${gap}`, "identical");
+    expect(spaces.rc).toBe(3);
+    expect(spaces.stderr).toContain("slug: gate-parity-diff");
+    expect(readFileSync(out, "utf8")).toContain("- diff: 2/2 records differ");
+    rmSync(out);
+
     const shell = await run(`cd ${dir} && ${BUN} ${echo}`, `cd ${dir} && ${BUN} ${some}`, "identical");
     expect({ rc: shell.rc, stdout: shell.stdout }).toEqual({ rc: 2, stdout: "" });
     expect(shell.stderr).toContain("slug: gate-usage");

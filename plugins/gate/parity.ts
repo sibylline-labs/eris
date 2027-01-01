@@ -202,7 +202,7 @@ export function splitCommand(raw: string, flag: string): { readonly ok: true; re
       }
       if (ch === "$") {
         const next = shellCharAt(raw, i + 1);
-        if (SHELL_EXPANSION.test(next)) return needsShell(flag, `$${next}`);
+        if (SHELL_EXPANSION.test(next) || (quote === null && (next === "'" || next === '"'))) return needsShell(flag, `$${next}`);
       }
       if (ch === "`") return needsShell(flag, ch);
     }
@@ -607,9 +607,13 @@ interface Blanks {
   readonly newOut: boolean;
 }
 
-/** The first command that printed nothing on every record, or null: its side of the comparison shows nothing. */
-function silentCommand(blanks: readonly Blanks[]): string | null {
-  const all = (key: keyof Blanks): boolean => blanks.every((b) => b[key]);
+/**
+ * The first command that printed nothing on every record, or null: its side of the comparison shows
+ * nothing. Two blank sides whose whitespace differs do show something, and are left to the diff.
+ */
+function silentCommand(compared: ReadonlyArray<{ readonly result: ParityRecordResult; readonly blanks: Blanks }>): string | null {
+  const all = (key: keyof Blanks): boolean => compared.every((o) => o.blanks[key]);
+  if (all("oldOut") && all("newOut") && compared.some((o) => !o.result.matched)) return null;
   if (all("oldRaw")) return "--old";
   if (all("newRaw")) return "--new";
   if (all("oldOut")) return "--normalize on --old";
@@ -709,7 +713,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
   }
 
   const compared = outcomes.map((o) => o as Extract<Outcome, { readonly ok: true }>);
-  const silentCmd = silentCommand(compared.map((o) => o.blanks));
+  const silentCmd = silentCommand(compared);
   if (silentCmd !== null) {
     return yield* ErisError.precondition("gate-parity-empty-output", {
       what: `${silentCmd} printed nothing on all ${compared.length} record(s), so the comparison shows nothing`,
@@ -731,7 +735,7 @@ export const runParity = fn("Gate.runParity")(function* (input: RunParityInput) 
     matched,
     diffs,
     status: diffs === 0 ? "pass" : "diff",
-    silent: compared.filter((o) => o.blanks.oldOut && o.blanks.newOut).length,
+    silent: compared.filter((o) => o.result.matched && o.blanks.oldOut && o.blanks.newOut).length,
     ...(input.outPath !== undefined ? { out: input.outPath } : {}),
     records,
   };

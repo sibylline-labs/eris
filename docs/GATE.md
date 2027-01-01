@@ -85,8 +85,8 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   receipt is now owed.
 - A passing floor-gate receipt supersedes the one before it, so `record` carries that receipt's
   `replaces:` targets onto the new one and names them in a `WARN` on stderr. Pass
-  `--evidence "replaces: none <reason>"` to withdraw them. A `replaces: none <reason>` is carried the
-  same way until a receipt names a target.
+  `--evidence "replaces: none <reason>"` to withdraw them. A superseded `replaces: none <reason>` is
+  not carried, since it spoke for an earlier change: give it again, or declare the targets.
 - A passing receipt for a gate with an [evidence shape](#evidence-shapes) is refused before anything is
   sent when `check` would read it as `incomplete`
   ([`gate-evidence-incomplete`](ERRORS.md#gate-evidence-incomplete), exit 3), naming each bad or
