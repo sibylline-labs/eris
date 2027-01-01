@@ -7,7 +7,15 @@
  */
 
 import * as Schema from "effect/Schema";
-import { MandateScope, MandateSessionId, parseMandateHandle } from "../../plugins/mandate/wire";
+import {
+  type BreakGlassView,
+  type MandatePasskeyView,
+  type MandatePolicyView,
+  MandateScope,
+  MandateSessionId,
+  type SignerGrantView,
+  parseMandateHandle,
+} from "../../plugins/mandate/wire";
 import { pathAndQuery, type Answer, type Recorded } from "./loopback";
 import type { MandateFake, RefusalCode } from "./mandate-fake";
 import { issueRoutes } from "./mandate-gateway-issue";
@@ -68,14 +76,49 @@ export interface MandateGatewayState {
   /** Force a problem+json failure on the claim route only (the four request refusals). */
   failClaim: { status: number; code: string } | null;
   /** Hostile server simulation: answer 200 with a schema-valid body that carries a submitted or minted bearer's secret. */
-  tamper: "revoke-ids" | "leaf-claims" | "mint-claims" | "request-sign-url" | "claim-digest" | "list-use-bearer" | null;
+  tamper:
+    | "revoke-ids"
+    | "leaf-claims"
+    | "mint-claims"
+    | "request-sign-url"
+    | "claim-digest"
+    | "list-use-bearer"
+    | "status-bearer"
+    | "signers-bearer"
+    | "policy-bearer"
+    | null;
   /** Each claim the gateway saw, and whether the token came in a header or a query string. */
   claims: Array<{ readonly requestId: string; readonly viaHeader: boolean; readonly viaQuery: boolean }>;
   /** Each holder revoke (`{handle, session}` body) the gateway saw. */
   holderRevokes: Array<{ readonly id: string; readonly handle: string; readonly session: string }>;
+  /** Simulate an inactive member (`403 member_inactive`). */
+  memberInactive: boolean;
+  /** Whether the signed-in member is an org admin for `PUT /v1/mandates/policy`. */
+  isAdmin: boolean;
+  /** Current break-glass state served by `GET /status` and `POST /break-glass/:id/veto`. */
+  breakGlass: BreakGlassView | null;
+  /** Signer grants served by `GET /signers` and mutated by `POST /signers/:id/revoke`. */
+  signers: SignerGrantView[];
+  /** Signer grant id that triggers `409 last_owner_passkey` on revoke. */
+  lastOwnerSignerId: string | null;
+  /** Number of mandates ended when revoking a signer grant. */
+  signerRevokeEnded: number;
+  /** Passkeys enrolled for the caller (`GET /status` + `POST /passkeys/remove`). */
+  passkeys: MandatePasskeyView[];
+  /** Credential id that triggers `409 last_owner_passkey` on removal. */
+  lastOwnerCredentialId: string | null;
+  /** Org mandate policy state served by `GET /policy` and mutated by `PUT /policy`. */
+  policyView: MandatePolicyView;
+  /** Auto-sign newly created root requests on the Nth claim poll (0 = sign immediately on create). */
+  autoSignAfterClaims: number | null;
+  /** Override `sign_url` returned by `POST /requests` (e.g. hostile origin test). */
+  overrideSignUrl: string | null;
+  /** Recorded policy PUT payloads. */
+  policyPuts: Array<{ readonly body: Record<string, unknown> }>;
 }
 
 export function mandateGatewayState(orgId: string, mandate?: MandateFake, token = "tok"): MandateGatewayState {
+  const memberId = "mem_01JZ8K3M4N5P6Q7R8S9T0V1W2Y";
   return {
     token,
     orgId,
@@ -92,11 +135,72 @@ export function mandateGatewayState(orgId: string, mandate?: MandateFake, token 
     dropConnection: false,
     echoBearerInIssueError: false,
     callerKind: "member",
-    memberId: "mem_01JZ8K3M4N5P6Q7R8S9T0V1W2Y",
+    memberId,
     failClaim: null,
     tamper: null,
     claims: [],
     holderRevokes: [],
+    memberInactive: false,
+    isAdmin: true,
+    breakGlass: null,
+    signers: [
+      {
+        id: "sg_01JZ8K3M4N5P6Q7R8S9T0V1W21",
+        kind: "owner",
+        grantor_member_id: memberId,
+        grantee_member_id: memberId,
+        ceiling: null,
+        exp: 1_893_456_000,
+        status: "active",
+        active: true,
+        created_at: "2026-12-01T00:00:00.000Z",
+        revoked_at: null,
+        revoked_by: null,
+      },
+      {
+        id: "sg_01JZ8K3M4N5P6Q7R8S9T0V1W22",
+        kind: "admin",
+        grantor_member_id: memberId,
+        grantee_member_id: "mem_01JZ8K3M4N5P6Q7R8S9T0V1W2Z",
+        ceiling: ["sr:us:mandate:gate:skip"],
+        exp: 1_893_456_000,
+        status: "active",
+        active: true,
+        created_at: "2026-12-02T00:00:00.000Z",
+        revoked_at: null,
+        revoked_by: null,
+      },
+    ],
+    lastOwnerSignerId: "sg_01JZ8K3M4N5P6Q7R8S9T0V1W21",
+    signerRevokeEnded: 2,
+    passkeys: [
+      { credential_id: "cred_owner_primary", created_at: "2026-12-01T00:00:00.000Z" },
+      { credential_id: "cred_backup_yubikey", created_at: "2026-12-02T00:00:00.000Z" },
+    ],
+    lastOwnerCredentialId: "cred_owner_primary",
+    policyView: {
+      version: 1,
+      saved_at: "2026-12-01T00:00:00.000Z",
+      policy: {
+        ceilings: { exp_seconds: 86_400, max_depth: 2, max_uses: 10 },
+        defaults: { exp_seconds: 3_600, max_depth: 0, max_uses: 1 },
+        browser_mode: "enforce",
+        browser_deny: ["checkout.example.com"],
+      },
+      history: [
+        {
+          version: 1,
+          saved_at: "2026-12-01T00:00:00.000Z",
+          saved_by: memberId,
+          widened: false,
+          reasons: [],
+          use_id: null,
+        },
+      ],
+    },
+    autoSignAfterClaims: null,
+    overrideSignUrl: null,
+    policyPuts: [],
   };
 }
 

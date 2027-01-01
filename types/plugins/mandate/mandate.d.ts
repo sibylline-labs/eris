@@ -1,5 +1,7 @@
 /**
- * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts; inspect in inspect.ts; list in list.ts.
+ * mandate.ts — `eris mandate <command>`: `use` here; request, mint and revoke in issue.ts;
+ * inspect in inspect.ts; list and tree in list.ts; status, signers, break-glass, requests and
+ * passkeys in admin.ts; policy in policy.ts.
  * `use` spends one use of a mandate bearer handle online, for hooks and CI.
  *
  *   eris mandate use --scope <sri> [--mandate <mnd_ handle>] [--session <id>] [--output json]

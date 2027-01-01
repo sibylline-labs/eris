@@ -11,6 +11,15 @@
  *   GET  /v1/mandates/:id               ?session=                   → 200 MandateNodeRead
  *   POST /v1/mandates/leaf              { handle, session }         → 200 MandateNodeRead
  *   GET  /v1/mandates                   ?session=                   → 200 MandateList
+ *   GET  /v1/mandates/status                                        → 200 MandateStatus
+ *   GET  /v1/mandates/signers                                       → 200 MandateSignersList
+ *   POST /v1/mandates/signers/:id/revoke (no body)                  → 200 MandateSignerRevoked
+ *   POST /v1/mandates/break-glass/:id/veto (no body)                → 200 MandateBreakGlassVetoed
+ *   GET  /v1/mandates/requests                                      → 200 MandateRequestsList
+ *   POST /v1/mandates/requests/:id/reject (no body)                 → 200 MandateRequestRejected
+ *   GET  /v1/mandates/policy                                        → 200 MandatePolicyView
+ *   PUT  /v1/mandates/policy            PolicyPutBody               → 200 MandatePolicySaved
+ *   POST /v1/mandates/passkeys/remove   { credential_id }           → 200 MandatePasskeyRemoved
  *
  * Invariants:
  *  - A handle or claim token stays `Redacted` until its single unwrap below: the use, mint and
@@ -40,23 +49,35 @@ import * as Schema from "effect/Schema";
 import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
   MANDATE_CLAIM_TOKEN_HEADER,
-  MandateId,
-  type MandatePrincipal,
+  MandateBreakGlassVetoed,
   MandateClaimPending,
-  MandateMinted,
+  MandateId,
   MandateList,
+  MandateMinted,
   MandateNodeRead,
+  MandatePasskeyRemoved,
+  MandatePolicySaved,
+  MandatePolicyView,
+  type MandatePrincipal,
   MandateRequestCreated,
+  MandateRequestRejected,
+  MandateRequestsList,
+  MandateSignerRevoked,
+  MandateSignersList,
+  MandateStatus,
   MandateUseGranted,
 } from "./wire";
 import { containsBearer, containsBearerShape, containsMandateHandle } from "./handle";
 import {
+  MANDATE_ACTION_CODES,
   MANDATE_REQUEST_CODES,
   MANDATE_USE_CODES,
   authorization,
+  isMandateActionCode,
   isMandateRequestCode,
   isMandateUseCode,
   loginRequired,
+  mandateActionRefused,
   mandateContractMismatch,
   mandateForbidden,
   mandateRefused,
@@ -122,7 +143,7 @@ function problemCode(body: string | undefined, status: number): string {
   if (Result.isSuccess(parsed) && isRecord(parsed.success)) {
     const errObj = isRecord(parsed.success.error) ? parsed.success.error : undefined;
     for (const code of [parsed.success.code, errObj?.code]) {
-      if (typeof code === "string" && (isMandateUseCode(code) || isMandateRequestCode(code) || KNOWN_GATEWAY_CODES.has(code))) {
+      if (typeof code === "string" && (isMandateUseCode(code) || isMandateRequestCode(code) || isMandateActionCode(code) || KNOWN_GATEWAY_CODES.has(code))) {
         return code;
       }
     }
@@ -142,6 +163,7 @@ function mapFailure(err: HttpFailure, op: MandateOp): MandateError {
   const code = problemCode(err.body, status);
   if (isMandateUseCode(code) && MANDATE_USE_CODES[code].status === status) return mandateRefused(code, op);
   if (isMandateRequestCode(code) && MANDATE_REQUEST_CODES[code].status === status) return mandateRequestRefused(code, op);
+  if (isMandateActionCode(code) && MANDATE_ACTION_CODES[code].status === status) return mandateActionRefused(code, op);
   if (status === 401) return loginRequired(`the mandate API rejected the stored login token (${code})`);
   if (status === 402 || status === 403) return mandateForbidden(code);
   if (status === 404 && code === "not_found") return mandateRefused("mandate_unavailable", op);
@@ -174,6 +196,7 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
   if (originProblem !== null) {
     const refused = Effect.fail(loginUrlRefused(originProblem));
     return {
+      getStatus: () => refused,
       callerPrincipal: () => refused,
       requestRoot: () => refused,
       claim: () => refused,
@@ -182,6 +205,14 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
       readNode: () => refused,
       listNodes: () => refused,
       use: () => refused,
+      listSigners: () => refused,
+      revokeSigner: () => refused,
+      vetoBreakGlass: () => refused,
+      listRequests: () => refused,
+      rejectRequest: () => refused,
+      getPolicy: () => refused,
+      savePolicy: () => refused,
+      removePasskey: () => refused,
     };
   }
   const base = `${opts.baseUrl.replace(/\/+$/, "")}${MANDATES_PATH}`;
@@ -190,6 +221,11 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
   const common = { timeoutMs: TIMEOUT_MS, maxBytes: REPLY_MAX_BYTES, redirect: "error", fetch: opts.fetch } as const;
 
   return {
+    getStatus: () =>
+      Effect.flatMap(
+        Effect.mapError(HeraHttp.get(`${base}/status`, { headers, schema: MandateStatus, ...common }), (e) => mapFailure(e, "status")),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
     callerPrincipal: (session) =>
       Effect.flatMap(Effect.result(HeraHttp.get(`${base}/status`, { headers, schema: StatusAnswer, ...common })), (res): Effect.Effect<MandatePrincipal, MandateError> => {
         if (Result.isFailure(res)) {
@@ -351,6 +387,92 @@ export function gatewayMandateShape(opts: GatewayMandateOptions): MandateAdapter
           leaksHandle(r.data, input.mandateHandle)
             ? Effect.fail(mandateContractMismatch("the mandate API answered with a body that echoed the mandate handle"))
             : Effect.succeed(r.data),
+      ),
+    listSigners: () =>
+      Effect.flatMap(
+        Effect.mapError(HeraHttp.get(`${base}/signers`, { headers, schema: MandateSignersList, ...common, maxBytes: NODE_REPLY_MAX_BYTES }), (e) =>
+          mapFailure(e, "signers"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    revokeSigner: (grantId) =>
+      Effect.flatMap(
+        Effect.mapError(
+          HeraHttp.post(`${base}/signers/${encodeURIComponent(grantId)}/revoke`, { headers, schema: MandateSignerRevoked, ...common }),
+          (e) => mapFailure(e, "signer revoke"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    vetoBreakGlass: (breakGlassId) =>
+      Effect.flatMap(
+        Effect.mapError(
+          HeraHttp.post(`${base}/break-glass/${encodeURIComponent(breakGlassId)}/veto`, { headers, schema: MandateBreakGlassVetoed, ...common }),
+          (e) => mapFailure(e, "break-glass veto"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    listRequests: () =>
+      Effect.flatMap(
+        Effect.mapError(HeraHttp.get(`${base}/requests`, { headers, schema: MandateRequestsList, ...common, maxBytes: NODE_REPLY_MAX_BYTES }), (e) =>
+          mapFailure(e, "requests"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    rejectRequest: (requestId) =>
+      Effect.flatMap(
+        Effect.mapError(
+          HeraHttp.post(`${base}/requests/${encodeURIComponent(requestId)}/reject`, { headers, schema: MandateRequestRejected, ...common }),
+          (e) => mapFailure(e, "request reject"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    getPolicy: () =>
+      Effect.flatMap(
+        Effect.mapError(HeraHttp.get(`${base}/policy`, { headers, schema: MandatePolicyView, ...common, maxBytes: NODE_REPLY_MAX_BYTES }), (e) =>
+          mapFailure(e, "policy get"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
+      ),
+    savePolicy: (input) =>
+      Effect.flatMap(
+        Effect.mapError(
+          HeraHttp.put(`${base}/policy`, {
+            headers,
+            body: {
+              policy: input.policy,
+              ...(input.expectedVersion !== undefined ? { expected_version: input.expectedVersion } : {}),
+              ...(input.approval !== undefined
+                ? {
+                    // ast-grep-ignore: mandate-handle-confined
+                    handle: Redacted.value(input.approval.mandateHandle),
+                    session: input.approval.session,
+                  }
+                : {}),
+            },
+            schema: MandatePolicySaved,
+            ...common,
+          }),
+          (e) => mapFailure(e, "policy set"),
+        ),
+        (r) => {
+          const leaked =
+            containsBearerShape(JSON.stringify(r.data)) ||
+            (input.approval !== undefined && containsBearer(JSON.stringify(r.data), [input.approval.mandateHandle]));
+          return leaked ? Effect.fail(echoed()) : Effect.succeed(r.data);
+        },
+      ),
+    removePasskey: (credentialId) =>
+      Effect.flatMap(
+        Effect.mapError(
+          HeraHttp.post(`${base}/passkeys/remove`, {
+            headers,
+            body: { credential_id: credentialId },
+            schema: MandatePasskeyRemoved,
+            ...common,
+          }),
+          (e) => mapFailure(e, "passkey remove"),
+        ),
+        (r) => (containsBearerShape(JSON.stringify(r.data)) ? Effect.fail(echoed()) : Effect.succeed(r.data)),
       ),
   };
 }

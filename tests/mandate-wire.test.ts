@@ -13,19 +13,37 @@ import * as SchemaAST from "effect/SchemaAST";
 import { buildMandateRequestContext, loginBearer } from "../src/cli/gateway";
 import { gatewayMandateShape } from "../plugins/mandate/gateway";
 import {
+  BreakGlassView,
   canonicalMandateScope,
   MANDATE_REQUEST_CONTEXT_SUMMARY_MAX,
+  MandateBreakGlassVetoed,
   MandateClaimPending,
+  MandateCredentialId,
+  MandateMeStatus,
   MandateMinted,
   MandateNodeClaims,
   MandateNodeRead,
+  MandateOrgPolicy,
+  MandatePasskeyRemoved,
+  MandatePasskeyView,
+  MandatePolicySaved,
+  MandatePolicyVersion,
+  MandatePolicyView,
   MandateRequestContext,
   MandateRequestCreate,
   MandateRequestCreated,
+  MandateRequestRejected,
+  MandateRequestsList,
+  MandateRequestView,
+  MandateResourceId,
+  MandateSignerRevoked,
+  MandateSignersList,
   MandateSignUrl,
   MandateScope,
+  MandateStatus,
   MandateUseGranted,
   parseMandateHandle,
+  SignerGrantView,
 } from "../plugins/mandate/wire";
 import { startRegistry } from "./helpers/loopback";
 import { makeMandateFake } from "./helpers/mandate-fake";
@@ -40,14 +58,103 @@ const required = (schema: Schema.Top): string[] => {
 describe("mandate-contract/v1, as the client reads it", () => {
   it("requires exactly the keys each reply carries", () => {
     /** When a reply schema starts requiring a key the service does not send: every call then exits 3 as a contract mismatch. */
-    expect(Object.fromEntries(Object.entries({ MandateMinted, MandateNodeClaims, MandateNodeRead, MandateRequestCreated, MandateClaimPending, MandateUseGranted }).map(([k, s]) => [k, required(s)]))).toEqual({
+    expect(
+      Object.fromEntries(
+        Object.entries({
+          MandateMinted,
+          MandateNodeClaims,
+          MandateNodeRead,
+          MandateRequestCreated,
+          MandateClaimPending,
+          MandateUseGranted,
+          MandatePasskeyView,
+          BreakGlassView,
+          MandateMeStatus,
+          MandateStatus,
+          SignerGrantView,
+          MandateSignersList,
+          MandateSignerRevoked,
+          MandateBreakGlassVetoed,
+          MandateRequestView,
+          MandateRequestsList,
+          MandateRequestRejected,
+          MandateOrgPolicy,
+          MandatePolicyVersion,
+          MandatePolicyView,
+          MandatePolicySaved,
+          MandatePasskeyRemoved,
+        }).map(([k, s]) => [k, required(s)]),
+      ),
+    ).toEqual({
       MandateMinted: ["_tag", "mandate_id", "handle", "digest", "claims"],
       MandateNodeClaims: ["id", "parent", "root_id", "iat", "exp", "max_depth", "max_uses", "scopes", "principal", "holder_session"],
       MandateNodeRead: ["claims", "digest", "revoked", "uses_spent", "uses"],
       MandateRequestCreated: ["request_id", "sign_url", "claim_token", "expires_at"],
       MandateClaimPending: ["_tag", "request_id", "expires_at"],
       MandateUseGranted: ["_tag", "id", "use_id", "root_id", "scope", "chain_digest", "attestation", "used_at"],
+      MandatePasskeyView: ["credential_id", "created_at"],
+      BreakGlassView: ["id", "status", "initiated_at", "completes_at", "notified_at", "vetoed_at", "vetoed_by", "completed_at", "target_member_ids"],
+      MandateMeStatus: [
+        "member_id",
+        "owner",
+        "passkeys",
+        "keys",
+        "pending_owner",
+        "admin_signer",
+        "auditor",
+        "break_glass_target",
+        "can_enrol",
+        "can_sign",
+        "can_veto_break_glass",
+      ],
+      MandateStatus: ["has_owner", "two_owner_ratchet", "active_owner_count", "frozen", "break_glass", "me"],
+      SignerGrantView: [
+        "id",
+        "kind",
+        "grantor_member_id",
+        "grantee_member_id",
+        "ceiling",
+        "exp",
+        "status",
+        "active",
+        "created_at",
+        "revoked_at",
+        "revoked_by",
+      ],
+      MandateSignersList: ["grants"],
+      MandateSignerRevoked: ["id", "status", "ended"],
+      MandateBreakGlassVetoed: ["id", "status", "vetoed_at"],
+      MandateRequestView: ["request_id", "status", "terms", "iat", "expires_at", "mandate_id"],
+      MandateRequestsList: ["requests"],
+      MandateRequestRejected: ["_tag", "request_id"],
+      MandateOrgPolicy: ["ceilings", "defaults", "browser_mode", "browser_deny"],
+      MandatePolicyVersion: ["version", "saved_at", "saved_by", "widened", "reasons", "use_id"],
+      MandatePolicyView: ["version", "saved_at", "policy", "history"],
+      MandatePolicySaved: ["version", "widened", "reasons", "use_id"],
+      MandatePasskeyRemoved: ["removed"],
     });
+  });
+
+  // admits: algorithmic: verifies MandateResourceId and MandateCredentialId reject bearer prefixes, control bytes, empty values, and overlong inputs.
+  it("validates MandateResourceId and MandateCredentialId bounds and rejects bearer prefixes", () => {
+    /** When a resource id or credential id admits bearer-shaped input or control chars, a pasted handle or control sequence could reach a URL path or error line. */
+    const okRes = (v: string) => Result.isSuccess(Schema.decodeUnknownResult(MandateResourceId)(v));
+    const okCred = (v: string) => Result.isSuccess(Schema.decodeUnknownResult(MandateCredentialId)(v));
+    const org = "01JZ8K3M4N5P6Q7R8S9T0V1W2Z";
+    const sampleHandle = ["mnd", org, "A".repeat(43)].join("_");
+    const sampleToken = ["mct", "B".repeat(43)].join("_");
+
+    expect(okRes("sg_01JZ8K3M4N5P6Q7R8S9T0V1W21")).toBe(true);
+    expect(okRes("bg:01JZ8K3M4N5P6Q7R8S9T0V1W21")).toBe(true);
+    for (const bad of ["", "a".repeat(129), "../escape", "with space", sampleHandle, sampleToken, "MND_abc"]) {
+      expect([bad, okRes(bad)]).toEqual([bad, false]);
+    }
+
+    expect(okCred("cred_backup_yubikey")).toBe(true);
+    expect(okCred("a".repeat(1024))).toBe(true);
+    for (const bad of ["", "a".repeat(1025), "line\nbreak", "esc\u001b[31m", sampleHandle, sampleToken, "mCt_abc"]) {
+      expect([bad, okCred(bad)]).toEqual([bad, false]);
+    }
   });
 
   it("canonicalises parameter order and refuses wildcards, duplicates and bearers", () => {
