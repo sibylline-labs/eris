@@ -12,6 +12,8 @@ import { join, resolve } from "node:path";
 import { gatesEndpoint, globToRegex, matchSurfaces, sha256Hex, validateSurfacesYaml } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, gateHandler } from "eris/sdk";
 import { liveGit } from "../plugins/gate/git";
+import { raiseNotice } from "../plugins/ask/notice";
+import { fakeAsks } from "./helpers/asks-fake";
 import { announcedHeads, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, commentIdFor, countUnlocked } from "../plugins/gate/ledger";
 import { surfaceHandler } from "../plugins/gate/surface-verb";
 import { hardRule, ttlMs } from "../plugins/gate/unlock";
@@ -43,6 +45,7 @@ interface StoredRow {
 }
 
 let sandbox: string;
+let asks = fakeAsks();
 let home: string;
 let gh: FakeGh;
 let server: ReturnType<typeof Bun.serve>;
@@ -152,6 +155,10 @@ beforeAll(() => {
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
+      if (url.pathname === "/v1/asks") {
+        const a = asks.answer(req.method, await req.text());
+        return Response.json(a.body, { status: a.status });
+      }
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
         onReceiptRead?.(issue);
@@ -186,6 +193,7 @@ beforeEach(() => {
   mkdirSync(join(home, ".eris"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, ".eris", "yaks.json"), JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token: LOGIN }), { mode: 0o600 });
   store = {};
+  asks = fakeAsks();
   invalidByIssue = {};
   clock = 0;
   onReceiptRead = undefined;
@@ -296,6 +304,41 @@ describe("gate check --unlock", () => {
     expect(overridden.out).toContain("@hard-rule\toverridden\tdata-destroying-effect\n");
     expect(overridden.out).toContain("@unlock\thuman-signed\teffect\n");
     expect(overridden.err).toContain("WARN door-signoff overrides hard rule data-destroying-effect");
+  });
+
+  // admits: integration: an announced unlock reaching the operator as no ask, as two across a re-run, or as one that blocks; and a refused create passing as announced, with no retry left.
+  it("raises one non-blocking ask per announcement, and fails the announce until the ask is raised", async () => {
+    const f = makeRepoWithSurface("notice");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    const announce = () =>
+      runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--announce", "--doctrine", f.doctrineFile], { raiseAsk: raiseNotice }, { cwd: f.repo });
+
+    asks.refuse = 503;
+    const refused = await announce();
+    expect(refused.code).toBe(3);
+    expect(refused.err).toContain("slug: asks-store-unreachable");
+    expect(refused.out).not.toContain("@unlock\tunlocked");
+
+    asks.refuse = 0;
+    expect((await announce()).code).toBe(0);
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows.map((a) => [String(a.binds.issue), a.blocking, a.free_text])).toEqual([[String(ISSUE), false, true]]);
+    expect(asks.rows[0]!.question).toContain("Unlocked one-way merge on auth");
+    expect(asks.rows[0]!.question).toContain(LEDGER);
+
+    // A second head whose create fails is raised by its re-run: the first head's ask does not stand for it.
+    writeFileSync(join(f.repo, "src", "auth", "login.ts"), "export const v = 3;\n");
+    git(f.repo, ["commit", "-am", "touch auth again"]);
+    const next = git(f.repo, ["rev-parse", "HEAD"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    seedReceipt(ISSUE, "posture-check", { ...f.loginArtifact, commit: next, sha256: sha256Hex("export const v = 3;\n") });
+    asks.refuse = 503;
+    expect((await announce()).code).toBe(3);
+    asks.refuse = 0;
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows).toHaveLength(2);
+    expect(asks.rows[1]!.question).toContain(next.slice(0, 12));
   });
 
   // admits: state-machine: `--announce` must be idempotent across retries (same deterministic v5 UUID, single budget spend) and must abort without writing if a surface is locked between decision read and announce write.

@@ -74,7 +74,7 @@
  */
 import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type CommitBound, type Git } from "./git";
-import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
+import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { linkedDoors, registryAt } from "./landing";
 import { UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { type Signoff } from "./monotone";
@@ -203,6 +203,8 @@ export interface UnlockInput {
         readonly actorInfo?: GateActor | undefined;
         readonly writeRetry: RetryOpts;
         readonly receiptLink?: ReceiptLink | null | undefined;
+        /** The build's asks client (`GateDefaults.raiseAsk`). */
+        readonly raiseAsk?: GateDefaults["raiseAsk"];
     } | undefined;
     readonly out: (line: string) => void;
     readonly warn: (line: string) => void;

@@ -36,6 +36,7 @@ import {
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { commitBoundToHead, type Git } from "./git";
 import type { ReceiptLink } from "./index";
+import { type NoticeSink, raiseOnce } from "./notice";
 import { recordGate } from "./record";
 
 /** The gate a lock or its lift is recorded under, on the surface's ledger. */
@@ -301,6 +302,8 @@ export interface AnnounceInput {
   readonly readRetry: RetryOpts;
   readonly writeRetry: RetryOpts;
   readonly receiptLink?: ReceiptLink | null | undefined;
+  /** Where the announcement is also raised as an ask; absent raises none. */
+  readonly notice?: Omit<NoticeSink, "ep"> | undefined;
   readonly out: (line: string) => void;
   readonly warn: (line: string) => void;
 }
@@ -352,20 +355,6 @@ export async function matchingAnnouncements(
     }
   }
   return matches;
-}
-
-/** Whether some `gate` receipt in `existing` created after `since` announces `issue` at `head` or at a head bound to it. */
-async function announcedAt(
-  existing: ReadonlyArray<ListedReceipt>,
-  gate: string,
-  issue: string,
-  ledger: string,
-  head: string,
-  g: Git,
-  top: string,
-  since: string | undefined,
-): Promise<boolean> {
-  return (await matchingAnnouncements(existing, gate, issue, ledger, head, g, top, since)).length > 0;
 }
 
 /**
@@ -497,11 +486,28 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     reportLine(input.bar),
     `doctrine: ${input.posture}`,
   ];
+  // What the notice names: the receipts that announce this unlock, and the heads they announce it at.
+  let wrote = false;
+  const receipts = new Set<string>();
+  const heads = new Set<string>([head]);
+  const links: string[] = [];
+  const noteAnnounced = async (matches: ReadonlyArray<ListedReceipt>, ledger: string): Promise<void> => {
+    for (const c of matches) {
+      receipts.add(`${c.id} on ${ledger}`);
+      for (const h of headsOf(c, gate, input.issue, ledger)) {
+        if (h === head || (await commitBoundToHead(input.g, input.top, h, head)).bound) heads.add(h);
+      }
+    }
+  };
   const writeRun = { ep: input.ep, g: input.g, cwd: input.cwd, now: input.now, retry: input.writeRetry };
   const record = async (issue: string, surface: string, existing: ReadonlyArray<ListedReceipt>, since?: string): Promise<"already" | "recorded" | "locked"> => {
-    if (await announcedAt(existing, gate, input.issue, issue, head, input.g, input.top, since)) return "already";
+    const matches = await matchingAnnouncements(existing, gate, input.issue, issue, head, input.g, input.top, since);
+    if (matches.length > 0) {
+      await noteAnnounced(matches, issue);
+      return "already";
+    }
     try {
-      await recordGate(writeRun, {
+      const done = await recordGate(writeRun, {
         gate,
         issue,
         verdict: "PASS",
@@ -513,6 +519,9 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         commentId: commentIdFor(`${issue}|${input.action}|${head}${since !== undefined ? `|${since}` : ""}`),
         allowReservedGate: true,
       });
+      wrote = true;
+      receipts.add(`${done.commentId} on ${issue}`);
+      if (done.linkUrl !== undefined) links.push(done.linkUrl);
       return "recorded";
     } catch (err) {
       // A concurrent announce at this head took the comment id with another timestamp: the store refuses the second as a conflict.
@@ -524,7 +533,11 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         assertValidListing(issue, now.invalid, "verify unlock announcement on work issue fail-open", "running 'eris gate check --unlock --announce'");
       }
       const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
-      if (now.receipts.some((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, head))) return "already";
+      const raced = now.receipts.filter((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, head));
+      if (raced.length > 0) {
+        await noteAnnounced(raced, issue);
+        return "already";
+      }
       throw err;
     }
   };
@@ -542,6 +555,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     }
     const ownBefore = await matchingAnnouncements(current.receipts, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt);
     const already = ownBefore.length > 0;
+    await noteAnnounced(ownBefore, s.ledger);
     if (already) {
       const slotBefore = budgetSlotStatus(s.ledger, current.receipts, s.baselineAt, s.budget, ownBefore);
       if (!slotBefore.withinBudget) {
@@ -637,6 +651,27 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     const issueState = await record(input.issue, allSurfaceNames, existing.receipts);
     input.out(`@announce\t${issueState}\t${input.issue}`);
     if (issueState === "recorded") issueRecorded = true;
+  }
+  if (input.notice !== undefined) {
+    const on = input.surfaces.map((s) => s.name).join(",") || allSurfaceNames || "no surface";
+    const title = (at: string): string => `Unlocked one-way ${input.action} on ${on} (${input.issue} @ ${at.slice(0, 12)})`;
+    const failed = await raiseOnce(
+      { ...input.notice, ep: input.ep },
+      {
+        issue: input.issue,
+        question: `${title(head)}: announced; nothing waits on an answer. Hold this ask to stop the issue's close.\nReceipts: ${[...receipts].sort().join(", ")}`,
+        blocking: false,
+        door: "two-way",
+        options: [],
+        links,
+        headSha: head,
+        actor: input.actor,
+        actorInfo: input.actorInfo,
+      },
+      // A run that wrote nothing is a retry: only an ask for a head these receipts announce, and that binds this one, stands.
+      (wrote ? [head] : [...heads]).map(title),
+    );
+    if (failed !== null) stop(failed);
   }
   const lockedFinal = await recheckAllLocks();
   if (lockedFinal.length > 0) {
