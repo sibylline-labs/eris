@@ -1995,7 +1995,8 @@ on this token. Sign in with an account whose org may, or ask the org's admin. Ex
 ### asks-contract-mismatch
 
 The asks API answered with a status the route does not answer with, a body that is not an `ask@1`
-listing, or a reply over the size cap. Update eris (`eris update`); if it persists, the asks API and
+listing (a listing without `next` included), a listing that repeats a page cursor or does not end
+within 100 pages, or a reply over the size cap. Update eris (`eris update`); if it persists, the asks API and
 this client disagree on the contract. Exit 3.
 
 ### asks-rate-limited
@@ -2382,12 +2383,6 @@ a record that prints, or have the command print a marker. Exit 3.
 
 `eris gate parity --out <path>` could not create or write the markdown artifact file. Pass a writable
 path to `--out` and re-run. Exit 3.
-
-### asks-listing-truncated
-
-The asks API answered `eris gate check`'s read of open blocking asks with a full page. The route has
-no cursor, so asks past that page may be open: the check fails closed rather than read a partial
-list as complete. Answer or withdraw stale asks to bring the open set under the page. Exit 3.
 
 ### doctrine-usage
 

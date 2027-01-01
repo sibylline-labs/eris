@@ -453,7 +453,8 @@ After the gate rows, in this order:
   or `gate ci` when the event carries `pull_request.number`), asks scoped to a different `binds.pr` (or
   a different `binds.repo` when both repos are known) do not block sibling PRs on the same issue, while
   issue-wide asks (no `binds.pr`) still block every PR and issue-level checks (no `--pr`) still hold on
-  every open blocking ask bound to the issue. Any matching open ask fails the check; an asks API
+  every open blocking ask bound to the issue. Every page of each listing is read. Any matching open
+  ask fails the check; an asks API
   that cannot be read fails it too, never reading as "no asks". `--asks` also prints the result as one
   JSON line.
 

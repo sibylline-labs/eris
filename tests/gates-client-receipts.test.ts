@@ -1172,7 +1172,7 @@ describe("GET redirect refusal", () => {
     expect(badAppendTs.ok ? null : badAppendTs.failure.slug).toBe("gate-contract-mismatch");
 
     routes["GET /v1/asks"] = () =>
-      Response.json({ asks: [{ id: "ask_1", question: "q", door: "one-way", blocking: true, state: "open", binds: { issue: "bad-key" } }] });
+      Response.json({ asks: [{ id: "ask_1", question: "q", door: "one-way", blocking: true, state: "open", binds: { issue: "bad-key" } }], next: null });
     const badAskIssue = await listAsks(ep, { issue: "ABC-1" });
     expect(badAskIssue.ok ? null : badAskIssue.failure.slug).toBe("asks-contract-mismatch");
   });

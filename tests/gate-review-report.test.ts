@@ -624,7 +624,7 @@ describe("gate record --review-report, gate check, and gatePlugin({ reviews }) s
         }
         if (req.method === "GET" && url.pathname === "/v1/asks") {
           const issue = url.searchParams.get("issue");
-          return Response.json({ asks: issue === null ? asks : asks.filter((a) => (a.binds as { issue?: string }).issue === issue) });
+          return Response.json({ asks: issue === null ? asks : asks.filter((a) => (a.binds as { issue?: string }).issue === issue), next: null });
         }
         return Response.json({ status: 404, code: "not_found" }, { status: 404 });
       },

@@ -408,8 +408,10 @@ export type StoredCopyRead = {
 };
 /** The artifact copy stored under `sha256` (`GET /v1/gates/artifacts/<sha256>`); 404 `artifact_not_found` is `NotStored`. */
 export declare function artifactCopy(ep: GatesEndpoint, sha256: string): Promise<Outcome<StoredCopyRead>>;
-/** The most rows one asks listing returns; the route has no cursor, so a full page may be partial. */
+/** The most rows one asks page holds; a listing follows `next` past it. */
 export declare const ASKS_LIST_MAX = 100;
+/** The most pages one listing walks before it is refused, so a listing that never ends cannot hold the caller. */
+export declare const ASKS_MAX_PAGES = 100;
 export declare const ASK_DOORS: readonly ["one-way", "two-way"];
 export declare const ASK_STATES: readonly ["open", "answered", "expired", "withdrawn", "held"];
 /** The fields of an `ask@1` record the gate verbs read; the rest of the record is not decoded. */
@@ -431,14 +433,14 @@ export interface AskQuery {
     readonly issue?: string | undefined;
     readonly state?: (typeof ASK_STATES)[number] | undefined;
     readonly blocking?: boolean | undefined;
+    /** Only asks whose `binds.pr` is this number; asks bound to no PR are left out. */
+    readonly pr?: number | undefined;
+    /** The page size; every page is read whatever it is. */
     readonly limit?: number | undefined;
 }
 /**
- * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
- *
- * @pragma:calls
- *   calls: srn:entrypoint:olympus-gateway/asks
- *   gated_by: srn:contract:olympus/object/token
+ * Every ask matching `q` (`GET /v1/asks?issue=&state=&blocking=&pr=&limit=&cursor=`), following `next`
+ * until it is null. Any page that fails, fails the whole read.
  */
 export declare function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>>;
 /** An issue as a loop reads it: its key, state and parent. */

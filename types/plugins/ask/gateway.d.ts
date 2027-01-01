@@ -4,11 +4,13 @@
  *
  *   POST /v1/asks                 AskCreate → 201 <ask>
  *   GET  /v1/asks/<id>            → 200 <ask> | 404 ask_not_found
- *   GET  /v1/asks?issue=&state=&blocking=   → 200 { asks: [<ask>] }
+ *   GET  /v1/asks?issue=&state=&blocking=&limit=&cursor=
+ *                                 → 200 { asks: [<ask>], next }
  *   POST /v1/asks/<id>/withdraw   {note?} → 200 <ask> | 409 ask_not_open | 403 human_required
  *
  * A single ask
- * is served bare (with a `notice` this client ignores), a listing as `{ asks }`.
+ * is served bare (with a `notice` this client ignores), a listing as `{ asks, next }`, read page by page
+ * until `next` is null.
  *
  * Every reply is decoded against `ask@1` (contract.ts); a body it does not
  * describe is `asks-contract-mismatch`. Refusals map to one precondition slug

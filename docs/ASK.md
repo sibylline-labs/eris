@@ -106,7 +106,8 @@ One tab-separated row per ask, oldest first:
 <id>  <state>  blocking|-  <door>  <issue>[#<pr>]  <answer>|-  <question>
 ```
 
-`--open` keeps open asks only; `--issue` keeps the asks bound to that issue.
+`--open` keeps open asks only; `--issue` keeps the asks bound to that issue. Every page of the
+listing is read.
 
 ## withdraw
 

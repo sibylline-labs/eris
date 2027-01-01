@@ -80,7 +80,7 @@ beforeAll(() => {
           ? Response.json({ status: 404, code: "asset_not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } })
           : Response.json({ ...asset, contract_version: "gates-contract/v1.1" });
       }
-      if (req.method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [] });
+      if (req.method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [], next: null });
       return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
     },
   });

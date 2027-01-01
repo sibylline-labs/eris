@@ -51,6 +51,8 @@ let store: Record<string, StoredRow[]>;
 let seen: Seen[];
 let clock: number;
 let asks: unknown[];
+/** A `next` every page repeats, for a listing that never ends. */
+let asksCursor: string | undefined;
 let copies: Record<string, unknown>;
 let override: Record<string, (s: Seen) => Response | undefined>;
 let replyHeaders: Record<string, string>;
@@ -80,7 +82,13 @@ function route(s: Seen): Response {
     const copy = copies[s.path.slice("/v1/gates/artifacts/".length)];
     return copy === undefined ? problem(404, "artifact_not_found") : Response.json({ ...(copy as object), contract_version: "gates-contract/v1.2" });
   }
-  if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: asks.filter((a) => (s.query.get("issue") === null ? true : (a as { binds: { issue: string } }).binds.issue === s.query.get("issue"))) });
+  if (s.method === "GET" && s.path === "/v1/asks") {
+    const [issue, pr] = [s.query.get("issue"), s.query.get("pr")];
+    const rows = (asks as Array<{ binds: { issue: string; pr?: number } }>).filter((a) => (issue === null || a.binds.issue === issue) && (pr === null || a.binds.pr === Number(pr)));
+    const from = Number(s.query.get("cursor") ?? "0");
+    const end = from + Number(s.query.get("limit") ?? "50");
+    return Response.json({ asks: rows.slice(from, end), next: asksCursor ?? (rows.length > end ? String(end) : null) });
+  }
   return problem(404, "not_found");
 }
 
@@ -112,6 +120,7 @@ beforeEach(() => {
   seen = [];
   clock = 0;
   asks = [];
+  asksCursor = undefined;
   copies = {};
   override = {};
   replyHeaders = {};
@@ -1276,8 +1285,8 @@ describe("floor, door, remediate and asks rows", () => {
     expect({ code: hand.code, out: hand.out }).toEqual({ code: 3, out: "plan-review\tpass\tPASS\n@remediate\thand-off\tround 1/2\n" });
   });
 
-  // admits: boundary-io: an open blocking ask must hold the terminal gate, and a full asks page must fail closed (asks past it may be open); observed at the @asks row, the PR filter and the slug.
-  it("fails on an open blocking ask, keeps PR-bound asks by binds.pr, and fails closed on a full page", async () => {
+  // admits: boundary-io: an open blocking ask must hold the terminal gate, including one past the first page; a one-page read or a dropped pr filter passes the gate over it. Observed at the @asks row.
+  it("fails on an open blocking ask, reads PR-bound asks through the server pr filter, and follows next", async () => {
     const ask = (id: string, binds: Record<string, unknown>) => ({ id, question: "Ship it?", door: "one-way", blocking: true, state: "open", binds, schema: "ask@1" });
     put(passing("final-gates", { user_impact: "U0" }));
     asks = [ask("ask_1", { issue: ISSUE }), ask("ask_2", { issue: "ABC-8", pr: 12 }), ask("ask_3", { issue: "ABC-8", pr: 13 })];
@@ -1288,10 +1297,22 @@ describe("floor, door, remediate and asks rows", () => {
     expect(r.err).toContain('ask "ask_2" (one-way): "Ship it?"');
     expect(r.err).not.toContain("ask_3");
 
-    asks = Array.from({ length: 100 }, (_, i) => ask(`ask_${i}`, { issue: ISSUE }));
-    const full = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
-    expect(full.code).toBe(3);
-    expect(full.err).toContain("slug: asks-listing-truncated");
+
+    // The 101st PR-bound ask on another issue is reachable only through `pr=12` and its second page.
+    asks = Array.from({ length: 101 }, (_, i) => ({ ...ask(`ask_${i}`, { issue: "ABC-8", pr: 12 }), state: i === 100 ? "open" : "answered" }));
+    const paged = await gate(["check", "--issue", ISSUE, "--gates", "final-gates", "--pr", "12"]);
+    expect(paged.code).toBe(3);
+    expect(paged.out).toContain("@asks\topen\t1\n");
+    expect(paged.err).toContain('ask "ask_100"');
+  });
+
+  // admits: boundary-io: a listing whose cursor never advances must refuse, never loop or read as no asks.
+  it("refuses a listing that repeats its page cursor", async () => {
+    put(passing("final-gates", { user_impact: "U0" }));
+    asksCursor = "stuck";
+    const r = await gate(["check", "--issue", ISSUE, "--gates", "final-gates"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("slug: asks-contract-mismatch");
   });
 
   // admits: integration: @asks passes while a held ask binds the issue, or stays blocked once it is withdrawn
