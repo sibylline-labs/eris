@@ -37,6 +37,7 @@ interface PolicyRule {
 
 interface GatesPolicyDoc {
   schema: string;
+  surfaces?: Record<string, { class_taxonomy?: string }>;
   receipts?: {
     path?: string;
     jwks_path?: string;
@@ -287,11 +288,26 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
       "packages/gates-contract/src/monotone.ts",
       "packages/gates-contract/src/routing.ts",
       "packages/gates-contract/src/ratchet.ts",
+      "plugins/gate/git.ts",
+      "plugins/gate/check.ts",
+      "plugins/gate/gate.ts",
+      "plugins/gate/ci-verb.ts",
+      "plugins/mandate/service.ts",
+      "plugins/doctrine/approval.ts",
+      "packages/gates-contract/src/client.ts",
+      "gates.yaml",
+      ".claude/surfaces.yml",
+      "docs/dev/surfaces/auth.md",
+      "docs/dev/surfaces/secrets.md",
     ];
+    expect(requiredModules.filter((mod) => !existsSync(join(REPO, mod)))).toEqual([]);
     for (const mod of requiredModules) expect({ mod, matched: matchesAuth(mod) }).toEqual({ mod, matched: true });
 
-    // Paired negative control: unrelated docs and policy files do not match the auth source rule.
-    for (const unrelated of ["README.md", "docs/dev/surfaces/auth.md", "gates.yaml", "package.json", ".gates/jwks.json"]) {
+    // The class list the rule's reviews are graded against is declared, so an edit to it is compared with the base's.
+    expect(policy.surfaces).toEqual({ auth: { class_taxonomy: "docs/dev/surfaces/auth.md" } });
+
+    // Paired negative control: unrelated docs, plugins and manifests match no path of the rule.
+    for (const unrelated of ["README.md", "docs/GATE.md", "docs/dev/TESTING.md", "plugins/doctrine/pull.ts", "plugins/gates/init.ts", "package.json"]) {
       expect({ unrelated, matched: matchesAuth(unrelated) }).toEqual({ unrelated, matched: false });
     }
   });

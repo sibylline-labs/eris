@@ -7,10 +7,16 @@ receipts:
   path: .gates/receipts
   jwks_path: .gates/jwks.json
 
+# Judged append-only against the base: a new class is tighter, an edit or a deletion is wider.
+surfaces:
+  auth:
+    class_taxonomy: docs/dev/surfaces/auth.md
+
 rules:
   # Tier-1 authorization surface: the modules that decide whether an agent may
   # pass a one-way door without a human, evaluate review/remediation bars, enforce
-  # human-only grants, or classify monotone governance changes.
+  # human-only grants, or classify monotone governance changes, and the files that
+  # say what those modules hold a change to.
   - id: auth
     when:
       paths:
@@ -24,6 +30,10 @@ rules:
         - plugins/gate/contained.ts
         # Hosted CI routing, allowlists, and posture evaluation
         - plugins/gate/ci.ts
+        # The verbs that apply those decisions: a hold nobody calls holds nothing
+        - plugins/gate/check.ts
+        - plugins/gate/gate.ts
+        - plugins/gate/ci-verb.ts
         # Surface lock state, change budget counting, and unlocked announcements
         - plugins/gate/ledger.ts
         # Kill switch write path and human-grant check
@@ -49,6 +59,15 @@ rules:
         - packages/gates-contract/src/monotone.ts
         - packages/gates-contract/src/routing.ts
         - packages/gates-contract/src/ratchet.ts
+        # The one place a mandate handle is unwrapped and sent, with the receipt or policy it signs
+        - packages/gates-contract/src/client.ts
+        # Mandate handles, and the passkey approval a policy push waits for
+        - plugins/mandate/**
+        - plugins/doctrine/approval.ts
+        # What a change is judged by: this policy, the surface registry, the class lists
+        - gates.yaml
+        - .claude/surfaces.yml
+        - docs/dev/surfaces/**
     require:
       - receipt: audit-surfaces
         allow_skipped: false

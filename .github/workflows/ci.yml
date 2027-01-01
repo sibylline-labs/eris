@@ -30,8 +30,8 @@ env:
   SHELLCHECK_SHA256: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 # shellcheck-v0.11.0.linux.x86_64.tar.xz
   ASTGREP_VERSION: 0.39.9
   ASTGREP_SHA256: ef0f01cd410bf4dafaa2877d592bc5ee0c0978f9a0854a4633ed6082a48963c6 # app-x86_64-unknown-linux-gnu.zip
-  GATES_ACTION_SHA: 0c2e34ecf4900f0005bcc3454a0a553a6aee8689 # sibylline-labs/gates-action v2.1.1
-  GATES_ACTION_SHA256: 79450a46b9db9c62a957f674dc7500916df501313b52ea77080288ddf68e8fb9 # dist/gates.mjs
+  GATES_ACTION_SHA: bbee0f911a7be88543e088136f7ff1321667dea6 # sibylline-labs/gates-action v2.2.0
+  GATES_ACTION_SHA256: 6cb2224d87e0893c59ea54f6cf87a720a1b277b2128fcf8d6443c5e532ffc7ad # dist/gates.mjs
 
 defaults:
   run:
@@ -133,7 +133,7 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - uses: sibylline-labs/gates-action@0c2e34ecf4900f0005bcc3454a0a553a6aee8689 # v2.1.1
+      - uses: sibylline-labs/gates-action@bbee0f911a7be88543e088136f7ff1321667dea6 # v2.2.0
         id: gates
         with:
           policy: gates.yaml
