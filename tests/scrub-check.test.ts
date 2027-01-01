@@ -181,6 +181,9 @@ describe("the history scan after an action pin moves", () => {
       const pin = (sha: string) => writeFileSync(join(dir, ".github/workflows/ci.yml"), `env:\n  TOOL_SHA: ${sha}\nsteps:\n  - uses: acme/tool@${sha} # v1\n`);
       mkdirSync(join(dir, ".github/workflows"), { recursive: true });
       git("init", "-q");
+      // A reader's own log settings must not hide the first commit's pin.
+      git("config", "log.showRoot", "false");
+      git("config", "log.diffMerges", "off");
       pin(KNOWN_SHA);
       git("add", "-A");
       git("commit", "-q", "-m", "pin");

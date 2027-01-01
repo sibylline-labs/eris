@@ -343,9 +343,9 @@ function* readObjects(shas: readonly string[]): Generator<{ type: string; bytes:
   }
 }
 
-/** Every blob a workflow path has held, read from each commit's own diff: `rev-list --objects` names a blob by one path only, which may be a copy's. */
+/** Every blob a workflow path has held, read from each commit's own diff: `rev-list --objects` names a blob by one path only, which may be a copy's. The flags that a user's `log.*` config could turn off are spelled out. */
 function workflowBlobs(): string[] {
-  const raw = git("log", "--full-history", "-m", "--raw", "--no-abbrev", "--no-renames", "--format=", "HEAD", "--", WORKFLOWS);
+  const raw = git("log", "--full-history", "--root", "--diff-merges=separate", "--raw", "--no-abbrev", "--no-renames", "--format=", "HEAD", "--", WORKFLOWS);
   return [...new Set([...raw.matchAll(/^:\d{6} 100\d{3} [0-9a-f]+ ([0-9a-f]+) /gm)].map((m) => m[1]!))];
 }
 
