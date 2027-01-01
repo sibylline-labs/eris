@@ -2279,11 +2279,14 @@ edit of the base that [it does not survive](GATE.md#merges-of-the-base), on a co
 its ancestor, or over a file artifact), `wrong-action` (no `door: merge` evidence line),
 `prose-grant-retired` (un-stamped prose created at or after `prose_cutover_at`),
 `mandate-scope-mismatch` (a v3 stamp whose scope does not match `door:signoff` for the action and
-issue), or no human grant. When `adversarial-review` has no receipt bound to the head on a one-way merge, stdout prints a
-`@dispatch` row with the loop launch command. A human signs off at the PR head (the note or plan must
-be committed and pushed on the PR branch) with `eris gate record door-signoff --issue <KEY> --verdict
-PASS --artifact <committed-note-on-pr-branch> --evidence "door: merge" --authorized "<name> asked:
-<request>"`, or close each reason and re-run the job ([GATE.md](GATE.md#ci)). Exit 3.
+issue), or no human grant. When a merge falls back to `one-way` because `define-future` is stale or
+failing, or because `user-impact` is stale or unclassified, the error explains the fallback and emits a
+remediation command to re-record that receipt if the change is two-way. When `adversarial-review` has
+no receipt bound to the head on a one-way merge, stdout prints a `@dispatch` row with the loop launch
+command. The `fix:` lines name the exact human `door-signoff` command for the issue (at the PR head,
+over a note or plan committed and pushed on the PR branch, using `--mandate <handle>` when mandates are
+required or `--authorized "<name> asked: <request>"` before cutover), any two-way door fallback
+remediation, and only the close steps that apply to the failing reasons ([GATE.md](GATE.md#ci)). Exit 3.
 
 ### gate-unlock-unresolved
 
