@@ -3,9 +3,9 @@
  * handed to the engines (surface-lock.ts, surface-digest.ts) over the gates client. One thrown
  * `GateFailure` is caught once here and written as its slugged block, as `eris gate` does.
  *
- *   surface lock <name> --reason <why> --authorized <grant>   stdout: the receipt's comment id, or '-' (already locked)
- *   surface unlock <name> --authorized <grant> [--reason]     the same, lifting the lock
- *   surface digest [--since 24h]                              one row per surface, then one '@digest' line
+ *   surface lock <name> --reason <why> --authorized <grant>                 stdout: the receipt's comment id, or '-' (already locked)
+ *   surface unlock <name> (--authorized <grant> | --mandate <handle>) ...   the same, lifting the lock
+ *   surface digest [--since 24h]                                            one row per surface, then one '@digest' line
  */
 
 import { readFileSync } from "node:fs";
@@ -14,11 +14,12 @@ import type { ContractFailure } from "eris/gates-contract";
 import { CliExit, groupArgs, readArgs, renderFailureBlock, type VerbContext, type VerbHandler } from "../../src/cli/plugin";
 import { CHECK_RATE_LIMIT_DELAYS_MS, CHECK_RATE_LIMIT_MAX_WAIT_MS, type GateDeps, linkNote, resolveActorWith, verbFor, writeRun } from "./gate";
 import { GateFailure, precondition, usage } from "./failure";
+import { resolveMandateSurfaceUnlock } from "./mandate";
 import { refuseSecretFlags } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 import plugin, { type GateDefaults } from "./index";
 import { surfaceDigest } from "./surface-digest";
-import { setLock } from "./surface-lock";
+import { setLock, surfaceLedger } from "./surface-lock";
 import { ttlMs } from "./unlock";
 
 const ROWS = plugin.rows;
@@ -36,14 +37,16 @@ Commands:
                  Stop <name> from unlocking any one-way action: the next
                  'eris gate ci' unlock leg reads human (a human door-signoff
                  still passes). Immediate, no PR
-  unlock <name> --authorized <grant> [--reason <why>]
+  unlock <name> (--authorized <grant> | --mandate <handle>) [--reason <why>]
                  Lift the lock; the surface's normal bar applies again
   digest [--since <n>h|<n>d]
                  One row per registry surface, then one '@digest' line for the
                  TPM pulse
 
-A lock and its lift are human writes: --authorized 'Dan asked: <request>'; a
-doctrine: grant is refused (surface-lock-unauthorized). The lock is a
+A lock is a human write: --authorized 'Dan asked: <request>'; a doctrine: grant
+is refused (surface-lock-unauthorized). Lifting a lock accepts a direct-root
+passkey mandate (--mandate <handle>, presented from a session:<id> actor) or,
+before the org's prose cutover, a human --authorized grant. The lock is a
 surface-lock receipt on the surface's ledger issue ('ledger:' in the registry);
 a surface with no ledger already stays human-signed. Receipts are written
 through the gateway's gate-receipt routes, signed in with 'eris login'.
@@ -68,10 +71,16 @@ stdout: the receipt's comment id, or '-' when the surface is already locked.
 const UNLOCK_USAGE = `Usage: ${line("surface unlock")}
 
 Lift a surface lock; the surface's normal bar applies again. Records a surface-lock
-AMENDED on the surface's ledger issue. Immediate, no PR.
+AMENDED on the surface's ledger issue (or gate-receipt@v3 when stamped with --mandate).
+Immediate, no PR.
 
   <name>         A surface in the registry that has a ledger
-  --authorized   A human grant: 'Dan asked: <request>'; a doctrine: grant is refused
+  --mandate      A direct-root passkey mandate handle (mnd_<org>_<secret>) covering
+                 surface:unlock for this surface and ledger, presented from a
+                 session:<id> actor; the gateway spends one use and stamps
+                 gate-receipt@v3 (ERIS_MANDATE is not read)
+  --authorized   A human grant: 'Dan asked: <request>'; a doctrine: grant is refused.
+                 Beside --mandate, recorded as context; the stamp authorizes
   --reason       Why (default: lifted by operator)
   --registry     The surfaces registry (default ${DEFAULT_REGISTRY})
   --actor        Who recorded it (default: as for 'gate record')
@@ -97,23 +106,49 @@ function refuse(ctx: VerbContext, what: string, path: Sub): never {
 
 async function runSet(to: "locked" | "open", args: string[], ctx: VerbContext, defaults: GateDefaults, deps: GateDeps): Promise<number> {
   const path: Sub = to === "locked" ? "surface lock" : "surface unlock";
-  const a = readArgs(ROWS, path, args, ctx, { help: to === "locked" ? LOCK_USAGE : UNLOCK_USAGE });
-  if (a === null) return 0;
-  const [name = ""] = a.pos;
-  const fl = a.flags;
-  const missing = [...(name === "" ? ["<name>"] : []), ...(to === "locked" && fl["--reason"] === undefined ? ["--reason"] : [])];
+  let pos: readonly string[];
+  let authorized: string | undefined;
+  let reasonFlag: string | undefined;
+  let registryFlag: string | undefined;
+  let actorFlag: string | undefined;
+  let unlockFlags: { readonly "--mandate"?: string | undefined; readonly "--authorized"?: string | undefined } | undefined;
+  if (to === "locked") {
+    const a = readArgs(ROWS, "surface lock", args, ctx, { help: LOCK_USAGE });
+    if (a === null) return 0;
+    pos = a.pos;
+    ({ "--authorized": authorized, "--reason": reasonFlag, "--registry": registryFlag, "--actor": actorFlag } = a.flags);
+  } else {
+    const a = readArgs(ROWS, "surface unlock", args, ctx, { help: UNLOCK_USAGE });
+    if (a === null) return 0;
+    pos = a.pos;
+    ({ "--authorized": authorized, "--reason": reasonFlag, "--registry": registryFlag, "--actor": actorFlag } = a.flags);
+    unlockFlags = a.flags;
+  }
+  const [name = ""] = pos;
+  const missing = [...(name === "" ? ["<name>"] : []), ...(to === "locked" && reasonFlag === undefined ? ["--reason"] : [])];
   if (missing.length > 0) refuse(ctx, `${path}: missing ${missing.join(", ")}`, path);
   // Before `setLock`, whose refusal of a grant that is not human quotes the grant.
-  refuseSecretFlags({ "--authorized": fl["--authorized"], "--reason": fl["--reason"] }, defaults.extraSecretRules);
+  refuseSecretFlags({ "--authorized": authorized, "--reason": reasonFlag }, defaults.extraSecretRules);
   const v = await verbFor(ctx, defaults, deps);
-  const who = await resolveActorWith(defaults, { flag: fl["--actor"], g: v.g, cwd: v.cwd });
+  const who = await resolveActorWith(defaults, { flag: actorFlag, g: v.g, cwd: v.cwd });
+  const registry = registryFlag ?? DEFAULT_REGISTRY;
+  const mandate =
+    unlockFlags !== undefined
+      ? resolveMandateSurfaceUnlock({
+          flags: unlockFlags,
+          surface: name,
+          actor: who.actor,
+          resolveLedger: () => surfaceLedger(v.cwd, registry, name).ledger,
+        })
+      : undefined;
   const link = defaults.receiptLink?.(ctx) ?? null;
   const r = await setLock(await writeRun(v), {
     name,
     to,
-    reason: fl["--reason"] ?? "lifted by operator",
-    authorized: fl["--authorized"],
-    registry: fl["--registry"] ?? DEFAULT_REGISTRY,
+    reason: reasonFlag ?? "lifted by operator",
+    authorized,
+    ...(mandate !== undefined ? { mandate } : {}),
+    registry,
     actor: who.actor,
     actorInfo: who.actorInfo,
     receiptLink: link,
@@ -124,7 +159,8 @@ async function runSet(to: "locked" | "open", args: string[], ctx: VerbContext, d
     return 0;
   }
   ctx.stdout.write(`${r.commentId}\n`);
-  ctx.stderr.write(`INFO ✓ ${to === "locked" ? "locked" : "unlocked"} ${name} (ledger ${r.ledger}${linkNote(link, r)})\n`);
+  const stampNote = r.mandateStamped === true ? `, mandate stamped, record ${r.recordSha256?.slice(0, 12)}` : "";
+  ctx.stderr.write(`INFO ✓ ${to === "locked" ? "locked" : "unlocked"} ${name} (ledger ${r.ledger}${stampNote}${linkNote(link, r)})\n`);
   return 0;
 }
 

@@ -385,10 +385,16 @@ const ROWS = {
     usage: "<name> --reason <why> --authorized <grant> [--registry <path>] [--actor <who>]",
   },
   "surface unlock": {
-    summary: "Lift a surface lock: a human write, recorded on the surface's ledger issue",
-    flags: [v("--reason", "Why the lock is lifted", "why"), v("--authorized", "The human grant behind lifting the lock", "grant"), f("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path"), v("--actor", "Who is recording the unlock; resolved from the session by default", "who")],
+    summary: "Lift a surface lock: a human or passkey-mandate write, recorded on the surface's ledger issue",
+    flags: [
+      v("--reason", "Why the lock is lifted", "why"),
+      v("--authorized", "The human grant behind lifting the lock (context only beside --mandate)", "grant"),
+      v("--mandate", "A direct-root passkey mandate handle covering surface:unlock on this surface and ledger", "handle"),
+      f("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path"),
+      v("--actor", "Who is recording the unlock; resolved from the session by default", "who"),
+    ],
     pos: ["name?"],
-    usage: "<name> --authorized <grant> [--reason <why>] [--registry <path>] [--actor <who>]",
+    usage: "<name> (--authorized <grant> | --mandate <handle>) [--reason <why>] [--registry <path>] [--actor <who>]",
   },
   "surface digest": {
     summary: "One row per registry surface of the unlocked one-way actions in a window, then one '@digest' line",

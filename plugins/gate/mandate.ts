@@ -1,6 +1,6 @@
 /**
- * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --mandate`, and
- * `ERIS_MANDATE`.
+ * mandate.ts — local validation for `eris gate skip --mandate`, `eris gate record --mandate`,
+ * `eris surface unlock --mandate`, and `ERIS_MANDATE`.
  *
  * Invariants:
  *  - This module never spends a mandate use and never calls a mandate service. The gates store
@@ -10,8 +10,9 @@
  *    `mandate-handle-single-reader`).
  *  - It validates only what is known locally: handle shape (`mnd_<26-ULID>_<43-b64url>`),
  *    presenting session (`session:<id>`), and the act's canonical scope: `gate:skip`,
- *    `review:endorse`, `door:signoff` or `gate:lower_impact`. The store reads the same act from the
- *    receipt, so a record that names no single act is refused before anything is sent.
+ *    `review:endorse`, `door:signoff`, `gate:lower_impact` or `surface:unlock`. The store reads
+ *    the same act from the receipt, so a record that names no single act is refused before
+ *    anything is sent.
  *  - The validated `MandateHandle` is immediately wrapped in `effect/Redacted` and unwrapped only in
  *    `packages/gates-contract/src/client.ts` (enforced by `mandate-handle-confined`). No refusal
  *    ever echoes the handle (enforced by `mandate-handle-unprinted`).
@@ -42,6 +43,8 @@ import {
   REMEDIATE_GATE,
   REVIEW_ENDORSE_VERB,
   reviewReceiptBindingFailure,
+  SURFACE_UNLOCK_VERB,
+  surfaceUnlockScope,
 } from "eris/gates-contract";
 import { readEnv } from "../../src/cli/plugin";
 import { precondition } from "./failure";
@@ -51,6 +54,8 @@ import { SURFACE_WIDEN } from "./unlock";
 export const MANDATE_VERB = GATE_SKIP_VERB;
 /** The authority verb `eris gate record --review-report --mandate` presents. */
 export const MANDATE_RECORD_VERB = REVIEW_ENDORSE_VERB;
+/** The authority verb `eris surface unlock --mandate` presents. */
+export const MANDATE_SURFACE_UNLOCK_VERB = SURFACE_UNLOCK_VERB;
 /** The env var a session hands its handle in when it passes no `--mandate` (and no `--authorized`). */
 export const MANDATE_ENV = "ERIS_MANDATE";
 
@@ -130,6 +135,8 @@ export function resolveMandateSkip(input: MandateSkipInput): Redacted.Redacted<M
 
 /** A human acceptance a passing record makes, and the verb a mandate covers it with. */
 export type AcceptanceVerb = typeof DOOR_SIGNOFF_VERB | typeof GATE_LOWER_IMPACT_VERB;
+/** Every non-skip, non-`review:endorse` mandate verb a receipt write can stamp. */
+export type ReceiptMandateVerb = AcceptanceVerb | typeof SURFACE_UNLOCK_VERB;
 
 /** Gates whose passing receipt signs the door of their own name. */
 const SELF_NAMED_DOORS: ReadonlySet<string> = new Set([BLEED_REDUCING, REMEDIATE_GATE, SURFACE_WIDEN]);
@@ -328,4 +335,45 @@ export function resolveMandateRecord(input: MandateRecordInput): MandateRecordRe
     findingId: extracted.findingId,
     scope: extracted.scope,
   };
+}
+
+export interface MandateSurfaceUnlockInput {
+  readonly flags: { readonly "--mandate"?: string | undefined; readonly "--authorized"?: string | undefined };
+  readonly surface: string;
+  readonly actor: string;
+  /** Lazily resolves the surface's ledger from the registry, only when `--mandate` is presented. */
+  readonly resolveLedger: () => string;
+}
+
+/** Locally verify the presenting session and canonical `surface:unlock` scope for `(surface, ledger)`. */
+export function assertMandateSurfaceUnlockTarget(actor: string, surface: string, ledger: string): void {
+  requireSessionActor(actor, "unlock");
+  if (surfaceUnlockScope(surface, ledger) === null) {
+    precondition(
+      "mandate-act-unsupported",
+      "the surface and ledger do not form a surface:unlock mandate scope",
+      "Name a kebab-case surface in the registry whose ledger is a valid issue key (for example ABC-123).",
+    );
+  }
+}
+
+/**
+ * Resolve and locally validate an explicit `--mandate` handle for `eris surface unlock`, returning
+ * a redacted `MandateHandle` when mandate mode applies or `undefined` otherwise.
+ *
+ * Precedence:
+ *  - Explicit `--mandate` always enters mandate mode (validating handle shape and session actor
+ *    before reading the registry or making any request; `--authorized` beside it is context only).
+ *  - Ambient `ERIS_MANDATE` is never read: `surface:unlock` requires a direct human passkey root,
+ *    never a session's delegated child mandate.
+ */
+export function resolveMandateSurfaceUnlock(input: MandateSurfaceUnlockInput): Redacted.Redacted<MandateHandle> | undefined {
+  const flag = input.flags["--mandate"];
+  if (flag === undefined) return undefined;
+
+  const parsed = parseValidatedHandle(flag);
+  requireSessionActor(input.actor, "unlock");
+  const ledger = input.resolveLedger();
+  assertMandateSurfaceUnlockTarget(input.actor, input.surface, ledger);
+  return Redacted.make(parsed);
 }

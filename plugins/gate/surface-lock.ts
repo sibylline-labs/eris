@@ -3,16 +3,29 @@
  * `surface-lock` receipt on the surface's ledger issue (`ledger:` in the registry), recorded through the
  * gates client like any gate receipt, and `lockState` (ledger.ts) reads the latest one fail-closed.
  *
- * Locking and lifting are both control writes, so both need a human `--authorized` grant: a `doctrine:`
- * grant, or none, is refused before anything is read or sent.
+ * Locking is a human write (`--authorized`). Lifting a lock accepts a direct-root passkey mandate
+ * (`--mandate <handle>`, stamped by the gateway as a v3 `surface:unlock` receipt) or, before the org's
+ * prose cutover and when Mandate is inactive, a human `--authorized` grant: a `doctrine:` grant, or
+ * neither, is refused before anything is read or sent.
  */
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type GateActor, isAtOrAfterCutover, isBlankGrant, isHumanGrant, listReceipts, retryRateLimited } from "eris/gates-contract";
+import type * as Redacted from "effect/Redacted";
+import {
+  type GateActor,
+  isAtOrAfterCutover,
+  isBlankGrant,
+  isHumanGrant,
+  listReceipts,
+  type MandateHandle,
+  retryRateLimited,
+  SURFACE_UNLOCK_VERB,
+} from "eris/gates-contract";
 import { precondition, unwrap, usage } from "./failure";
 import type { ReceiptLink } from "./index";
 import { assertOpenLedgerIntegrity, lockState, SURFACE_LOCK_GATE } from "./ledger";
+import { assertMandateSurfaceUnlockTarget } from "./mandate";
 import { recordGate, refuseSecretFlags, type WriteRun } from "./record";
 import { issuesText, validateSurfacesYaml } from "./registry";
 
@@ -39,7 +52,9 @@ export interface SetLockInput {
   readonly name: string;
   readonly to: "locked" | "open";
   readonly reason: string;
-  readonly authorized: string | undefined;
+  readonly authorized?: string | undefined;
+  /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it is context only. */
+  readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
   readonly registry: string;
   readonly actor: string;
   readonly actorInfo?: GateActor | undefined;
@@ -53,24 +68,47 @@ export type SetLock =
       readonly ledger: string;
       readonly commentId: string;
       readonly recordSha256?: string | undefined;
+      /** True when the lift was sent with a mandate handle and stamped by the store as v3. */
+      readonly mandateStamped?: true | undefined;
       readonly linkUrl?: string | undefined;
       readonly linkMismatch?: true | undefined;
     };
 
 /** Locks or lifts one surface. A surface already in the target state records nothing (`noop`). */
 export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLock> {
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason });
-  const grant = input.authorized?.trim() ?? "";
-  if (!isHumanGrant(grant)) {
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason }, run.extraSecretRules);
+  const hasMandate = input.mandate !== undefined;
+  if (input.to === "locked" && hasMandate) {
     return precondition(
-      "surface-lock-unauthorized",
-      `surface ${input.to === "locked" ? "lock" : "unlock"} ${input.name}: ${isBlankGrant(grant) ? "no --authorized grant" : `--authorized ${grant} is not a human grant`}`,
-      "A lock and its lift are human writes: --authorized 'Dan asked: <request>'. A doctrine: grant never signs.",
+      "mandate-act-unsupported",
+      "surface lock does not accept a mandate: only surface unlock carries a surface:unlock mandate",
+      "Lock with a human --authorized grant ('Dan asked: <request>'), without --mandate.",
     );
+  }
+  let grant: string | undefined;
+  if (hasMandate) {
+    if (input.authorized !== undefined) {
+      const trimmed = input.authorized.trim();
+      if (isBlankGrant(trimmed)) return usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or omit --authorized beside --mandate.");
+      grant = trimmed;
+    }
+  } else {
+    const trimmed = input.authorized?.trim() ?? "";
+    if (!isHumanGrant(trimmed)) {
+      return precondition(
+        "surface-lock-unauthorized",
+        `surface ${input.to === "locked" ? "lock" : "unlock"} ${input.name}: ${isBlankGrant(trimmed) ? "no --authorized grant" : `--authorized ${trimmed} is not a human grant`}`,
+        input.to === "open"
+          ? "Lift a lock with a direct-root passkey mandate (--mandate <handle>) or, before the org's prose cutover, a human grant (--authorized 'Dan asked: <request>'). A doctrine: grant never signs."
+          : "A lock and its lift are human writes: --authorized 'Dan asked: <request>'. A doctrine: grant never signs.",
+      );
+    }
+    grant = trimmed;
   }
   const reason = input.reason.trim();
   if (reason === "") return usage("--reason is blank", "Say why, in words the next reader can check.");
   const { file, ledger } = surfaceLedger(run.cwd, input.registry, input.name);
+  if (hasMandate) assertMandateSurfaceUnlockTarget(input.actor, input.name, ledger);
   const listing = unwrap(await retryRateLimited(() => listReceipts(run.ep, ledger), run.retry));
   const state = lockState(ledger, listing.receipts, {
     surface: input.name,
@@ -83,7 +121,7 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
     assertOpenLedgerIntegrity(ledger, input.name, listing, "open");
   }
   if (state.locked === (input.to === "locked")) return { kind: "noop", ledger };
-  if (input.to === "open") {
+  if (input.to === "open" && !hasMandate) {
     const serverTimeMissing = listing.proseCutoverAt !== undefined && (listing.serverTime === undefined || listing.serverTime === "");
     const serverPastCutover =
       (listing.serverTime !== undefined && listing.serverTime !== "" && isAtOrAfterCutover(listing.serverTime, listing.proseCutoverAt)) ||
@@ -100,7 +138,7 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
       return precondition(
         "surface-lock-unauthorized",
         why,
-        "Present a direct-root v3 surface:unlock mandate stamp on the ledger issue once server stamping is enabled for this org.",
+        `Re-run with a direct-root passkey mandate covering surface:unlock: eris surface unlock ${input.name} --mandate <handle>.`,
       );
     }
   }
@@ -109,10 +147,11 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
     issue: ledger,
     verdict: input.to === "locked" ? "PASS" : "AMENDED",
     artifact: file,
-    authorized: grant,
+    ...(grant !== undefined ? { authorized: grant } : {}),
     evidence: [{ kind: "text", content: `${input.to === "locked" ? "locked" : "lifted"} ${input.name}: ${reason}` }],
     actor: input.actor,
     actorInfo: input.actorInfo,
+    ...(input.mandate !== undefined ? { mandate: input.mandate, mandateVerb: SURFACE_UNLOCK_VERB } : {}),
     ...(input.receiptLink !== undefined ? { receiptLink: input.receiptLink } : {}),
   });
   return {
@@ -120,6 +159,7 @@ export async function setLock(run: WriteRun, input: SetLockInput): Promise<SetLo
     ledger,
     commentId: recorded.commentId,
     ...(recorded.recordSha256 !== undefined ? { recordSha256: recorded.recordSha256 } : {}),
+    ...(recorded.mandateStamped !== undefined ? { mandateStamped: recorded.mandateStamped } : {}),
     ...(recorded.linkUrl !== undefined ? { linkUrl: recorded.linkUrl } : {}),
     ...(recorded.linkMismatch !== undefined ? { linkMismatch: recorded.linkMismatch } : {}),
   };

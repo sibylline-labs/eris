@@ -3,9 +3,9 @@
  * handed to the engines (surface-lock.ts, surface-digest.ts) over the gates client. One thrown
  * `GateFailure` is caught once here and written as its slugged block, as `eris gate` does.
  *
- *   surface lock <name> --reason <why> --authorized <grant>   stdout: the receipt's comment id, or '-' (already locked)
- *   surface unlock <name> --authorized <grant> [--reason]     the same, lifting the lock
- *   surface digest [--since 24h]                              one row per surface, then one '@digest' line
+ *   surface lock <name> --reason <why> --authorized <grant>                 stdout: the receipt's comment id, or '-' (already locked)
+ *   surface unlock <name> (--authorized <grant> | --mandate <handle>) ...   the same, lifting the lock
+ *   surface digest [--since 24h]                                            one row per surface, then one '@digest' line
  */
 import { type VerbHandler } from "../../src/cli/plugin";
 import { type GateDeps } from "./gate";

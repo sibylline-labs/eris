@@ -1521,7 +1521,7 @@ declare const DEFAULT_ROWS: {
         readonly usage: "<name> --reason <why> --authorized <grant> [--registry <path>] [--actor <who>]";
     };
     readonly "surface unlock": {
-        readonly summary: "Lift a surface lock: a human write, recorded on the surface's ledger issue";
+        readonly summary: "Lift a surface lock: a human or passkey-mandate write, recorded on the surface's ledger issue";
         readonly flags: readonly [{
             readonly valueName: string;
             readonly name: "--reason";
@@ -1540,6 +1540,16 @@ declare const DEFAULT_ROWS: {
         } | {
             readonly valueName?: undefined;
             readonly name: "--authorized";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mandate";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mandate";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -1566,7 +1576,7 @@ declare const DEFAULT_ROWS: {
             readonly summary: string;
         }];
         readonly pos: readonly ["name?"];
-        readonly usage: "<name> --authorized <grant> [--reason <why>] [--registry <path>] [--actor <who>]";
+        readonly usage: "<name> (--authorized <grant> | --mandate <handle>) [--reason <why>] [--registry <path>] [--actor <who>]";
     };
     readonly "surface digest": {
         readonly summary: "One row per registry surface of the unlocked one-way actions in a window, then one '@digest' line";
@@ -2418,7 +2428,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
         readonly usage: "<name> --reason <why> --authorized <grant> [--registry <path>] [--actor <who>]";
     };
     readonly "surface unlock": {
-        readonly summary: "Lift a surface lock: a human write, recorded on the surface's ledger issue";
+        readonly summary: "Lift a surface lock: a human or passkey-mandate write, recorded on the surface's ledger issue";
         readonly flags: readonly [{
             readonly valueName: string;
             readonly name: "--reason";
@@ -2437,6 +2447,16 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
         } | {
             readonly valueName?: undefined;
             readonly name: "--authorized";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mandate";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mandate";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -2463,7 +2483,7 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly summary: string;
         }];
         readonly pos: readonly ["name?"];
-        readonly usage: "<name> --authorized <grant> [--reason <why>] [--registry <path>] [--actor <who>]";
+        readonly usage: "<name> (--authorized <grant> | --mandate <handle>) [--reason <why>] [--registry <path>] [--actor <who>]";
     };
     readonly "surface digest": {
         readonly summary: "One row per registry surface of the unlocked one-way actions in a window, then one '@digest' line";
@@ -3297,7 +3317,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly usage: "<name> --reason <why> --authorized <grant> [--registry <path>] [--actor <who>]";
     };
     readonly "surface unlock": {
-        readonly summary: "Lift a surface lock: a human write, recorded on the surface's ledger issue";
+        readonly summary: "Lift a surface lock: a human or passkey-mandate write, recorded on the surface's ledger issue";
         readonly flags: readonly [{
             readonly valueName: string;
             readonly name: "--reason";
@@ -3316,6 +3336,16 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         } | {
             readonly valueName?: undefined;
             readonly name: "--authorized";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName: string;
+            readonly name: "--mandate";
+            readonly takesValue: true;
+            readonly summary: string;
+        } | {
+            readonly valueName?: undefined;
+            readonly name: "--mandate";
             readonly takesValue: true;
             readonly summary: string;
         }, {
@@ -3342,7 +3372,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }];
         readonly pos: readonly ["name?"];
-        readonly usage: "<name> --authorized <grant> [--reason <why>] [--registry <path>] [--actor <who>]";
+        readonly usage: "<name> (--authorized <grant> | --mandate <handle>) [--reason <why>] [--registry <path>] [--actor <who>]";
     };
     readonly "surface digest": {
         readonly summary: "One row per registry surface of the unlocked one-way actions in a window, then one '@digest' line";

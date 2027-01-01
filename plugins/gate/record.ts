@@ -104,7 +104,7 @@ import { assertValidListing, precondition, stop, unwrap, usage } from "./failure
 import { type Git, repoRoot } from "./git";
 import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
-import type { AcceptanceVerb } from "./mandate";
+import type { ReceiptMandateVerb } from "./mandate";
 import { evidenceLines, shapeGap } from "./shape";
 import { refuseMegaSlice, SCOPE_GATE } from "./slice";
 import { SURFACE_WIDEN } from "./unlock";
@@ -485,8 +485,8 @@ export interface RecordInput {
   readonly commentId?: string | undefined;
   /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
-  /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
-  readonly mandateVerb?: AcceptanceVerb | undefined;
+  /** The acceptance or surface unlock `mandate` covers, when it is not a skip or a `review:endorse`. */
+  readonly mandateVerb?: ReceiptMandateVerb | undefined;
   /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
   readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
   /** Optional permalink noted on stderr and checked against the store's record hash. */
@@ -806,7 +806,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 }
 
 /** A mandate receipt the store kept as an unstamped v2: the mandate granted nothing. */
-function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: AcceptanceVerb): never {
+function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: ReceiptMandateVerb): never {
   if (verdict === "SKIPPED") {
     const judged = proseGrant
       ? "'eris gate check' judges it by its --authorized grant alone"

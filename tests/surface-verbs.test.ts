@@ -9,7 +9,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { GATE_RECEIPT_SCHEMA_V3, gatesEndpoint, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
+import * as Redacted from "effect/Redacted";
+import { GATE_RECEIPT_SCHEMA_V3, gatesEndpoint, parseMandateHandle, sha256Hex, surfaceUnlockScope } from "eris/gates-contract";
 import { GateFailure } from "../plugins/gate/failure";
 import { type GateDeps } from "../plugins/gate/gate";
 import { liveGit } from "../plugins/gate/git";
@@ -23,8 +24,17 @@ setDefaultTimeout(60_000);
 
 const REPO = resolve(import.meta.dir, "..");
 const ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D6";
+const OTHER_ORG = "01HZX3K5Q8W2N4R6T8V0Y2B4D7";
 const LOGIN = ["sib", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+const HANDLE_ROOT = ["mnd", ORG, "R0oT1234567890AbCdEfGhIjKlMnOpQrStUvWxYz-_A"].join("_");
+const HANDLE_CHILD = ["mnd", ORG, "Ch1Ld234567890AbCdEfGhIjKlMnOpQrStUvWxYz-_B"].join("_");
+const HANDLE_WRONG_SURFACE = ["mnd", ORG, "Wr0Ng234567890AbCdEfGhIjKlMnOpQrStUvWxYz-_C"].join("_");
+const HANDLE_UNKNOWN = ["mnd", ORG, "A".repeat(43)].join("_");
+const HANDLE_OTHER_ORG = ["mnd", OTHER_ORG, "B".repeat(43)].join("_");
+const SESSION = "session:ses_surface_a";
+const OTHER_SESSION = "session:ses_surface_b";
 const LEDGER = "ABC-9";
+const UNLOCK_SCOPE = surfaceUnlockScope("auth", LEDGER)!;
 const HUMAN = "Dan asked: pull the plug";
 const REGISTRY = `surfaces:
   auth:
@@ -39,7 +49,19 @@ interface StoredRow {
   comment_id: string;
   created_at: string;
   marker_version: "v2";
-  payload: unknown;
+  payload: Record<string, unknown>;
+  record_sha256?: string;
+}
+
+interface MandateEntry {
+  readonly id: string;
+  readonly rootId: string;
+  readonly org: string;
+  readonly session: string;
+  readonly scopes: readonly string[];
+  maxUses: number;
+  usesSpent: number;
+  revoked: boolean;
 }
 
 let sandbox: string;
@@ -47,15 +69,42 @@ let home: string;
 let work: string;
 let server: ReturnType<typeof Bun.serve>;
 let store: Record<string, StoredRow[]>;
-let posts: { comment_id: string; issue: string; receipt: Record<string, unknown> }[];
+let posts: { comment_id: string; issue: string; receipt: Record<string, unknown>; prose?: string; mandate_handle?: string }[];
+let mandates: Map<string, MandateEntry>;
+let uses: Array<{ readonly session: string; readonly scope: string }>;
 let clock: number;
 let requests: number;
 let proseCutoverAt: string | undefined;
 let mandateActive: boolean | undefined;
 let responseDate: string | undefined;
 let invalidCount = 0;
+let ignoreMandateHandle = false;
+let omitRecordSha = false;
+let mandateUnavailable = false;
+let rateLimitRemaining = 0;
+
+const problem = (status: number, code: string) =>
+  Response.json({ type: "about:blank", status, code }, { status, headers: { "content-type": "application/problem+json" } });
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
+
+function resolveSurfaceUnlockScope(body: { issue: string; receipt: Record<string, unknown> }): string | null {
+  if (body.receipt.gate !== "surface-lock" || body.receipt.verdict !== "AMENDED") return null;
+  const evidence = Array.isArray(body.receipt.evidence) ? body.receipt.evidence : [];
+  const surfaces = [
+    ...new Set(
+      evidence.flatMap((e) => {
+        if (typeof e !== "object" || e === null || (e as { kind?: unknown }).kind !== "text") return [];
+        const content = (e as { content?: unknown }).content;
+        if (typeof content !== "string") return [];
+        const m = /^lifted ([a-z0-9]+(?:-[a-z0-9]+)*): /.exec(content);
+        return m !== null ? [m[1]!] : [];
+      }),
+    ),
+  ];
+  if (surfaces.length !== 1) return null;
+  return surfaceUnlockScope(surfaces[0]!, body.issue);
+}
 
 beforeAll(() => {
   mkdirSync(join(REPO, ".scratch"), { recursive: true });
@@ -68,7 +117,7 @@ beforeAll(() => {
       requests++;
       if (req.method === "GET" && url.pathname === "/v1/gates/receipts") {
         const issue = url.searchParams.get("issue") ?? "";
-        const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: null, author: { kind: "app", name: null } }));
+        const receipts = (store[issue] ?? []).map((r) => ({ ...r, source: "olympus", record_sha256: r.record_sha256 ?? null, author: { kind: "app", name: null } }));
         return Response.json(
           {
             issue,
@@ -82,16 +131,79 @@ beforeAll(() => {
         );
       }
       if (req.method === "POST" && url.pathname === "/v1/gates/receipts") {
-        const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: { gate: string } };
+        const body = JSON.parse(await req.text()) as { comment_id: string; issue: string; receipt: Record<string, unknown>; prose?: string; mandate_handle?: string };
         posts.push(body);
-        const row = { comment_id: body.comment_id, created_at: at(), marker_version: "v2" as const, payload: body.receipt };
+        if (rateLimitRemaining > 0) {
+          rateLimitRemaining--;
+          return problem(429, "rate_limited");
+        }
+        const existing = (store[body.issue] ?? []).find((r) => r.comment_id === body.comment_id);
+        if (existing !== undefined) {
+          return Response.json(
+            {
+              comment_id: existing.comment_id,
+              issue: body.issue,
+              gate: String(body.receipt.gate),
+              created_at: existing.created_at,
+              ...(omitRecordSha ? {} : { record_sha256: existing.record_sha256 }),
+              contract_version: "gates-contract/v1",
+            },
+            { status: 201 },
+          );
+        }
+        let payload: Record<string, unknown> = body.receipt;
+        if (body.mandate_handle !== undefined && !ignoreMandateHandle) {
+          if (mandateUnavailable) return problem(503, "mandate_unavailable");
+          if (body.receipt.mandate !== undefined) return problem(422, "mandate_client_supplied");
+          if (/(?:mnd|mct)_[0-9A-HJKMNP-TV-Z]{26}_[A-Za-z0-9_-]{43}/.test(JSON.stringify(body.receipt) + (body.prose ?? ""))) {
+            return problem(422, "handle_in_receipt");
+          }
+          const entry = mandates.get(body.mandate_handle);
+          if (entry === undefined) {
+            const handleOrg = body.mandate_handle.split("_")[1];
+            if (handleOrg !== undefined && handleOrg !== ORG) return problem(401, "org_mismatch");
+            return problem(404, "unknown_mandate");
+          }
+          if (entry.org !== ORG) return problem(401, "org_mismatch");
+          if (entry.revoked) return problem(401, "revoked");
+          const actor = String(body.receipt.actor ?? "");
+          if (!actor.startsWith("session:")) return problem(422, "mandate_session_required");
+          if (actor !== entry.session) return problem(403, "mandate_out_of_path");
+          const scope = resolveSurfaceUnlockScope(body);
+          if (scope === null) return problem(422, "mandate_act_unsupported");
+          if (!entry.scopes.includes(scope) || entry.id !== entry.rootId) return problem(403, "not_covered");
+          if (entry.usesSpent >= entry.maxUses) return problem(403, "exhausted");
+          entry.usesSpent++;
+          uses.push({ session: actor, scope });
+          payload = {
+            ...body.receipt,
+            schema: GATE_RECEIPT_SCHEMA_V3,
+            mandate: {
+              id: entry.id,
+              use_id: `01JZ8K3M4N5P6Q7R8S9T0V1W${String(entry.usesSpent).padStart(2, "0")}`,
+              root_id: entry.rootId,
+              scope,
+              chain_digest: "A".repeat(43),
+              attestation: "aa.bb.cc",
+            },
+          };
+        }
+        const sha = sha256Hex(JSON.stringify(payload));
+        const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2" as const, payload, record_sha256: sha };
         (store[body.issue] ??= []).push(row);
         return Response.json(
-          { comment_id: body.comment_id, issue: body.issue, gate: body.receipt.gate, created_at: row.created_at, record_sha256: sha256Hex(JSON.stringify(body.receipt)), contract_version: "gates-contract/v1" },
+          {
+            comment_id: body.comment_id,
+            issue: body.issue,
+            gate: String(body.receipt.gate),
+            created_at: row.created_at,
+            ...(omitRecordSha ? {} : { record_sha256: sha }),
+            contract_version: "gates-contract/v1",
+          },
           { status: 201 },
         );
       }
-      return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
+      return problem(404, "not_found");
     },
   });
 });
@@ -110,12 +222,58 @@ beforeEach(() => {
   writeFileSync(join(work, ".claude", "surfaces.yml"), REGISTRY);
   store = {};
   posts = [];
+  mandates = new Map([
+    [
+      HANDLE_ROOT,
+      {
+        id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R",
+        rootId: "01JZ8K3M4N5P6Q7R8S9T0V1W3R",
+        org: ORG,
+        session: SESSION,
+        scopes: [UNLOCK_SCOPE],
+        maxUses: 2,
+        usesSpent: 0,
+        revoked: false,
+      },
+    ],
+    [
+      HANDLE_CHILD,
+      {
+        id: "01JZ8K3M4N5P6Q7R8S9T0V1W3C",
+        rootId: "01JZ8K3M4N5P6Q7R8S9T0V1W3R",
+        org: ORG,
+        session: SESSION,
+        scopes: [UNLOCK_SCOPE],
+        maxUses: 2,
+        usesSpent: 0,
+        revoked: false,
+      },
+    ],
+    [
+      HANDLE_WRONG_SURFACE,
+      {
+        id: "01JZ8K3M4N5P6Q7R8S9T0V1W4R",
+        rootId: "01JZ8K3M4N5P6Q7R8S9T0V1W4R",
+        org: ORG,
+        session: SESSION,
+        scopes: [surfaceUnlockScope("billing", LEDGER)!],
+        maxUses: 2,
+        usesSpent: 0,
+        revoked: false,
+      },
+    ],
+  ]);
+  uses = [];
   clock = 0;
   requests = 0;
   proseCutoverAt = undefined;
   mandateActive = undefined;
   responseDate = undefined;
   invalidCount = 0;
+  ignoreMandateHandle = false;
+  omitRecordSha = false;
+  mandateUnavailable = false;
+  rateLimitRemaining = 0;
 });
 
 interface Ran {
@@ -124,12 +282,17 @@ interface Ran {
   err: string;
 }
 
-async function surface(args: string[], deps: GateDeps = {}, defaults: GateDefaults = {}): Promise<Ran> {
+async function surface(
+  args: string[],
+  deps: GateDeps = {},
+  defaults: GateDefaults = {},
+  extraEnv: Record<string, string | undefined> = {},
+): Promise<Ran> {
   let out = "";
   let err = "";
   const ctx = {
     erisDir: REPO,
-    env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox },
+    env: { HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox, ...extraEnv },
     stdout: { write: (s: string) => ((out += s), true) },
     stderr: { write: (s: string) => ((err += s), true) },
     format: "text" as const,
@@ -538,5 +701,268 @@ describe("surface digest", () => {
     });
     expect(preCutoverOk.code).toBe(0);
     expect(posts.length).toBe(postsBeforeSkew + 1);
+  });
+});
+
+describe("surface unlock --mandate", () => {
+  const SESSION_ENV = { OPENCODE_SESSION_ID: "ses_surface_a" };
+  const OTHER_SESSION_ENV = { OPENCODE_SESSION_ID: "ses_surface_b" };
+  const everything = (runs: Ran[]) =>
+    [...runs.flatMap((r) => [r.out, r.err]), ...Object.values(store).flat().map((r) => JSON.stringify(r.payload))].join("\n");
+
+  // admits: integration: end-to-end surface unlock --mandate -> POST /v1/gates/receipts -> v3 surface:unlock stamp -> GET -> surface digest & noop flow under mandate_active and post-cutover; verifies single spend, open state, noop without spend, and zero handle leakage.
+  it("stamps gate-receipt@v3 on surface unlock --mandate under mandate_active and post-cutover, opens digest, noops without spending again, and never echoes the handle", async () => {
+    await lock();
+    mandateActive = true;
+    proseCutoverAt = "2026-11-17T09:00:00.000Z";
+
+    const lifted = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT, "--reason", "incident cleared"], {}, {}, SESSION_ENV);
+    expect(lifted.code).toBe(0);
+    const stored = store[LEDGER]!;
+    expect(stored).toHaveLength(2);
+    expect(lifted.out).toBe(`${stored[1]!.comment_id}\n`);
+    expect(lifted.err).toContain(`unlocked auth (ledger ${LEDGER}, mandate stamped, record ${stored[1]!.record_sha256!.slice(0, 12)})`);
+    expect(stored[1]!.payload).toMatchObject({
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      gate: "surface-lock",
+      issue: LEDGER,
+      verdict: "AMENDED",
+      actor: SESSION,
+      mandate: { id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R", root_id: "01JZ8K3M4N5P6Q7R8S9T0V1W3R", scope: UNLOCK_SCOPE },
+    });
+    expect(stored[1]!.payload.authorized).toBeUndefined();
+    expect(uses).toEqual([{ session: SESSION, scope: UNLOCK_SCOPE }]);
+
+    const digest = await surface(["digest"]);
+    expect(digest.code).toBe(0);
+    expect(digest.out).toContain("auth\tABC-9\t0\t0\t0\topen\n");
+
+    // Re-running unlock on an already-open surface must noop with zero POSTs and zero extra mandate spends.
+    const postsBeforeNoop = posts.length;
+    const noop = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect({ code: noop.code, out: noop.out, posts: posts.length - postsBeforeNoop, uses: uses.length }).toEqual({
+      code: 0,
+      out: "-\n",
+      posts: 0,
+      uses: 1,
+    });
+    expect(everything([lifted, digest, noop])).not.toContain(HANDLE_ROOT);
+  });
+
+  // admits: algorithmic: precedence between --mandate, --authorized, and ambient ERIS_MANDATE: ERIS_MANDATE is never read for surface unlock, while --authorized beside --mandate is non-authoritative context (and blank/secret --authorized still fails closed).
+  it("never reads ambient ERIS_MANDATE for surface unlock and treats --authorized beside --mandate as context only", async () => {
+    await lock();
+    const postsAfterLock = posts.length;
+
+    // 1. Ambient ERIS_MANDATE alone (no --mandate, no --authorized) must NOT enter mandate mode -> surface-lock-unauthorized, 0 spends.
+    const envOnly = await surface(["unlock", "auth"], {}, {}, { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
+    expect(envOnly.code).toBe(3);
+    expect(envOnly.err).toContain("slug: surface-lock-unauthorized");
+    expect(posts.length).toBe(postsAfterLock);
+    expect(uses).toHaveLength(0);
+
+    // 2. Ambient ERIS_MANDATE beside pre-cutover --authorized records a v2 prose lift with 0 spends.
+    const envWithProse = await surface(["unlock", "auth", "--authorized", HUMAN, "--reason", "prose"], {}, {}, { ...SESSION_ENV, ERIS_MANDATE: HANDLE_ROOT });
+    expect(envWithProse.code).toBe(0);
+    expect(store[LEDGER]![1]!.payload).toMatchObject({ schema: "gate-receipt@v2", authorized: HUMAN });
+    expect(uses).toHaveLength(0);
+
+    // 3. Explicit --mandate beside doctrine-shaped --authorized stores --authorized as context and stamps v3.
+    await lock();
+    const withContext = await surface(
+      ["unlock", "auth", "--mandate", HANDLE_ROOT, "--authorized", "doctrine:ignored-as-context", "--reason", "cleared"],
+      {},
+      {},
+      SESSION_ENV,
+    );
+    expect(withContext.code).toBe(0);
+    expect(store[LEDGER]![3]!.payload).toMatchObject({
+      schema: GATE_RECEIPT_SCHEMA_V3,
+      authorized: "doctrine:ignored-as-context",
+      mandate: { scope: UNLOCK_SCOPE },
+    });
+    expect(uses).toHaveLength(1);
+
+    // 4. Blank --authorized beside --mandate fails closed (exit 2) with 0 requests; secret in --authorized/--reason fails gate-secret-detected with 0 requests.
+    await lock();
+    const reqBefore = requests;
+    const blankAuth = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT, "--authorized", "   "], {}, {}, SESSION_ENV);
+    expect(blankAuth.code).toBe(2);
+    expect(blankAuth.err).toContain("--authorized is blank");
+    const secretInReason = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT, "--reason", `leaked ${HANDLE_OTHER_ORG}`], {}, {}, SESSION_ENV);
+    expect(secretInReason.code).toBe(2);
+    expect(secretInReason.err).toContain("slug: gate-secret-detected");
+    expect(requests).toBe(reqBefore);
+    expect(everything([envOnly, envWithProse, withContext, blankAuth, secretInReason])).not.toContain(HANDLE_ROOT);
+    expect(everything([secretInReason])).not.toContain(HANDLE_OTHER_ORG);
+  });
+
+  // admits: boundary-io: local validation ordering for surface unlock --mandate must fail before login/network calls on malformed handle, non-session actor, unknown/ledgerless surface, invalid mandate scope, and surface lock --mandate, never echoing handles.
+  it("refuses locally with zero HTTP requests (even with no login) on malformed handle, non-session actor, invalid scope, or surface lock --mandate", async () => {
+    const noLoginHome = realpathSync(mkdtempSync(join(sandbox, "nologin-")));
+    const noLogin = (args: string[], extraEnv: Record<string, string | undefined> = {}) =>
+      surface(args, { home: noLoginHome }, {}, { HOME: noLoginHome, ...extraEnv });
+
+    const badSecret = "mnd_not-a-handle-secret-value";
+    const bad = await noLogin(["unlock", "auth", "--mandate", badSecret], SESSION_ENV);
+    expect(bad.code).toBe(3);
+    expect(bad.err).toContain("slug: mandate-handle-malformed");
+    expect(bad.err).not.toContain("not-a-handle-secret-value");
+
+    const empty = await noLogin(["unlock", "auth", "--mandate", ""], SESSION_ENV);
+    expect(empty.code).toBe(1);
+
+    const blank = await noLogin(["unlock", "auth", "--mandate", "   "], SESSION_ENV);
+    expect(blank.code).toBe(3);
+    expect(blank.err).toContain("slug: mandate-handle-malformed");
+
+    const human = await noLogin(["unlock", "auth", "--mandate", HANDLE_ROOT, "--actor", "op@example.test"]);
+    expect(human.code).toBe(3);
+    expect(human.err).toContain("slug: mandate-session-required");
+
+    const subagent = await noLogin(["unlock", "auth", "--mandate", HANDLE_ROOT, "--actor", "session:subagent:worker-1"]);
+    expect(subagent.code).toBe(3);
+    expect(subagent.err).toContain("slug: mandate-session-required");
+
+    const unknownSurface = await noLogin(["unlock", "nope", "--mandate", HANDLE_ROOT], SESSION_ENV);
+    expect(unknownSurface.code).toBe(2);
+    expect(unknownSurface.err).toContain("nope: not a surface");
+
+    const ledgerless = await noLogin(["unlock", "billing", "--mandate", HANDLE_ROOT], SESSION_ENV);
+    expect(ledgerless.code).toBe(2);
+    expect(ledgerless.err).toContain("billing: has no ledger");
+
+    // A ledger key like ABC-0 passes registry LEDGER_KEY but fails canonical surfaceUnlockScope -> mandate-act-unsupported before any HTTP call.
+    const zeroLedgerFile = join(work, "zero-ledger.yml");
+    writeFileSync(zeroLedgerFile, "surfaces:\n  auth:\n    paths: ['src/auth/**']\n    ledger: ABC-0\n");
+    const badScope = await noLogin(["unlock", "auth", "--mandate", HANDLE_ROOT, "--registry", zeroLedgerFile], SESSION_ENV);
+    expect(badScope.code).toBe(3);
+    expect(badScope.err).toContain("slug: mandate-act-unsupported");
+
+    // `surface lock` does not accept --mandate at the CLI or in direct `setLock` calls.
+    const lockFlag = await noLogin(["lock", "auth", "--reason", "halt", "--mandate", HANDLE_ROOT], SESSION_ENV);
+    expect(lockFlag.code).toBe(1);
+
+    const ep = gatesEndpoint(`http://127.0.0.1:${server.port}`, LOGIN);
+    if (!ep.ok) throw new Error(ep.failure.what);
+    const run = {
+      ep: ep.value,
+      g: liveGit({ HOME: home, PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: sandbox }),
+      cwd: work,
+      now: new Date("2026-11-17T09:00:00.000Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+    };
+    const parsedHandle = Redacted.make(parseMandateHandle(HANDLE_ROOT)!);
+    const directLockErr = await setLock(run, { name: "auth", to: "locked", reason: "halt", registry: ".claude/surfaces.yml", actor: SESSION, mandate: parsedHandle }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(directLockErr).toBeInstanceOf(GateFailure);
+    expect((directLockErr as GateFailure).failure.slug).toBe("mandate-act-unsupported");
+
+    const directHumanActorErr = await setLock(run, { name: "auth", to: "open", reason: "lift", registry: ".claude/surfaces.yml", actor: "op@example.com", mandate: parsedHandle }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(directHumanActorErr).toBeInstanceOf(GateFailure);
+    expect((directHumanActorErr as GateFailure).failure.slug).toBe("mandate-session-required");
+
+    expect(requests).toBe(0);
+    expect(uses).toEqual([]);
+    expect(everything([bad, empty, blank, human, subagent, unknownSurface, ledgerless, badScope, lockFlag])).not.toContain(HANDLE_ROOT);
+  });
+
+  // admits: boundary-io: real HTTP gateway mandate refusals, unstamped v2 mandate-not-stamped reporting, corrupt-ledger fail-closed guard, and 429 idempotent comment_id replay on surface unlock --mandate.
+  it("maps gateway refusals to exact mandate-* slugs, fails closed on unstamped v2 and corrupt ledgers, and replays 429 with one spend", async () => {
+    await lock();
+    mandateActive = true;
+
+    const delegated = await surface(["unlock", "auth", "--mandate", HANDLE_CHILD], {}, {}, SESSION_ENV);
+    expect(delegated.code).toBe(3);
+    expect(delegated.err).toContain("slug: mandate-not-covered");
+
+    const wrongSurface = await surface(["unlock", "auth", "--mandate", HANDLE_WRONG_SURFACE], {}, {}, SESSION_ENV);
+    expect(wrongSurface.code).toBe(3);
+    expect(wrongSurface.err).toContain("slug: mandate-not-covered");
+
+    const outOfPath = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, OTHER_SESSION_ENV);
+    expect(outOfPath.code).toBe(3);
+    expect(outOfPath.err).toContain("slug: mandate-out-of-path");
+
+    const unknown = await surface(["unlock", "auth", "--mandate", HANDLE_UNKNOWN], {}, {}, SESSION_ENV);
+    expect(unknown.code).toBe(3);
+    expect(unknown.err).toContain("slug: mandate-unknown-mandate");
+
+    const wrongOrg = await surface(["unlock", "auth", "--mandate", HANDLE_OTHER_ORG], {}, {}, SESSION_ENV);
+    expect(wrongOrg.code).toBe(3);
+    expect(wrongOrg.err).toContain("slug: mandate-org-mismatch");
+    expect(wrongOrg.err).not.toContain("eris-login-required");
+
+    mandates.get(HANDLE_ROOT)!.usesSpent = mandates.get(HANDLE_ROOT)!.maxUses;
+    const exhausted = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(exhausted.code).toBe(3);
+    expect(exhausted.err).toContain("slug: mandate-exhausted");
+    mandates.get(HANDLE_ROOT)!.usesSpent = 0;
+
+    mandates.get(HANDLE_ROOT)!.revoked = true;
+    const revoked = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(revoked.code).toBe(3);
+    expect(revoked.err).toContain("slug: mandate-revoked");
+    mandates.get(HANDLE_ROOT)!.revoked = false;
+
+    mandateUnavailable = true;
+    const down = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(down.code).toBe(3);
+    expect(down.err).toContain("slug: mandate-unavailable");
+    mandateUnavailable = false;
+
+    // Corrupt ledger fails closed before POSTing (0 uses spent).
+    invalidCount = 1;
+    const corrupt = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(corrupt.code).toBe(3);
+    expect(corrupt.err).toContain("slug: gate-contract-mismatch");
+    invalidCount = 0;
+
+    expect(store[LEDGER]).toHaveLength(1);
+    expect(uses).toHaveLength(0);
+
+    // Legacy gateway keeps v2 unstamped -> exit 3 mandate-not-stamped naming surface:unlock (never review:endorse or unauthorized-skip).
+    ignoreMandateHandle = true;
+    const unstamped = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(unstamped.code).toBe(3);
+    expect(unstamped.err).toContain("slug: mandate-not-stamped");
+    expect(unstamped.err).toContain("surface:unlock mandate granted nothing");
+    expect(unstamped.err).not.toContain("review:endorse");
+    expect(unstamped.err).not.toContain("unauthorized-skip");
+    ignoreMandateHandle = false;
+
+    // Omitted record_sha256 also fails closed as mandate-not-stamped.
+    store[LEDGER] = [store[LEDGER]![0]!];
+    omitRecordSha = true;
+    const noSha = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT], {}, {}, SESSION_ENV);
+    expect(noSha.code).toBe(3);
+    expect(noSha.err).toContain("slug: mandate-not-stamped");
+    omitRecordSha = false;
+
+    // 429 retry resends identical comment_id and spends exactly 1 mandate use.
+    store[LEDGER] = [store[LEDGER]![0]!];
+    mandates.get(HANDLE_ROOT)!.usesSpent = 0;
+    uses = [];
+    const postsBeforeRetry = posts.length;
+    rateLimitRemaining = 1;
+    const retried = await surface(["unlock", "auth", "--mandate", HANDLE_ROOT, "--reason", "retry lift"], {}, {}, SESSION_ENV);
+    expect(retried.code).toBe(0);
+    const retryPosts = posts.slice(postsBeforeRetry);
+    expect(retryPosts).toHaveLength(2);
+    expect(retryPosts[0]!.comment_id).toBe(retryPosts[1]!.comment_id);
+    expect(mandates.get(HANDLE_ROOT)!.usesSpent).toBe(1);
+    expect(uses).toEqual([{ session: SESSION, scope: UNLOCK_SCOPE }]);
+
+    const dump = everything([delegated, wrongSurface, outOfPath, unknown, wrongOrg, exhausted, revoked, down, corrupt, unstamped, noSha, retried]);
+    expect(dump).not.toContain(HANDLE_ROOT);
+    expect(dump).not.toContain(HANDLE_CHILD);
+    expect(dump).not.toContain(HANDLE_WRONG_SURFACE);
+    expect(dump).not.toContain(HANDLE_UNKNOWN);
+    expect(dump).not.toContain(HANDLE_OTHER_ORG);
   });
 });
