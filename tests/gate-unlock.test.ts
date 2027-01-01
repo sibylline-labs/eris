@@ -385,6 +385,12 @@ describe("gate check --unlock", () => {
     commitNote("b.md");
     expect((await announce()).code).toBe(0);
     expect(asks.rows).toHaveLength(1);
+
+    // A run that writes a new announcement (a fresh audit baseline) is not a retry: the older head's ask does not stand.
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    commitNote("c.md");
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows).toHaveLength(2);
   });
 
   // admits: state-machine: `--announce` must be idempotent across retries (same deterministic v5 UUID, single budget spend) and must abort without writing if a surface is locked between decision read and announce write.
