@@ -70,6 +70,8 @@ export interface CheckInput {
     readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
     /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
     readonly ids?: boolean | undefined;
+    /** Pre-fetched receipt listing, when the caller already read it (avoids a duplicate GET in `gate ci`). */
+    readonly listing?: ReceiptListingRead | undefined;
     readonly sleep: (ms: number) => Promise<void>;
     /** The 429 policy of the receipt reads. */
     readonly readRetry: RetryOpts;
@@ -96,6 +98,8 @@ export interface CheckInput {
     readonly applyModes?: boolean | undefined;
     /** The work profile being checked: with `applyModes`, its `profile_gates` raise a gate's mode. */
     readonly profile?: string | undefined;
+    /** Contributing profiles whose `profile_gates` raises join monotonically with `profile` (used by `gate ci` on escalated/joined profiles). */
+    readonly profiles?: ReadonlyArray<string> | undefined;
     /** The build's change-impact reader, read once when a floor gate is checked (base: `head.base`, else `origin/main`). */
     readonly changeImpact?: GateDefaults["changeImpact"] | undefined;
     readonly readOnly?: true | undefined;
