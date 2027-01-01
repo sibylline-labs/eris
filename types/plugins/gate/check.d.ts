@@ -70,6 +70,8 @@ export interface CheckInput {
     readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
     /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
     readonly ids?: boolean | undefined;
+    /** Pre-fetched receipt listing, when the caller already read it (avoids a duplicate GET in `gate ci`). */
+    readonly listing?: ReceiptListingRead | undefined;
     readonly sleep: (ms: number) => Promise<void>;
     /** The 429 policy of the receipt reads. */
     readonly readRetry: RetryOpts;

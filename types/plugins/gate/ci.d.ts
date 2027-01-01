@@ -15,7 +15,7 @@
  *     before the network and reported to the caller, so the verb cannot write whatever the client exposes.
  */
 import * as Schema from "effect/Schema";
-import { type DoctrineRead, type GatesCiSettings, type GatesOrgBundle } from "../../packages/gates-contract/src/index";
+import { type DoctrineRead, type GateDoctrinePolicy, type GateProfile, type GateReceipt, type GatesCiSettings, type GatesOrgBundle } from "../../packages/gates-contract/src/index";
 /** The `pull_request` event fields `gate ci` reads; every other key is allowed and ignored. */
 export declare const PullRequestEvent: Schema.Struct<{
     readonly pull_request: Schema.Struct<{
@@ -78,6 +78,40 @@ export interface UntrackedDoorHits {
 export declare function untrackedSurface(author: string, hits: readonly string[], doors?: UntrackedDoorHits): never;
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */
 export declare function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead;
+/** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased). */
+export declare function parseProfileLines(lines: ReadonlyArray<string>): string[];
+/**
+ * Whether `candidate` is strictly stricter than `base`:
+ * - when both are built-in routing work profiles (`ROUTING_PROFILES`: `spine` < `deep`), by rank;
+ * - otherwise, when both exist in `profiles`, when `candidate` requires every gate `base` requires,
+ *   forbids every gate `base` forbids, and strictly adds at least one required or forbidden gate.
+ * Close profiles (e.g. `terminus`) and unknown custom names therefore never replace a work profile.
+ */
+export declare function profileStrictlyHigher(candidate: string, base: string, profiles: Readonly<Record<string, GateProfile>>): boolean;
+export interface CiProfileInput {
+    readonly issue: string;
+    readonly policy: GateDoctrinePolicy | null | undefined;
+    readonly profiles: Readonly<Record<string, GateProfile>>;
+    /** Issue receipts ordered oldest-first by server `created_at` (tie-broken by listing order). */
+    readonly receipts: ReadonlyArray<GateReceipt>;
+    readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+    /** Optional verified artifact bytes per `understand-scope` receipt, read only when its inline text evidence carries no `profile:` line. */
+    readonly artifactBytes?: ReadonlyMap<GateReceipt, Uint8Array> | undefined;
+    readonly proseCutoverAt?: string | undefined;
+    readonly requireMandate?: boolean | undefined;
+}
+export interface ResolvedCiProfile {
+    readonly name: string;
+    readonly source: "default" | "understand-scope" | "escalate-on";
+}
+/**
+ * Resolve the effective work profile for `eris gate ci`'s `profile` leg: starts from the active
+ * posture's `profile_default` (default `spine`), raises to any stricter profile recorded on a
+ * non-SKIPPED `understand-scope` receipt for `issue` (monotone: never lowers below `profile_default`
+ * or an earlier escalation), and escalates to `deep` when `understand-scope`'s effective
+ * `user_impact` matches `policy.escalate_on`.
+ */
+export declare function resolveCiProfile(input: CiProfileInput): ResolvedCiProfile;
 /** A request the GET-only fetch refused: its method and its URL without the query. */
 export interface WriteRefusal {
     readonly method: string;

@@ -16,8 +16,23 @@
  */
 
 import * as Schema from "effect/Schema";
-import { decodeResult, type DoctrineRead, type GatesCiSettings, type GatesOrgBundle, readDoctrine, renderBundle } from "eris/gates-contract";
+import {
+  decodeResult,
+  type DoctrineRead,
+  type GateDoctrinePolicy,
+  type GateEscalation,
+  type GateProfile,
+  type GateReceipt,
+  type GatesCiSettings,
+  type GatesOrgBundle,
+  readDoctrine,
+  renderBundle,
+  ROUTING_PROFILES,
+  type RoutingProfile,
+} from "eris/gates-contract";
 import { block, precondition } from "./failure";
+import { effectiveClass } from "./floor";
+import { evidenceLines } from "./shape";
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: "a full 40-hex commit sha" }));
 
@@ -125,6 +140,106 @@ export function untrackedSurface(author: string, hits: readonly string[], doors:
 /** The hosted bundle's doctrine, read exactly as a pulled `doctrine.md` is. */
 export function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead {
   return readDoctrine(renderBundle(bundle)["doctrine.md"] ?? "");
+}
+
+const SCOPE_GATE = "understand-scope";
+const PROFILE_LINE = /^\*{0,2}profile\*{0,2}:\s*\*{0,2}\s*(.+)$/i;
+const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased). */
+export function parseProfileLines(lines: ReadonlyArray<string>): string[] {
+  const names: string[] = [];
+  for (const line of lines) {
+    const m = PROFILE_LINE.exec(line);
+    if (m === null) continue;
+    const tok = m[1]!.trim().split(/[\s(:,;).—–]+/)[0]?.toLowerCase() ?? "";
+    if (KEBAB_NAME.test(tok)) names.push(tok);
+  }
+  return names;
+}
+
+/**
+ * Whether `candidate` is strictly stricter than `base`:
+ * - when both are built-in routing work profiles (`ROUTING_PROFILES`: `spine` < `deep`), by rank;
+ * - otherwise, when both exist in `profiles`, when `candidate` requires every gate `base` requires,
+ *   forbids every gate `base` forbids, and strictly adds at least one required or forbidden gate.
+ * Close profiles (e.g. `terminus`) and unknown custom names therefore never replace a work profile.
+ */
+export function profileStrictlyHigher(candidate: string, base: string, profiles: Readonly<Record<string, GateProfile>>): boolean {
+  if (candidate === base) return false;
+  const candIdx = ROUTING_PROFILES.indexOf(candidate as RoutingProfile);
+  const baseIdx = ROUTING_PROFILES.indexOf(base as RoutingProfile);
+  if (candIdx !== -1 && baseIdx !== -1) return candIdx > baseIdx;
+  const candP = Object.hasOwn(profiles, candidate) ? profiles[candidate] : undefined;
+  const baseP = Object.hasOwn(profiles, base) ? profiles[base] : undefined;
+  if (candP === undefined || baseP === undefined) return false;
+  const candReq = new Set(candP.require);
+  const baseReq = new Set(baseP.require);
+  const candForbid = new Set(candP.forbid);
+  const baseForbid = new Set(baseP.forbid);
+  const coversReq = [...baseReq].every((g) => candReq.has(g));
+  const coversForbid = [...baseForbid].every((g) => candForbid.has(g));
+  return coversReq && coversForbid && (candReq.size > baseReq.size || candForbid.size > baseForbid.size);
+}
+
+export interface CiProfileInput {
+  readonly issue: string;
+  readonly policy: GateDoctrinePolicy | null | undefined;
+  readonly profiles: Readonly<Record<string, GateProfile>>;
+  /** Issue receipts ordered oldest-first by server `created_at` (tie-broken by listing order). */
+  readonly receipts: ReadonlyArray<GateReceipt>;
+  readonly receiptAt?: ReadonlyMap<GateReceipt, string> | undefined;
+  /** Optional verified artifact bytes per `understand-scope` receipt, read only when its inline text evidence carries no `profile:` line. */
+  readonly artifactBytes?: ReadonlyMap<GateReceipt, Uint8Array> | undefined;
+  readonly proseCutoverAt?: string | undefined;
+  readonly requireMandate?: boolean | undefined;
+}
+
+export interface ResolvedCiProfile {
+  readonly name: string;
+  readonly source: "default" | "understand-scope" | "escalate-on";
+}
+
+/**
+ * Resolve the effective work profile for `eris gate ci`'s `profile` leg: starts from the active
+ * posture's `profile_default` (default `spine`), raises to any stricter profile recorded on a
+ * non-SKIPPED `understand-scope` receipt for `issue` (monotone: never lowers below `profile_default`
+ * or an earlier escalation), and escalates to `deep` when `understand-scope`'s effective
+ * `user_impact` matches `policy.escalate_on`.
+ */
+export function resolveCiProfile(input: CiProfileInput): ResolvedCiProfile {
+  const defaultName = input.policy?.profile_default ?? "spine";
+  let best: ResolvedCiProfile = { name: defaultName, source: "default" };
+  const scopeReceipts = input.receipts.filter((r) => r.issue === input.issue && r.gate === SCOPE_GATE && r.verdict !== "SKIPPED");
+  for (const r of scopeReceipts) {
+    const inlineTexts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+    let names = parseProfileLines(evidenceLines(inlineTexts));
+    if (names.length === 0) {
+      const bytes = input.artifactBytes?.get(r);
+      if (bytes !== undefined) names = parseProfileLines(evidenceLines([], bytes));
+    }
+    for (const candidate of names) {
+      if (profileStrictlyHigher(candidate, best.name, input.profiles)) {
+        best = { name: candidate, source: "understand-scope" };
+      }
+    }
+  }
+  const escalateOn: ReadonlyArray<GateEscalation> = input.policy?.escalate_on ?? [];
+  const scopeClassed = scopeReceipts.filter((r) => r.user_impact !== undefined);
+  if (scopeClassed.length > 0 && escalateOn.length > 0) {
+    const { cls } = effectiveClass(scopeClassed, {
+      issue: input.issue,
+      receiptAt: input.receiptAt,
+      proseCutoverAt: input.proseCutoverAt,
+      requireMandate: input.requireMandate,
+    });
+    if (cls !== undefined && cls !== "U0" && (escalateOn as readonly string[]).includes(cls)) {
+      if (profileStrictlyHigher("deep", best.name, input.profiles)) {
+        best = { name: "deep", source: "escalate-on" };
+      }
+    }
+  }
+  return best;
 }
 
 /** A request the GET-only fetch refused: its method and its URL without the query. */

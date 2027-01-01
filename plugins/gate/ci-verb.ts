@@ -16,15 +16,17 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve } from "node:path";
-import { activePosture, type ContractFailure, fetchResolvedPolicy, gateProfilesOf, type GatesEndpoint, invalidDoctrine, type RetryOpts } from "eris/gates-contract";
+import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, invalidDoctrine, parseTimestampNs, type RetryOpts, sha256Hex } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
-import { checkGates, grandfatheredRow } from "./check";
-import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, postureFromBundle, type PullRequestEvent, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
-import { GateFailure, stop, unwrap } from "./failure";
+import { resolveArtifact } from "./artifact";
+import { checkGates, grandfatheredRow, readListing, verifiedCopy } from "./check";
+import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, parseProfileLines, postureFromBundle, type PullRequestEvent, resolveCiProfile, untrackedSurface, type WriteRefusal, writeRefused } from "./ci";
+import { assertValidListing, GateFailure, stop, unwrap } from "./failure";
 import { forkOf, type Git, liveGit, memoReads, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
 import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
+import { evidenceLines } from "./shape";
 import { type StoreOptions, storeEndpoint } from "./store";
 import { checkUnlock, humanSignoff, linkedDoors, type Reached, readLinkedDoors, registryAt, verifiedHeadSha } from "./unlock";
 
@@ -71,9 +73,11 @@ A build that reads simulation-test obligations also prints, last, one
 checkout's declarations owe, and fails when they cannot be read.
 
   A PR with an issue key (head ref '<you>/abc-123-...', else the title) runs:
-    profile   the hosted posture's profile_default (default spine), checked
-              as 'gate check --profile --dry-run' does: a gate the posture sets
-              off reads skipped (when settings.ci.check_profile_in_ci is on)
+    profile   the escalated profile recorded by the issue's understand-scope
+              receipt (or triggered by escalate_on), falling back to the hosted
+              posture's profile_default (default spine) when none or lower,
+              checked as 'gate check --profile --dry-run' does: a gate the
+              posture sets off reads skipped (when settings.ci.check_profile_in_ci is on)
     monotone  the registry, its vocabularies and review skills, and every JSON
               file the root eris.yaml lists under ratchets:, at the merge-base
               against the head; a wider row passes only when the issue's
@@ -271,14 +275,63 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   };
   const doctrine = { file: hostedName, read: () => read };
   const legs: Record<TicketedLeg, () => Promise<unknown>> = {
-    profile: () => {
+    profile: async () => {
       const profiles = gateProfilesOf(pulled.bundle.profiles);
-      const name = posture?.policy?.profile_default ?? "spine";
+      const listing = await readListing({ ep, issue: route.key, sleep, readRetry });
+      assertValidListing(route.key, listing.invalid, "judge gates fail-open", "running 'eris gate ci'");
+      const decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, route.key)));
+      if (listing.proseCutoverAt !== undefined && parseTimestampNs(listing.proseCutoverAt) === null) {
+        return stop({
+          slug: "gate-contract-mismatch",
+          what: `prose_cutover_at on ${route.key} is not a valid ISO-8601 timestamp`,
+          fix: "Update eris ('eris update'); if it persists, the gateway and this client disagree on the gates contract.",
+          docs: "docs/ERRORS.md#gate-contract-mismatch",
+          exit: 3,
+        });
+      }
+      const ordered = decodedRows
+        .map((d, idx) => ({ d, idx }))
+        .filter(({ d }) => d.receipt.issue === route.key)
+        .sort((a, b) => (a.d.atNs < b.d.atNs ? -1 : a.d.atNs > b.d.atNs ? 1 : a.idx - b.idx));
+      const orderedReceipts: GateReceipt[] = [];
+      const receiptAt = new Map<GateReceipt, string>();
+      const artifactBytes = new Map<GateReceipt, Uint8Array>();
+      for (const { d } of ordered) {
+        const r = d.receipt;
+        orderedReceipts.push(r);
+        receiptAt.set(r, d.at);
+        if (r.gate !== "understand-scope" || r.verdict === "SKIPPED") continue;
+        const inlineTexts = r.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : []));
+        if (parseProfileLines(evidenceLines(inlineTexts)).length > 0) continue;
+        let bytes: Uint8Array | null = r.artifact.copy !== undefined ? verifiedCopy(r.artifact.copy, r.artifact.sha256) : null;
+        if (bytes === null) {
+          const found = await resolveArtifact(g, cwd, r.artifact, route.key);
+          if (found?.kind === "bytes" && sha256Hex(found.bytes) === r.artifact.sha256) bytes = found.bytes;
+        }
+        if (bytes !== null) artifactBytes.set(r, bytes);
+      }
+      const resolved = resolveCiProfile({
+        issue: route.key,
+        policy: posture?.policy,
+        profiles,
+        receipts: orderedReceipts,
+        receiptAt,
+        artifactBytes,
+        proseCutoverAt: listing.proseCutoverAt,
+        requireMandate: listing.mandateActive === true,
+      });
+      const name = resolved.name;
       const chosen = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
       if (chosen === undefined) {
+        const origin =
+          resolved.source === "default"
+            ? "the hosted posture's profile_default"
+            : resolved.source === "understand-scope"
+              ? "the issue's understand-scope profile"
+              : "the hosted posture's escalated profile";
         return stop({
           slug: "gate-profile-unknown",
-          what: `the hosted posture's profile_default ${name}: no such profile in the org's policy`,
+          what: `${origin} ${name}: no such profile in the org's policy`,
           fix: `Name one of: ${Object.keys(profiles).sort().join(", ") || "(none)"}.`,
           docs: "docs/ERRORS.md#gate-profile-unknown",
           exit: 2,
@@ -289,6 +342,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         issue: route.key,
         gates: chosen.require,
         forbid: chosen.forbid,
+        listing,
         cwd,
         g,
         out,

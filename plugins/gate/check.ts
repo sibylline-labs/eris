@@ -172,6 +172,8 @@ export interface CheckInput {
   readonly expectDelaysMs?: ReadonlyArray<number> | undefined;
   /** Append each gate row's matched receipt comment id (or `-`) as a 4th TSV column (`--ids`). */
   readonly ids?: boolean | undefined;
+  /** Pre-fetched receipt listing, when the caller already read it (avoids a duplicate GET in `gate ci`). */
+  readonly listing?: ReceiptListingRead | undefined;
   readonly sleep: (ms: number) => Promise<void>;
   /** The 429 policy of the receipt reads. */
   readonly readRetry: RetryOpts;
@@ -1117,7 +1119,7 @@ export async function checkGates(input: CheckInput): Promise<void> {
   let proseCutoverAt: string | undefined;
   let cutNs: bigint | null = null;
   try {
-    listing = await readListing(input);
+    listing = input.listing !== undefined && (input.expect === undefined || input.expect.length === 0) ? input.listing : await readListing(input);
     assertValidListing(input.issue, listing.invalid, "judge gates fail-open", "running 'eris gate check'");
     decodedRows = listing.receipts.map((row) => unwrap(decodeListedReceipt(row, input.issue)));
     proseCutoverAt = input.proseCutoverAt ?? listing.proseCutoverAt;
