@@ -20,8 +20,13 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly name: "--new-machine-id";
             readonly takesValue: false;
             readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--max-sessions";
+            readonly takesValue: true;
+            readonly summary: string;
         }];
-        readonly usage: "[--detach] [--replace] [--new-machine-id]";
+        readonly usage: "[--detach] [--replace] [--new-machine-id] [--max-sessions <n>]";
     };
     readonly "bus status": {
         readonly summary: "Show the running bus daemon: pid, version, uptime, hub connection, sessions and patterns";
@@ -486,8 +491,13 @@ export declare const readVerbArgs: <P extends "bus" | "bus run" | "bus status" |
             readonly name: "--new-machine-id";
             readonly takesValue: false;
             readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--max-sessions";
+            readonly takesValue: true;
+            readonly summary: string;
         }];
-        readonly usage: "[--detach] [--replace] [--new-machine-id]";
+        readonly usage: "[--detach] [--replace] [--new-machine-id] [--max-sessions <n>]";
     };
     readonly "bus status": {
         readonly summary: "Show the running bus daemon: pid, version, uptime, hub connection, sessions and patterns";

@@ -71,6 +71,8 @@ eris bus subscribe --from-now --preset tpm linear:issue:ABC-1
   `eris bus status`
 - Replace a stale daemon after upgrading `eris` without losing events (make-before-break):
   `eris bus run --replace --detach`
+- Raise the 64-session limit on a machine with room for more (1 to 256; the machine remembers it) when sessions are refused `bus-limit`:
+  `eris bus run --max-sessions 256 --detach`
 - Join the org channel, inspect live peers, send targeted wakes or post passive failure context:
   `eris bus register --agent coordinator --lane main` · `eris bus roster` · `eris bus send --to session:<id> --kind notice "ready"` · `eris bus duck --repo owner/repo --title "shared failure" "details"`
 

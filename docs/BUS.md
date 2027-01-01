@@ -20,7 +20,7 @@ gateway /v1/bus/connect ──ws──▶ eris bus run ──▶ ~/.eris/bus.sql
 ### run
 
 ```bash
-eris bus run [--detach] [--replace] [--new-machine-id]
+eris bus run [--detach] [--replace] [--new-machine-id] [--max-sessions <n>]
 ```
 
 One daemon serves each bus directory, and each org has its own
@@ -42,6 +42,11 @@ INFO eris bus run (pid 4242, eris v0.11.0, up 3m12s) is already running for /Use
   ([Replacing the daemon](#replacing-the-daemon)).
 - **`--new-machine-id`** does the same under a new machine id
   ([Two machines, one id](#two-machines-one-id)).
+- **`--max-sessions <n>`** takes over holding at most `n` sessions, 1 to 256.
+  The default is 64. The bus directory's `bus.sqlite` remembers the value, so
+  every later daemon there keeps it, including one another verb starts or an
+  upgrade replaces. Set it again to change it. A store copied to another
+  machine forgets it. `eris bus status` shows it: `sessions 12 of 256`.
 
 You rarely run it by hand. `subscribe`, `unwatch`, `ack`, `pending` and `channel` start a
 detached daemon themselves when nothing answers on the socket, after checking
@@ -122,7 +127,7 @@ gateway's HTTP status and problem code and the fix, `--output json` adds
 `hub_refusal`; `unsubscribed` adds a `fix` line, `eris bus run --replace`: see
 [A removed machine](#a-removed-machine-hub-unsubscribed); a store that refuses events adds a
 `store` line and a machine id in use elsewhere a `machine` line, each with its fix, as
-`store_fault {code, since}` and `hub_contested {since}` in `--output json`), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
+`store_fault {code, since}` and `hub_contested {since}` in `--output json`), how many sessions it holds of the most it may (`max_sessions` in `--output json`), each attached session with its patterns, and each bound channel session with its push reachability (`pid`, `push_live`, `unshown_wakes` in `--output json`, and `pid=… push=live|off [unshown_wakes=…]` in text). It never starts a daemon. With none running it fails
 `bus-not-running` (exit 3). A lock held by a live PID with nothing answering
 fails `bus-unresponsive`. A daemon from before `status` existed fails
 `bus-protocol`.
@@ -1021,8 +1026,8 @@ PID the OS reuses later therefore never inherits an old session's subscriptions
 or acks. A keyed line sent to a daemon older than keyed sessions is refused
 `bad_request` (`bus-protocol`): replace it with `eris bus run --replace --detach`. A line that does not decode is answered `bad_request` and its
 connection closed. A session that stops reading is dropped once 1 MiB of event
-lines is queued for it (`bus.session_dropped`). Limits: 64 sessions (keyed and
-keyless together), 32 patterns per session, 100 events of catch-up per subscribe.
+lines is queued for it (`bus.session_dropped`). Limits: 64 sessions unless `eris bus run --max-sessions`
+set another number (keyed and keyless together), 32 patterns per session, 100 events of catch-up per subscribe.
 Log lines name a keyed session's key as `session`.
 
 The CLI maps a refusal to a slug: `no_session` → `bus-no-session`, `bad_pattern`

@@ -2723,10 +2723,12 @@ Exit status 3. Fix: ask the org admin to enable bus channels for the org.
 
 ### bus-limit
 
-A bound was reached: the daemon holds 64 sessions, or the session holds 32
-patterns. Nothing was added. Exit status 3. Fix: drop finished patterns with
-`eris bus unwatch <subject|glob>...` (or `--all`), use a broader glob in place
-of several patterns, or close sessions you no longer need.
+A bound was reached: the daemon holds as many sessions as it may (64 unless
+`eris bus run --max-sessions` set another number), or the session holds 32
+patterns. Nothing was added. Exit status 3. Fix, for sessions: close the ones you
+no longer need, or raise the limit with `eris bus run --max-sessions <n> --detach`
+(at most 256). For patterns: drop finished ones with `eris bus unwatch
+<subject|glob>...` (or `--all`), or use a broader glob in place of several.
 
 ### bus-lock-failed
 

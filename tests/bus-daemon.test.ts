@@ -20,7 +20,7 @@ import * as Result from "effect/Result";
 import { attachSession, requestBus } from "../plugins/bus/client";
 import type { BusSession } from "../plugins/bus/client";
 import { RESTORE_WINDOW_MS, bindPrivate, busPaths, startBus } from "../plugins/bus/daemon";
-import { replaceBus } from "../plugins/bus/singleton";
+import { probeDaemon, replaceBus } from "../plugins/bus/singleton";
 import type { BusHandle, StartBusOptions } from "../plugins/bus/daemon";
 import { HUB_FRAME_MAX_BYTES, backoffMs, connectHub, connectUrl } from "../plugins/bus/hub";
 import { createBusLog } from "../plugins/bus/log-events";
@@ -1459,6 +1459,24 @@ describe("startBus", () => {
     }
     expect(received).toEqual(Array.from({ length: 100 }, (_, i) => i + 1));
   });
+
+  // admits: boundary-io: a raised limit does not reach the session table, or a full daemon's status line outgrows what
+  // `eris bus status` reads, so a working daemon looks dead; the line's size is only known once it is written
+  it("holds as many sessions as it is set to, and still answers status when they are all full", async () => {
+    const bus = await startConnected({ maxSessions: 256 });
+    for (let pid = 1; pid <= 256; pid += 1) {
+      const attached = await attachSession(bus.socketPath, pid);
+      if (Result.isFailure(attached)) throw new Error(`session ${pid} refused`);
+      sessions.push(attached.success);
+      for (let n = 0; n < 32; n += 1) {
+        const subject = `linear:project:${n}-`.padEnd(255, "a");
+        expect((await subscribe(bus, [pid], subject)).op).toBe("subscribed");
+      }
+    }
+    expect(await attachSession(bus.socketPath, 257)).toEqual(Result.fail({ reason: "refused", code: "too_many_sessions" }));
+    const probe = await Effect.runPromise(probeDaemon(bus.socketPath));
+    expect(probe).toMatchObject({ kind: "running", status: { max_sessions: 256 } });
+  }, 60_000);
 
   // admits: a local process opens unbounded sessions, patterns or line buffers in the daemon;
   // the bounds are runtime counts

@@ -23,7 +23,7 @@ started, whether its hub connection is up (connected, connecting, refused
 by the gateway with its HTTP status and problem code, unsubscribed after the
 hub removed this machine, or handing_over to a replacing daemon), why no events
 arrive when its store refuses them or another machine uses this machine's id
-(since when, and the fix), and each attached session with its
+(since when, and the fix), how many sessions it holds of the most it may, and each attached session with its
 patterns (a session whose oldest unhandled event is over 10 minutes old is marked 'idle with N pending': it is not taking its events, which a session started without the channel flag receives only on its next prompt or tool call), then the channel sessions (with push reachability and unshown wake count) and any that are paused or away. It never starts a daemon.
 
 Exit status: 0 a daemon answered; 3 none is running (bus-not-running), one
@@ -95,7 +95,7 @@ export async function runBusStatus(args: string[], ctx: VerbContext): Promise<nu
               ["dir", paths.dir],
               ["started", `${status.started_at} (up ${formatUptime(status.started_at, new Date())})`],
               ["hub", status.hub],
-              ["sessions", String(status.sessions.length)],
+              ["sessions", `${status.sessions.length}${status.max_sessions === undefined ? "" : ` of ${status.max_sessions}`}`],
             ];
             const refusal = status.hub_refusal;
             if (refusal !== undefined) {

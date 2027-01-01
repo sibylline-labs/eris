@@ -220,7 +220,7 @@ const REFUSALS: Record<LocalErrorCode, (req: LocalRequest) => ErisError> = {
       docs: docs("bus-bad-pattern"),
     }),
   unknown_event: (req) => unknownEventRefusal("id" in req && typeof req.id === "number" ? [req.id] : []),
-  too_many_sessions: () => limit("the daemon already holds its 64 sessions"),
+  too_many_sessions: () => limit("the daemon already holds as many sessions as it is set to", "Close sessions you no longer need, or raise the limit this machine holds (eris bus status shows it): eris bus run --max-sessions <n> --detach."),
   too_many_patterns: () => limit("the session already holds its 32 patterns"),
   bad_request: () => protocol("the daemon refused this request line"),
   unbound: (req) =>
@@ -231,10 +231,10 @@ const REFUSALS: Record<LocalErrorCode, (req: LocalRequest) => ErisError> = {
     }),
 };
 
-function limit(what: string): ErisError {
+function limit(what: string, fix = "Drop finished patterns with 'eris bus unwatch <subject|glob>...' (or '--all'), or use a broader glob."): ErisError {
   return ErisError.precondition("bus-limit", {
     what,
-    fix: "Drop finished patterns with 'eris bus unwatch <subject|glob>...' (or '--all'), use a broader glob, or close sessions you no longer need.",
+    fix,
     docs: docs("bus-limit"),
   });
 }

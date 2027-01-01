@@ -1,5 +1,5 @@
 /**
- * verb-run.ts — `eris bus run [--detach] [--replace] [--new-machine-id]`: the bus
+ * verb-run.ts — `eris bus run [--detach] [--replace] [--new-machine-id] [--max-sessions <n>]`: the bus
  * daemon. It reads the `eris login` credential (which refuses a login URL that is not https, or
  * http on a loopback host: src/cli/gateway.ts), starts the daemon (daemon.ts) and
  * holds it until SIGINT or SIGTERM, or until a newer `eris bus run --replace` takes over; then it
