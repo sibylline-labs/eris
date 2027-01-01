@@ -27,6 +27,8 @@ rules:
         - plugins/gate/landing.ts
         # The git proofs that binding rests on: head binding, clean merges, net changes, merge history
         - plugins/gate/git.ts
+        # Whether the bytes a receipt or review was recorded over still verify at the head
+        - plugins/gate/artifact.ts
         # The other open pull requests a merge would carry, which keep it human-signed
         - plugins/gate/contained.ts
         # Hosted CI routing, allowlists, and posture evaluation
@@ -64,6 +66,7 @@ rules:
         - packages/gates-contract/src/client.ts
         # Mandate handles, and the passkey approval a policy push waits for
         - plugins/mandate/**/*
+        - plugins/gate/mandate.ts
         - plugins/doctrine/approval.ts
         # What a change is judged by: this policy, the surface registry, the class lists
         - gates.yaml
