@@ -14,7 +14,7 @@
 import { posix } from "node:path";
 import { manifestSyntax, parseManifestText } from "../../src/cli/plugin";
 import { precondition } from "./failure";
-import { changedPaths, type Git, mergeBase, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
+import { changedPaths, type Fork, forkOf, type Git, ok, repoRoot, revParse, run, untrackedFiles } from "./git";
 import { headManifest, manifestAt, type RootManifest } from "./manifest";
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
@@ -58,6 +58,18 @@ function declaredRoots(label: string, { name, text }: RootManifest): string[] {
   return list.map((entry) => (typeof entry === "string" ? (normRoot(entry) ?? bad()) : bad()));
 }
 
+/** The frontend roots listed at any of `revs`. */
+async function rootsAt(g: Git, top: string, revs: ReadonlyArray<string>): Promise<string[]> {
+  const docs = await Promise.all(revs.map((rev) => manifestAt(g, top, rev, unresolved)));
+  return docs.flatMap((doc, i) => (doc === null ? [] : declaredRoots(`base ${revs[i]!.slice(0, 12)}`, doc)));
+}
+
+/** Stops when the change cannot be measured from `tip` and some side lists a root; otherwise nothing frontend is at stake. */
+async function refuseUnmeasured(g: Git, top: string, base: string, tip: string, fork: Exclude<Fork, { readonly sha: string }>, head: ReadonlyArray<string>): Promise<void> {
+  if (head.length === 0 && (await rootsAt(g, top, [tip, ...fork.bases])).length === 0) return;
+  unresolved(`the root manifest lists repo.frontend_roots, but base ${base} ${fork.why}${fork.fix === undefined ? "" : `. ${fork.fix}`}`);
+}
+
 /** What the change since `base` touches under the frontend roots (against explicit `headSha` when given, else checkout working tree); empty when no side lists a root. */
 export async function frontendTouch(g: Git, cwd: string, base: string, headSha?: string): Promise<FrontendTouch> {
   const none: FrontendTouch = { roots: [], paths: [] };
@@ -82,15 +94,12 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
     if (tip === null) {
       return unresolved(`base ${base} does not name a commit in this checkout, so frontend roots cannot be verified for --head-sha ${targetHead.slice(0, 12)}`);
     }
-    const fork = await mergeBase(g, top, tip, targetHead);
-    if (fork === null) {
-      const tipDoc = await manifestAt(g, top, tip, unresolved);
-      const tipRoots = tipDoc === null ? [] : declaredRoots(`base ${base}`, tipDoc);
-      if (head.length > 0 || tipRoots.length > 0) {
-        return unresolved(`the root manifest lists repo.frontend_roots, but base ${base} shares no history with ${targetHead.slice(0, 12)}`);
-      }
+    const left = await forkOf(g, top, tip, targetHead);
+    if (left.sha === undefined) {
+      await refuseUnmeasured(g, top, base, tip, left, head);
       return none;
     }
+    const fork = left.sha;
     const baseDoc = await manifestAt(g, top, fork, unresolved);
     const before = baseDoc === null ? [] : declaredRoots("merge-base", baseDoc);
     const roots = [...new Set([...head, ...before])];
@@ -117,20 +126,16 @@ export async function frontendTouch(g: Git, cwd: string, base: string, headSha?:
   const headDoc = headManifest(top, unresolved);
   const head = headDoc === null ? [] : declaredRoots("working tree", headDoc);
   const tip = await revParse(g, base, top);
-  const fork = tip === null ? null : await mergeBase(g, top, tip, "HEAD");
-  if (fork === null) {
-    if (head.length > 0) {
-      return unresolved(`the root manifest lists repo.frontend_roots, but base ${base} names no commit sharing history with HEAD`);
-    }
-    if (tip !== null) {
-      const tipDoc = await manifestAt(g, top, tip, unresolved);
-      const tipRoots = tipDoc === null ? [] : declaredRoots(`base ${base}`, tipDoc);
-      if (tipRoots.length > 0) {
-        return unresolved(`the root manifest at base ${base} lists repo.frontend_roots, but base ${base} shares no history with HEAD`);
-      }
-    }
+  if (tip === null) {
+    if (head.length > 0) return unresolved(`the root manifest lists repo.frontend_roots, but base ${base} names no commit in this checkout`);
     return none;
   }
+  const left = await forkOf(g, top, tip, "HEAD");
+  if (left.sha === undefined) {
+    await refuseUnmeasured(g, top, base, tip, left, head);
+    return none;
+  }
+  const fork = left.sha;
   const baseDoc = await manifestAt(g, top, fork, unresolved);
   const before = baseDoc === null ? [] : declaredRoots("merge-base", baseDoc);
   const roots = [...new Set([...head, ...before])];

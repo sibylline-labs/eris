@@ -113,7 +113,7 @@ import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, 
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
-import { changedPaths, type CommitBound, commitBoundToHead, type Git, isAncestor, isCleanMerge, mergeBase, ok, originSlug, repoRoot, revParse, run, shellQuote, untrackedFiles } from "./git";
+import { changedPaths, type CommitBound, commitBoundToHead, forkOf, type Git, isAncestor, isCleanMerge, ok, originSlug, repoRoot, revParse, run, shellQuote, soleMergeBase, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
 import { barPaths, gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
@@ -727,13 +727,13 @@ async function carriedReview(
     if (reportsFor(r, surface).length !== own.length) return { why: `${at} used another vocabulary for ${name}` };
     if (!(await on.verifies(a))) return { why: `${at}: its artifact does not verify` };
     if (!(await isAncestor(g, top, commit, head))) return { why: `${at} is at ${commit.slice(0, 12)}, which is not in the head's history` };
-    const forkNow = await mergeBase(g, top, on.tip, head);
+    const forkNow = await soleMergeBase(g, top, on.tip, head);
     const governing = [posix.normalize(on.registry), posix.normalize(surface.class_taxonomy)];
     // A receipt may carry a report from before a merge, so the surface is held from each commit a report read too.
     for (const start of new Set([...read, commit])) {
       const short = start.slice(0, 12);
-      const forkThen = await mergeBase(g, top, on.tip, start);
-      if (forkThen === null || forkNow === null) return { why: `git could not find where ${short} left the base` };
+      const forkThen = await soleMergeBase(g, top, on.tip, start);
+      if (forkThen === null || forkNow === null) return { why: `git names no single commit where ${short} left the base` };
       for (const [a1, b1, what] of [
         [start, head, "changed"],
         [forkThen, forkNow, "changed on the base and merged in"],
@@ -885,8 +885,6 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (top === null) return unresolved(`${input.cwd} is not inside a git checkout`, "Run check --unlock from a checkout of the changed repo.");
   const tip = await revParse(g, input.base, top);
   if (tip === null) return unresolved(`base ${input.base}: does not name a commit in this checkout`);
-  const fork = await mergeBase(g, top, tip, "HEAD");
-  if (fork === null) return unresolved(`base ${input.base}: shares no history with HEAD`);
   const checkout = await revParse(g, "HEAD", top);
   if (checkout === null) return unresolved("HEAD does not resolve", "Run check --unlock from a checkout with a commit.");
   if (input.announce !== undefined && input.headSha !== undefined && !SHA_40.test(input.headSha)) {
@@ -924,6 +922,9 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     const gap = await baseGap(g, top, tip, head, input.pr, target);
     if (gap !== null) return unresolved(`--pr ${input.pr}: ${gap}`, "Judge the pull request from the branch it targets.");
   }
+  const left = await forkOf(g, top, tip, "HEAD");
+  if (left.sha === undefined) return unresolved(`base ${input.base}: ${left.why}`, left.fix);
+  const fork = left.sha;
   const committed = await changedBetween(g, top, fork, "HEAD");
   const tracked = await changedPaths(g, top, fork);
   const untracked = await untrackedFiles(g, top);

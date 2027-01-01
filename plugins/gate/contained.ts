@@ -15,7 +15,7 @@
  * question that cannot be answered is `why`, never an empty answer.
  */
 
-import { type Git, isAncestor, mergeBase, ok, revParse, run, shellQuote } from "./git";
+import { forkOf, type Git, isAncestor, ok, revParse, run, shellQuote } from "./git";
 
 /** One open pull request: its head, the branch it targets, and (up to its first 100) commits past that branch. */
 export interface OpenPull {
@@ -65,15 +65,15 @@ export async function originHost(g: Git, top: string): Promise<string | undefine
 /**
  * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. `tip` must be on
  * the branch the pull request targets, or the range leaves out commits the merge ships; and both must
- * share `head`'s merge-base, or the bar is read from an older registry. The second alone is not enough:
- * git names one of several merge-bases, the same one for a parent's branch that has merged the target in.
+ * share `head`'s one merge-base, or the bar is read from an older registry.
  */
 export async function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null> {
   const ref = `refs/remotes/origin/${target}`;
   const at = await revParse(g, ref, top);
   if (at === null) return `#${pr} targets ${target}, which has no origin ref in this checkout: run git fetch origin ${shellQuote(`+refs/heads/${target}:${ref}`)}`;
-  const [on, want, got] = await Promise.all([isAncestor(g, top, tip, at), mergeBase(g, top, at, head), mergeBase(g, top, tip, head)]);
-  return on && want !== null && want === got ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
+  const [on, want, got] = await Promise.all([isAncestor(g, top, tip, at), forkOf(g, top, at, head), forkOf(g, top, tip, head)]);
+  if (want.sha === undefined && want.fix !== undefined) return `#${pr} targets ${target}, which ${want.why}: merge ${shellQuote(`origin/${target}`)} into the branch`;
+  return on && want.sha !== undefined && want.sha === got.sha ? null : `#${pr} targets ${target}, and --base does not leave it where this head does: pass --base ${shellQuote(`origin/${target}`)}`;
 }
 
 /** The commit of origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`) as far as this checkout knows, or null. */

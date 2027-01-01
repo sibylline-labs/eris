@@ -39,8 +39,7 @@ export declare function originHost(g: Git, top: string): Promise<string | undefi
 /**
  * Why `tip` is not a base to judge `head`, pull request `pr`'s, from; null when it is. `tip` must be on
  * the branch the pull request targets, or the range leaves out commits the merge ships; and both must
- * share `head`'s merge-base, or the bar is read from an older registry. The second alone is not enough:
- * git names one of several merge-bases, the same one for a parent's branch that has merged the target in.
+ * share `head`'s one merge-base, or the bar is read from an older registry.
  */
 export declare function baseGap(g: Git, top: string, tip: string, head: string, pr: number, target: string): Promise<string | null>;
 /** The commit of origin's default branch (`origin/HEAD`, else `origin/main` or `origin/master`) as far as this checkout knows, or null. */

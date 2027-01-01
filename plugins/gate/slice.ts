@@ -17,7 +17,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { matchSurfaces, type SurfacesFile } from "eris/gates-contract";
 import { precondition, usage } from "./failure";
-import { changedPaths, type Git, mergeBase, repoRoot, revParse, untrackedFiles } from "./git";
+import { changedPaths, forkOf, type Git, repoRoot, revParse, untrackedFiles } from "./git";
 import { changedBetween } from "./monotone";
 import { issuesText, surfacesInvalid, validateSurfacesYaml } from "./registry";
 import { evidenceLines } from "./shape";
@@ -74,7 +74,9 @@ export interface SliceInput {
 export async function crossedSurfaces(input: SliceInput): Promise<string[]> {
   const top = await repoRoot(input.g, input.cwd);
   if (top === null) return [];
-  const fork = await mergeBase(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
+  const left = await forkOf(input.g, top, input.base ?? DEFAULT_BASE, "HEAD");
+  if (left.sha === undefined && left.fix !== undefined) return precondition("gate-mega-slice-uncarved", `${input.base ?? DEFAULT_BASE} ${left.why}, so the surfaces this branch crosses are unknown`, left.fix);
+  const fork = left.sha ?? null;
   if (fork === null && input.base !== undefined) usage(`--base ${input.base}: names no commit this branch shares history with`, "Name the branch this change forked from, fetched first in a shallow clone.");
   // A repo with no commit yet has no HEAD to read: its working tree is the only side.
   const head = await revParse(input.g, "HEAD", top);

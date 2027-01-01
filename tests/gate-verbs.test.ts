@@ -1014,6 +1014,10 @@ describe("profiles and doctrine", () => {
     const swapped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { "src/auth/login.ts": "2\n", "own.yml": SURFACES.replace("src/auth", "elsewhere") }), { args: ["--dry-run", "--registry", "own.yml"] });
     expect(swapped.code).toBe(3);
 
+    // A registry that does not decode does not hide the crossing another proves.
+    const broken = await quick(branch({ ".claude/surfaces.yml": SURFACES, "own.yml": "surfaces: []\n" }, { "src/auth/login.ts": "2\n" }), { args: ["--dry-run", "--registry", "own.yml"] });
+    expect({ code: broken.code, named: broken.err.includes("touches registered surface(s) auth (src/auth/login.ts)") }).toEqual({ code: 3, named: true });
+
     // A branch cannot unregister the surface it changes.
     const dropped = await quick(branch({ ".claude/surfaces.yml": SURFACES }, { ".claude/surfaces.yml": null, "src/auth/login.ts": "2\n" }));
     expect({ code: dropped.code, out: dropped.out }).toEqual({ code: 3, out: "plan-review\tdoctrine-stale\tSKIPPED\n" });
