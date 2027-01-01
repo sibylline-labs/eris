@@ -3,8 +3,13 @@
 Repo-local addendum for the `auth` risk surface declared in `gates.yaml`
 (`schema: gates-policy@2`): the code that decides whether an agent may pass a
 one-way door without a human, verifies human-only grants, binds review and
-audit evidence to a commit head, and enforces monotone governance bars. The
-`auth` rule in `gates.yaml` lists the files. Class IDs use the prefix `AU`.
+audit evidence to a commit head, and enforces monotone governance bars across
+`plugins/gate/` (`unlock.ts`, `landing.ts`, `git.ts`, `contained.ts`, `tier-one.ts`, `ci.ts`, `ledger.ts`,
+`surface-lock.ts`, `monotone.ts`, `remediate.ts`, `remediate-run.ts`, `surfaces.ts`,
+`registry.ts`) and `packages/gates-contract/src/` (`review-report.ts`,
+`remediate.ts`, `signoff.ts`, `grants.ts`, `active.ts`, `surfaces-eval.ts`,
+`surfaces.ts`, `monotone.ts`, `routing.ts`, `ratchet.ts`). Class IDs use the
+prefix `AU`.
 
 Add a class only by appending a new section at the end (`docs/GATE.md#monotone`).
 
