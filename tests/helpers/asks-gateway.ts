@@ -269,6 +269,15 @@ export function asksGatewayAnswer(state: AsksGatewayState): (r: Recorded) => Ans
       if (checked.kind === "bad") return problem(400, "invalid_request");
       if (checked.kind === "invalid") return problem(422, "ask_invalid");
       const { rec, session } = checked;
+      if (session !== undefined) {
+        const open = state.asks.filter((a) => a.state === "open" && a.session === session.key);
+        if (open.length >= session.budget) {
+          return problem(409, "ask_budget_exceeded", undefined, {
+            budget: session.budget,
+            open: open.slice(0, 20).map((a) => ({ id: a.id, issue: a.binds.issue, question: a.question.slice(0, 120) })),
+          });
+        }
+      }
       const key = identity(rec);
       const head = state.asks.find(
         (a) =>
@@ -280,15 +289,6 @@ export function asksGatewayAnswer(state: AsksGatewayState): (r: Recorded) => Ans
       if (head !== undefined) {
         head.duplicates = (head.duplicates ?? 0) + 1;
         return ok(200, view(head));
-      }
-      if (session !== undefined) {
-        const open = state.asks.filter((a) => a.state === "open" && a.session === session.key);
-        if (open.length >= session.budget) {
-          return problem(409, "ask_budget_exceeded", undefined, {
-            budget: session.budget,
-            open: open.slice(0, 20).map((a) => ({ id: a.id, issue: a.binds.issue, question: a.question.slice(0, 120) })),
-          });
-        }
       }
       state.asks.push(rec);
       return ok(201, view(rec));

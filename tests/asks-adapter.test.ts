@@ -258,21 +258,22 @@ for (const [name, make] of [
       }
     });
 
-    // admits: a repeat stored as a second ask or spending session budget, or a stronger repeat folded into a weaker ask
-    it("a repeat on the same issue and normalized question joins the open ask (+N) without spending budget, unless stronger", async () => {
+    // admits: a repeat stored as a second ask or spending session budget, a repeat joined past a full budget, or a stronger repeat folded into a weaker ask
+    it("a repeat joins the open ask (+N) without spending budget unless stronger, and is refused once the session is at budget", async () => {
       const h = await make({});
-      const session = { key: "sess-1", budget: 1 };
+      const session = { key: "sess-1", budget: 2 };
+      const repeat = { ...FREE_TEXT, question: "  ship the migration   NOW?!. ", blocking: false, session } as unknown as AskCreate;
       const first = value(
         await run(h.layer, (a) =>
           a.create({ ...FREE_TEXT, question: "Ship the migration now?", blocking: false, session } as unknown as AskCreate),
         ),
       );
-      const joined = value(
-        await run(h.layer, (a) =>
-          a.create({ ...FREE_TEXT, question: "  ship the migration   NOW?!. ", blocking: false, session } as unknown as AskCreate),
-        ),
-      ) as Record<string, unknown>;
+      const joined = value(await run(h.layer, (a) => a.create(repeat))) as Record<string, unknown>;
       expect([joined.id, joined.duplicates]).toEqual([first.id, 1]);
+      // the join left the second slot free
+      value(await run(h.layer, (a) => a.create({ ...FREE_TEXT, question: "Another question?", session } as unknown as AskCreate)));
+      expect(String(toErisError(failure(await run(h.layer, (a) => a.create(repeat)))).slug)).toBe("ask-budget-exceeded");
+      expect((value(await run(h.layer, (a) => a.get(first.id))) as Record<string, unknown>).duplicates).toBe(1);
       const stronger = value(
         await run(h.layer, (a) =>
           a.create({ ...FREE_TEXT, question: "Ship the migration now?", blocking: true } as unknown as AskCreate),
