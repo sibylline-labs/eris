@@ -35,6 +35,7 @@ import {
   type AsksError,
 } from "../../plugins/ask/contract";
 import { AsksAdapter, type AsksAdapterShape } from "../../plugins/ask/service";
+import { clusterKey, timeoutHoursOf } from "./ask-cluster";
 
 export interface FakeAsksOptions {
   /** The verified principal the store appends to every asker chain (default a user, `operator`). A one-way ask is withdrawn only by a `user`. */
@@ -166,12 +167,16 @@ export function makeFakeAsks(opts: FakeAsksOptions = {}): FakeAsks {
           Effect.mapError(Schema.decodeUnknownEffect(AskCreate)(req), (e) => asksContractMismatch(`the asks API refused the create: ${e.message}`)),
           (valid) =>
             Effect.flatMap(Ref.get(state), (curState) => {
-              const norm = normalizeQuestion(valid.question);
+              const key = clusterKey({
+                ...valid,
+                question: normalizeQuestion(valid.question),
+                recommend: valid.recommend ?? null,
+                timeout_hours: valid.timeout_hours ?? null,
+              });
               const head = curState.items.find(
                 ({ ask }) =>
                   ask.state === "open" &&
-                  ask.binds.issue === valid.binds.issue &&
-                  normalizeQuestion(ask.question) === norm &&
+                  clusterKey({ ...ask, question: normalizeQuestion(ask.question), timeout_hours: timeoutHoursOf(ask) }) === key &&
                   (ask.blocking || !valid.blocking) &&
                   (ask.door === "one-way" || valid.door === "two-way"),
               );

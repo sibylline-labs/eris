@@ -47,13 +47,15 @@ there is one, goes in `context_links` for the operator to follow.
   configured in the posture but the ask is `one-way` or carries no
   `--recommend`, `create` sends no timeout and prints a note on stderr. A
   `one-way` ask never times out.
-- **De-dup clusters**: a repeat with the same `--issue` and the
-  same normalized question (NFKC, lowercase, collapsed whitespace, trailing `?`,
-  `.`, `!` stripped) while an open ask at least as strong (`blocking` over
+- **De-dup clusters**: a repeat with the same `--issue`, PR (`pr`, `repo`,
+  `head_sha`), normalized question (NFKC, lowercase, collapsed whitespace,
+  trailing `?`, `.`, `!` stripped), options (ids and labels, in any order) or free
+  text, `--recommend`, timeout hours and `--sign-url`, while an open ask at least as strong (`blocking` over
   non-blocking, `one-way` over `two-way`) exists joins that open ask (`duplicates`
   incremented, `INFO ✓ joined open ask <id> on <issue> (+N)` on stderr, the open
-  ask's id on stdout) instead of storing a second ask. A join never spends
-  session budget.
+  ask's id on stdout) instead of storing a second ask. Context links and the
+  asker do not separate asks. A join spends no session budget, but a session
+  already at its budget is refused before the join is looked for.
 - **Per-session budget**: `create` sends `session: { key, budget }`
   (the last asker hop's name, and `policy.ask.session_budget`, default 5, max 20).
   Over the budget, the service refuses the create with 409 (`ask-budget-exceeded`,

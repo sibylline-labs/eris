@@ -21,15 +21,19 @@
  */
 
 import type { AskState } from "../../plugins/ask/contract";
+import { clusterKey, timeoutHoursOf, type AskIdentity } from "./ask-cluster";
 import { pathAndQuery, type Answer, type Recorded } from "./loopback";
 
 export type WireAsk = Record<string, unknown> & {
   id: string;
   question: string;
+  options: AskIdentity["options"];
+  free_text: boolean;
   recommend: string | null;
+  sign_url?: string;
   state: AskState;
   door: string;
-  binds: { issue: string };
+  binds: AskIdentity["binds"];
   blocking: boolean;
   created_at: string;
   timeout_at?: string | null;
@@ -99,6 +103,8 @@ export function timeoutSweep(state: AsksGatewayState, nowIso: string): void {
 export const ASKS_DASH_ORIGIN = "https://dash.example.test";
 const SIGN_URL = /^https:\/\/dash\.example\.test\/mandate\/requests\/[0-9A-HJKMNP-TV-Z]{26}$/;
 const normalize = (q: string): string => q.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim().replace(/[?.! ]+$/, "");
+
+const identity = (a: WireAsk): string => clusterKey({ ...a, question: normalize(a.question), timeout_hours: timeoutHoursOf(a) });
 
 const problem = (status: number, code: string, headers?: Record<string, string>, fields?: Record<string, unknown>): Answer => ({
   status,
@@ -219,7 +225,7 @@ function record(
       schema: "ask@1",
       id,
       question: b.question,
-      options: options as unknown[],
+      options: options as AskIdentity["options"],
       free_text: freeText,
       recommend,
       blocking: b.blocking === true,
@@ -263,12 +269,11 @@ export function asksGatewayAnswer(state: AsksGatewayState): (r: Recorded) => Ans
       if (checked.kind === "bad") return problem(400, "invalid_request");
       if (checked.kind === "invalid") return problem(422, "ask_invalid");
       const { rec, session } = checked;
-      const norm = normalize(rec.question);
+      const key = identity(rec);
       const head = state.asks.find(
         (a) =>
           a.state === "open" &&
-          a.binds.issue === rec.binds.issue &&
-          normalize(a.question) === norm &&
+          identity(a) === key &&
           (a.blocking || !rec.blocking) &&
           (a.door === "one-way" || rec.door === "two-way"),
       );
