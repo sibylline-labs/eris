@@ -343,6 +343,12 @@ function* readObjects(shas: readonly string[]): Generator<{ type: string; bytes:
   }
 }
 
+/** Every blob a workflow path has held, read from each commit's own diff: `rev-list --objects` names a blob by one path only, which may be a copy's. */
+function workflowBlobs(): string[] {
+  const raw = git("log", "--full-history", "-m", "--raw", "--no-abbrev", "--no-renames", "--format=", "HEAD", "--", WORKFLOWS);
+  return [...new Set([...raw.matchAll(/^:\d{6} 100\d{3} [0-9a-f]+ ([0-9a-f]+) /gm)].map((m) => m[1]!))];
+}
+
 /** Every blob and commit message reachable from HEAD, once each. A pin a workflow has since moved off is still in them, so each one it ever held is known here. */
 function scanHistory(now: KnownShas, extra: readonly Rule[]): Hit[] {
   const hits: Hit[] = [];
@@ -352,8 +358,7 @@ function scanHistory(now: KnownShas, extra: readonly Rule[]): Hit[] {
     if (sha && path && !paths.has(sha) && !SKIP.has(path)) paths.set(sha, path);
   }
   const known = new Set(now);
-  const workflows = [...paths].filter(([, path]) => path.startsWith(`${WORKFLOWS}/`)).map(([sha]) => sha);
-  for (const { type, bytes } of readObjects(workflows)) if (type === "blob") for (const pin of actionPins(bytes.toString("utf8"))) known.add(pin);
+  for (const { bytes } of readObjects(workflowBlobs())) for (const pin of actionPins(bytes.toString("utf8"))) known.add(pin);
   const objects = readObjects([...paths.keys()]);
   for (const [sha, path] of paths) {
     const { type, bytes } = objects.next().value!;

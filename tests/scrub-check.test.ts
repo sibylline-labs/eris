@@ -187,6 +187,18 @@ describe("the history scan after an action pin moves", () => {
       pin("a1".repeat(20));
       git("commit", "-q", "-am", "move the pin");
       expect(history()).toEqual({ rc: 0, hits: 0 });
+      // The workflow is retired into docs and then dropped, so git names its blob by the docs path.
+      mkdirSync(join(dir, "docs"));
+      for (const old of ["HEAD~1", "HEAD"]) {
+        const shown = Bun.spawnSync(["git", "show", `${old}:.github/workflows/ci.yml`], { cwd: dir });
+        writeFileSync(join(dir, `docs/${old.length}.yml`), shown.stdout);
+      }
+      git("rm", "-q", "-r", ".github");
+      git("add", "-A");
+      git("commit", "-q", "-m", "retire the workflow");
+      git("rm", "-q", "-r", "docs");
+      git("commit", "-q", "--allow-empty", "-m", "drop the copy");
+      expect(history()).toEqual({ rc: 0, hits: 0 });
       writeFileSync(join(dir, "a.md"), `see ${FOREIGN_SHA}\n`);
       git("add", "-A");
       git("commit", "-q", "-m", "cite");
