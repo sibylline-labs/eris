@@ -165,7 +165,7 @@ export type { ComposePromptInput } from "../plugins/loop/prompt";
 export type { Multiplexer, RexCoords } from "../plugins/loop/rex";
 export type { LoopRuntime, LoopRuntimeEnv, LoopRuntimeFlag, LoopRuntimeFlags, LoopRuntimeSession } from "../plugins/loop/runtime";
 export type { RunJob, RunOptions, RunResult, Runner } from "./runtime/process";
-export { childEnv, nodeRunner, runMany, signalTree } from "./runtime/process";
+export { nodeRunner, runMany, signalTree } from "./runtime/process";
 export { resolveConcurrency, resolveDeadlineMs, runPool } from "./runtime/batch";
 export { info, ok, warn } from "./runtime/logging";
 export type { DistributionIdentity } from "./runtime/home";

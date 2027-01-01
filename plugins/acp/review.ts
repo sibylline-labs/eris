@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema";
 import { fn } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
 import { GATE_BLOCKING_SEVERITIES, GATE_FINDING_SEVERITIES, GateFindingSeverity } from "eris/gates-contract";
-import { runGit, selfArgv, statusPorcelain } from "../../src/cli/gateway";
+import { childEnv, runGit, selfArgv, statusPorcelain, withoutBearers } from "../../src/cli/gateway";
 import { extensionBlock, onBehalfOf, oneLine, type Risk, type RiskLevel, riskScore } from "./linear-extension";
 import type { PullInput, PullRequest, ReviewScope } from "./pull-request";
 import { AcpSanitizer } from "./sanitizer";
@@ -158,7 +158,7 @@ const readPosted = HeraSchema.decodeResult(Posted);
 
 const postOnce = fn("Acp.postReview")(function* (i: PullInput, pr: PullRequest, payload: Omit<ReviewPayload, "summary">) {
   const r = yield* Effect.promise(() =>
-    i.runner.run(["gh", "api", "--method", "POST", `repos/${pr.repo}/pulls/${pr.number}/reviews`, "--input", "-"], { timeoutMs: POST_TIMEOUT_MS, cwd: i.cwd, env: { ...i.env }, input: JSON.stringify(payload) }),
+    i.runner.run(["gh", "api", "--method", "POST", `repos/${pr.repo}/pulls/${pr.number}/reviews`, "--input", "-"], { timeoutMs: POST_TIMEOUT_MS, cwd: i.cwd, env: childEnv(withoutBearers(i.env)), input: JSON.stringify(payload) }),
   );
   if (r.kind === "ok") {
     let body: unknown;

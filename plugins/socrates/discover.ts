@@ -33,7 +33,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
 import { writeFileAtomic } from "@sibylline-labs/hera/cli/fs";
-import { readArgs, renderWarnLines, runCommand, type VerbContext } from "../../src/cli/plugin";
+import { childEnv, readArgs, renderWarnLines, runCommand, type VerbContext, withoutBearers } from "../../src/cli/plugin";
 import { fail, printable, type SocratesDeps } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
@@ -86,7 +86,7 @@ type Git = (args: readonly string[]) => Promise<{ ok: true; out: string } | { ok
 
 function gitIn(ctx: VerbContext, cwd: string): Git {
   return async (args) => {
-    const r = await runCommand(["git", ...args], { env: ctx.env, timeoutMs: GIT_TIMEOUT_MS, cwd });
+    const r = await runCommand(["git", ...args], { env: childEnv(withoutBearers(ctx.env)), timeoutMs: GIT_TIMEOUT_MS, cwd });
     if (r.kind === "ok") return { ok: true, out: r.stdout.toString("utf8") };
     if (r.kind === "exit") return { ok: false, code: r.code, why: `git exited ${r.code}` };
     if (r.kind === "timeout") return { ok: false, code: null, why: `git gave no answer within ${GIT_TIMEOUT_MS / 1000}s` };

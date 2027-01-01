@@ -9,7 +9,7 @@
  *  - a pull request is named by its repository, number and 40-hex head, never by "the latest".
  */
 import * as Effect from "effect/Effect";
-import type { GitCtx, Runner } from "../../src/cli/gateway";
+import { type GitCtx, type Runner } from "../../src/cli/gateway";
 import type { SessionContext } from "./context";
 /** A pull request as the operator named it: `repo` is absent for a bare number. */
 export interface PullRef {

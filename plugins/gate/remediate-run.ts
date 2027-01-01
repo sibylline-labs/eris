@@ -41,7 +41,7 @@ import {
   RoundRecord,
   stateOf,
 } from "eris/gates-contract";
-import { fromOutcome, type GitCtx, type VerbContext } from "../../src/cli/gateway";
+import { childEnv, fromOutcome, type GitCtx, type VerbContext, withoutBearers } from "../../src/cli/gateway";
 import { GateFailure, invalidListingFailure } from "./failure";
 import type { GateDeps } from "./gate";
 import type { GateDefaults } from "./index";
@@ -272,7 +272,7 @@ function launchFailed(what: string): ErisError {
 }
 
 const gitDir = fn("Remediate.gitDir")(function* (git: GitCtx, cwd: string) {
-  const res = yield* Effect.promise(() => git.runner.run(["git", "rev-parse", "--absolute-git-dir"], { timeoutMs: 30_000, cwd, env: { ...git.env } }));
+  const res = yield* Effect.promise(() => git.runner.run(["git", "rev-parse", "--absolute-git-dir"], { timeoutMs: 30_000, cwd, env: childEnv(withoutBearers(git.env)) }));
   if (res.kind !== "ok") {
     return yield* ErisError.precondition("gate-remediate-launch-failed", {
       what: `${cwd}: not inside a git checkout`,
@@ -284,7 +284,7 @@ const gitDir = fn("Remediate.gitDir")(function* (git: GitCtx, cwd: string) {
 });
 
 const repoRoot = fn("Remediate.repoRoot")(function* (git: GitCtx, cwd: string) {
-  const res = yield* Effect.promise(() => git.runner.run(["git", "rev-parse", "--show-toplevel"], { timeoutMs: 30_000, cwd, env: { ...git.env } }));
+  const res = yield* Effect.promise(() => git.runner.run(["git", "rev-parse", "--show-toplevel"], { timeoutMs: 30_000, cwd, env: childEnv(withoutBearers(git.env)) }));
   return res.kind === "ok" ? res.stdout.toString("utf8").trim() : cwd;
 });
 
@@ -567,7 +567,7 @@ const withIssueLock = <A, E, R>(
       return yield* launchFailed(`${issue}: invalid issue key for remediation lock`);
     }
     const res = yield* Effect.promise(() =>
-      git.runner.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: 30_000, cwd, env: { ...git.env } }),
+      git.runner.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeoutMs: 30_000, cwd, env: childEnv(withoutBearers(git.env)) }),
     );
     const commonDir = res.kind === "ok" ? res.stdout.toString("utf8").trim() : "";
     if (res.kind !== "ok" || commonDir === "") {

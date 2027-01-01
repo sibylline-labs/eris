@@ -28,7 +28,7 @@
 
 import { hostname } from "node:os";
 import type { YakProvenance } from "eris/yak-contract";
-import { nearestErisYaml } from "../../src/cli/plugin";
+import { childEnv, nearestErisYaml, withoutBearers } from "../../src/cli/plugin";
 import { asText, runBounded, type Runner } from "./yak-identity";
 
 const GIT_PROBE_TIMEOUT_MS = 500;
@@ -60,7 +60,7 @@ export async function gatherProvenance(opts: ProvenanceOptions = {}): Promise<Ya
   const cwd = opts.cwd ?? process.cwd();
   const pid = opts.pid ?? process.pid;
   const ppid = opts.ppid ?? process.ppid;
-  const run = opts.run ?? runBounded;
+  const run: Runner = opts.run ?? ((cmd, dir, ms) => runBounded(cmd, dir, ms, { env: childEnv(withoutBearers(env)) }));
 
   const provenance: { -readonly [K in keyof YakProvenance]: YakProvenance[K] } = {};
 
