@@ -3,10 +3,13 @@
  * `surface-lock` receipt on the surface's ledger issue (`ledger:` in the registry), recorded through the
  * gates client like any gate receipt, and `lockState` (ledger.ts) reads the latest one fail-closed.
  *
- * Locking and lifting are both control writes, so both need a human `--authorized` grant: a `doctrine:`
- * grant, or none, is refused before anything is read or sent.
+ * Locking is a human write (`--authorized`). Lifting a lock accepts a direct-root passkey mandate
+ * (`--mandate <handle>`, stamped by the gateway as a v3 `surface:unlock` receipt) or, before the org's
+ * prose cutover and when Mandate is inactive, a human `--authorized` grant: a `doctrine:` grant, or
+ * neither, is refused before anything is read or sent.
  */
-import { type GateActor } from "../../packages/gates-contract/src/index";
+import type * as Redacted from "effect/Redacted";
+import { type GateActor, type MandateHandle } from "../../packages/gates-contract/src/index";
 import type { ReceiptLink } from "./index";
 import { type WriteRun } from "./record";
 /** A surface of the registry at `registry` (relative to `cwd`) and the ledger that holds its lock, or a usage refusal. */
@@ -18,7 +21,9 @@ export interface SetLockInput {
     readonly name: string;
     readonly to: "locked" | "open";
     readonly reason: string;
-    readonly authorized: string | undefined;
+    readonly authorized?: string | undefined;
+    /** Validated, redacted passkey mandate handle for `surface:unlock` (`to: "open"` only); `--authorized` beside it rides as non-authoritative evidence context (omitting `receipt.authorized`). */
+    readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
     readonly registry: string;
     readonly actor: string;
     readonly actorInfo?: GateActor | undefined;
@@ -32,6 +37,8 @@ export type SetLock = {
     readonly ledger: string;
     readonly commentId: string;
     readonly recordSha256?: string | undefined;
+    /** True when the lift was sent with a mandate handle and stamped by the store as v3. */
+    readonly mandateStamped?: true | undefined;
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 };

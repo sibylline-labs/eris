@@ -90,6 +90,7 @@ import {
   reviewReceiptBindingFailure,
   reviewReportDigest,
   safeCommentId,
+  SHA256_HEX,
   sha256Hex,
   UNLOCK_ACTIONS,
   uploadAsset,
@@ -104,7 +105,7 @@ import { assertValidListing, precondition, stop, unwrap, usage } from "./failure
 import { type Git, repoRoot } from "./git";
 import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
-import type { AcceptanceVerb } from "./mandate";
+import type { ReceiptMandateVerb } from "./mandate";
 import { evidenceLines, shapeGap } from "./shape";
 import { refuseMegaSlice, SCOPE_GATE } from "./slice";
 import { SURFACE_WIDEN } from "./unlock";
@@ -485,8 +486,8 @@ export interface RecordInput {
   readonly commentId?: string | undefined;
   /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
   readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
-  /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
-  readonly mandateVerb?: AcceptanceVerb | undefined;
+  /** The acceptance or surface unlock `mandate` covers, when it is not a skip or a `review:endorse`. */
+  readonly mandateVerb?: ReceiptMandateVerb | undefined;
   /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
   readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
   /** Optional permalink noted on stderr and checked against the store's record hash. */
@@ -780,7 +781,6 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     recorded_at: run.now.toISOString(),
   };
   const sha = sha256Hex(JSON.stringify(receipt));
-  const linkUrl = input.receiptLink != null ? input.receiptLink.url(sha) : undefined;
   const commentId = input.commentId ?? randomUUID();
   const comment = unwrap(
     await timedStep(run, "the gateway to store the receipt and post its Linear comment", () =>
@@ -790,12 +790,16 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       ),
     ),
   );
-  // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; the same
-  // hash (or none) means it kept the v2 unstamped, which grants nothing.
-  if (activeMandate !== undefined && (comment.recordSha256 === undefined || comment.recordSha256 === sha)) {
+  const recordSha = comment.recordSha256;
+  // The store stamps a mandate use into a v3 record whose hash differs from the v2 sent; a missing,
+  // empty, non-64-hex, or v2-equal hash (case-insensitive) means it did not confirm a v3 stamp.
+  if (activeMandate !== undefined && (recordSha === undefined || !SHA256_HEX.test(recordSha) || recordSha.toLowerCase() === sha.toLowerCase())) {
     mandateNotStamped(comment.id, authorized !== undefined, verdict, input.mandateVerb);
   }
-  const linkMismatch = activeMandate === undefined && linkUrl !== undefined && comment.recordSha256 !== undefined && comment.recordSha256 !== sha ? (true as const) : undefined;
+  // A mandate-stamped receipt is stored as v3 under `recordSha`, not the submitted v2 `sha`.
+  const linkSha = activeMandate !== undefined && recordSha !== undefined && SHA256_HEX.test(recordSha) ? recordSha : sha;
+  const linkUrl = input.receiptLink != null ? input.receiptLink.url(linkSha) : undefined;
+  const linkMismatch = activeMandate === undefined && linkUrl !== undefined && recordSha !== undefined && recordSha !== sha ? (true as const) : undefined;
   return {
     receipt,
     commentId: comment.id,
@@ -812,7 +816,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
 }
 
 /** A mandate receipt the store kept as an unstamped v2: the mandate granted nothing. */
-function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: AcceptanceVerb): never {
+function mandateNotStamped(commentId: string, proseGrant: boolean, verdict: GateVerdict, acceptance?: ReceiptMandateVerb): never {
   if (verdict === "SKIPPED") {
     const judged = proseGrant
       ? "'eris gate check' judges it by its --authorized grant alone"

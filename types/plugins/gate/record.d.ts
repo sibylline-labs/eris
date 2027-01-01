@@ -30,7 +30,7 @@ import { type ExtraSecretRules } from "../../packages/outbound-scan/src/index";
 import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
-import type { AcceptanceVerb } from "./mandate";
+import type { ReceiptMandateVerb } from "./mandate";
 /** What a write needs from its run: the store, git, where relative paths resolve from, the clock and the 429 policy. */
 export interface WriteRun {
     readonly ep: GatesEndpoint;
@@ -128,8 +128,8 @@ export interface RecordInput {
     readonly commentId?: string | undefined;
     /** Validated, redacted mandate handle for the store to spend one use and stamp Receipt v3. */
     readonly mandate?: Redacted.Redacted<MandateHandle> | undefined;
-    /** The acceptance `mandate` covers, when it is not a skip or a `review:endorse`. */
-    readonly mandateVerb?: AcceptanceVerb | undefined;
+    /** The acceptance or surface unlock `mandate` covers, when it is not a skip or a `review:endorse`. */
+    readonly mandateVerb?: ReceiptMandateVerb | undefined;
     /** Extracted `review:endorse` finding context when `mandate` accompanies `gate record --review-report`. */
     readonly mandateEndorsement?: MandateRecordEndorsement | undefined;
     /** Optional permalink noted on stderr and checked against the store's record hash. */

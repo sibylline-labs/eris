@@ -2438,9 +2438,12 @@ Exit 3.
 
 ### surface-lock-unauthorized
 
-`eris surface lock` or `unlock` was given no `--authorized` grant, or a grant that is not a human
-one (`doctrine:<posture>` never signs). A lock and its lift are human writes: pass
-`--authorized 'Dan asked: <request>'`. Nothing was read or sent. Exit 3.
+`eris surface lock` or `unlock` was given no `--authorized` grant (and for `unlock`, no `--mandate`),
+a grant that is not a human one (`doctrine:<posture>` never signs), or a prose `unlock` on an org
+where Mandate is active or past `prose_cutover_at` (or where server time cannot be verified against
+`prose_cutover_at`). A lock is a human write (`--authorized 'Dan asked: <request>'`); lifting a lock
+takes a direct-root passkey mandate (`--mandate <handle>`) or, before cutover when Mandate is
+inactive, a human `--authorized` grant. Nothing was sent. Exit 3.
 
 ### mandate-agent-root
 
@@ -2474,13 +2477,14 @@ record the skip with `--authorized`. The handle is never printed. See [GATE.md](
 
 ### mandate-not-covered
 
-`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the gate receipt store
-refused the mandate use with `not_covered` (403): no scope on the mandate covers `gate:skip` for this
-gate and issue, a direct-root `door:signoff` for this door or `review:endorse` for this finding
-(delegated children and role mandates cover neither), or a `gate:lower_impact` that names exactly this
-class. No receipt was stored. Exit
-status 3. Fix: ask the mandate's holder for a handle that covers this act from this session, or
-record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).
+`eris gate skip --mandate`, `eris gate record --mandate`, or `eris surface unlock --mandate` (or
+`ERIS_MANDATE`): the gate receipt store refused the mandate use with `not_covered` (403): no scope
+on the mandate covers `gate:skip` for this gate and issue, a direct-root `door:signoff` for this
+door, `surface:unlock` for this surface and ledger, or `review:endorse` for this finding (delegated
+children and role mandates cover none of those direct-root verbs), or a `gate:lower_impact` that
+names exactly this class. No receipt was stored. Exit status 3. Fix: ask the mandate's holder for a
+handle that covers this act from this session, or (before cutover) record with `--authorized`. The
+handle is never printed. See [GATE.md](GATE.md#skip).
 
 ### mandate-exhausted
 
@@ -2516,24 +2520,27 @@ session, or record the skip with `--authorized`. The handle is never printed. Se
 
 ### mandate-session-required
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-receipt's actor is not a valid `session:<id>` (non-empty alphanumeric suffix, never punctuation-only,
-`subagent:`, or bearer-prefixed); a mandate is presented from a session (refused locally before
-sending, or by the store with `422 mandate_session_required`). No receipt was stored. Exit status 3.
-Fix: run the command from the agent session that holds the mandate (or pass `--actor session:<id>`),
-or record with `--authorized`. The handle is never printed. See [GATE.md](GATE.md#skip).
+`eris gate skip --mandate`, `eris gate record --mandate`, or `eris surface unlock --mandate` (or
+`ERIS_MANDATE`): the receipt's actor is not a valid `session:<id>` (non-empty alphanumeric suffix,
+never punctuation-only, `subagent:`, or bearer-prefixed); a mandate is presented from a session
+(refused locally before sending, or by the store with `422 mandate_session_required`). No receipt
+was stored. Exit status 3. Fix: run the command from the agent session that holds the mandate (or
+pass `--actor session:<id>`), or record with `--authorized`. The handle is never printed. See
+[GATE.md](GATE.md#skip).
 
 ### mandate-act-unsupported
 
-`eris gate skip --mandate` or `eris gate record --mandate` (or `ERIS_MANDATE`): the receipt names no
-single act a mandate covers. It is not a skip, a `door-signoff` naming exactly one door, a `remediate`,
-`surface-widen` or `bleed-reducing` pass, a stale review accepted by its `door: review-stale:<gate>`
-line, or a record that lowers the class with `--impact`, and it is no valid `review:endorse` (which
-requires a passing `PASS`/`AMENDED` receipt with `--review-report` carrying 0 open blocking/major
-findings, exactly 1 refuted blocking/major finding, and a valid finding/issue scope; refused locally
-before sending, or by the store with `422 mandate_act_unsupported`). No receipt was stored. Exit
-status 3. Fix: check the gate, issue, verdict, and review report, or record without `--mandate`.
-The handle is never printed. See [GATE.md](GATE.md#skip).
+`eris gate skip --mandate`, `eris gate record --mandate`, or `eris surface unlock --mandate` (or
+`ERIS_MANDATE`): the receipt names no single act a mandate covers. It is not a skip, a `door-signoff`
+naming exactly one door, a `remediate`, `surface-widen` or `bleed-reducing` pass, a stale review
+accepted by its `door: review-stale:<gate>` line, a `surface-lock` lift (`surface:unlock`) whose
+surface and ledger form a valid mandate scope, or a record that lowers the class with `--impact`, and
+it is no valid `review:endorse` (which requires a passing `PASS`/`AMENDED` receipt with
+`--review-report` carrying 0 open blocking/major findings, exactly 1 refuted blocking/major finding,
+and a valid finding/issue scope; refused locally before sending, or by the store with `422
+mandate_act_unsupported`). No receipt was stored. Exit status 3. Fix: check the gate, surface, issue,
+verdict, and review report, or record without `--mandate`. The handle is never printed. See
+[GATE.md](GATE.md#skip).
 
 ### mandate-handle-in-receipt
 
@@ -2561,20 +2568,23 @@ The handle is never printed. See [GATE.md](GATE.md#skip).
 
 ### mandate-not-stamped
 
-`eris gate skip --mandate` or `eris gate record --mandate`: the store answered with the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept the receipt without a
-mandate stamp: a gateway that predates Receipt v3 ignores `mandate_handle`. The mandate granted
-nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it `unauthorized-skip`
-(with `--authorized`, `check` judges it by that prose grant alone). On `record --review-report`,
-`check` judges the review report without a mandate endorsement; on any other record it judges the
-receipt by its `--authorized` grant, or by none. Exit status 3. Fix: record with
-`--authorized` (for skips), or re-run once the gateway stamps mandates.
+`eris gate skip --mandate`, `eris gate record --mandate`, or `eris surface unlock --mandate`: the
+store answered with the hash of the unstamped `gate-receipt@v2` eris sent (or no hash), so it kept
+the receipt without a mandate stamp: a gateway that predates Receipt v3 ignores `mandate_handle`.
+The mandate granted nothing. On `skip` with no `--authorized` beside it, `eris gate check` reads it
+`unauthorized-skip` (with `--authorized`, `check` judges it by that prose grant alone). On `record
+--review-report`, `check` judges the review report without a mandate endorsement; on `surface unlock --mandate`,
+`receipt.authorized` is omitted (any `--authorized` flag rides as non-authoritative evidence context) so an
+unstamped reply never lifts the lock; on any other record it judges the receipt by its `--authorized` grant,
+or by none. Exit status 3.
+Fix: record with `--authorized` (for skips), or re-run once the gateway stamps mandates.
 
 ### mandate-handle-malformed
 
-`eris gate skip --mandate` or `eris gate record --review-report --mandate` (or `ERIS_MANDATE`): the
-handle is not `mnd_<org ULID>_<43 base64url>`. Nothing was sent, and the handle is never printed.
-Exit status 3. Fix: pass the handle the mandate's holder gave you, unchanged, in `--mandate` or
-`ERIS_MANDATE`.
+`eris gate skip --mandate`, `eris gate record --mandate`, or `eris surface unlock --mandate` (or
+`ERIS_MANDATE`): the handle is not `mnd_<org ULID>_<43 base64url>`. Nothing was sent, and the handle
+is never printed. Exit status 3. Fix: pass the handle the mandate's holder gave you, unchanged, in
+`--mandate` or `ERIS_MANDATE`.
 
 ### ask-budget-exceeded
 

@@ -17,7 +17,7 @@ eris gate parity    --old <cmd> --new <cmd> --corpus <file.jsonl> --mode identic
 eris gate remediate --issue <KEY> --on final-gates-fail|unlock-gate-fail [--doctrine <file>] [--cwd <dir>] [--actor <who>]
 
 eris surface lock   <name> --reason <why> --authorized <grant> [--registry <path>]
-eris surface unlock <name> --authorized <grant> [--reason <why>] [--registry <path>]
+eris surface unlock <name> (--authorized <grant> | --mandate <handle>) [--reason <why>] [--registry <path>]
 eris surface digest [--since <n>h|<n>d] [--registry <path>]
 ```
 
@@ -1106,18 +1106,24 @@ removed ceiling (which reads tighter here) fails its own check. A file that is n
 
 The per-surface kill switch and the unlock roll-up over the registry (`.claude/surfaces.yml`,
 `--registry`). A surface that names a `ledger:` issue can be locked: `lock` records a `surface-lock`
-PASS receipt on that issue, `unlock` an AMENDED one, and the unlock leg of `eris gate ci` reads the
-latest of them, so a locked surface never unlocks a merge without a human signing it. Both are human
-writes: `--authorized` must be a human grant (`Dan asked: <request>`), and `doctrine:` or no grant stops
-with `surface-lock-unauthorized` before anything is sent. Locking a locked surface, or lifting an open
-one, records nothing and prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Under `mandate_active: true` or past the org's `prose_cutover_at` (checked against the
+PASS receipt on that issue, `unlock` an AMENDED one (or `gate-receipt@v3` when stamped with
+`--mandate`), and the unlock leg of `eris gate ci` reads the latest of them, so a locked surface
+never unlocks a merge without a human signing it. `lock` is a human write (`--authorized 'Dan asked:
+<request>'`); `unlock` accepts a direct-root passkey mandate (`--mandate <handle>`, presented from a
+`session:<id>` actor, covering canonical `sr:us:mandate:surface:unlock?surface=<name>&work_ref=linear:<ledger>`;
+ambient `ERIS_MANDATE` is never read, and `--authorized` beside `--mandate` is stored as non-authoritative
+evidence context while omitting `receipt.authorized` so an older unstamping gateway never lifts the lock) or, before the org's prose cutover when Mandate is inactive, a human `--authorized` grant. A
+`doctrine:` grant or no grant/mandate stops with `surface-lock-unauthorized` before anything is sent.
+Locking a locked surface, or lifting an open one, records nothing (and spends no mandate use) and
+prints `-`; otherwise stdout is the receipt's comment id. An unreadable lock receipt reads locked, and so does a timestamp tie; reading, lifting, or announcing against an open surface ledger (`surface unlock`, `surface digest`, `gate check --unlock`, and `--announce`) validates every structured receipt row via `decodeListedReceipt` and fails closed on `invalid > 0` (`gate-contract-mismatch`, exit 3), while `surface lock` always permits pulling the emergency kill switch on an open ledger. Under `mandate_active: true` or past the org's `prose_cutover_at` (checked against the
 gateway's HTTP `Date` server time, stored receipt timestamps, and local clock, failing closed if
 server time is missing or unparseable while `prose_cutover_at` is set), `surface unlock` refuses
-un-stamped prose lifts (`surface-lock-unauthorized`) and `lockState` keeps un-stamped prose `AMENDED`
-receipts locked (only a direct-root v3 `surface:unlock` mandate stamp matching `(surface, ledger)`
-lifts a lock; a delegated or mismatched v3 stamp stays locked even before cutover). The registry is
-the receipt's artifact, so inside a git checkout it must be committed and pushed first, as for
-`record --artifact`.
+un-stamped prose lifts (`surface-lock-unauthorized`) and requires `--mandate <handle>`; `lockState`
+keeps un-stamped prose `AMENDED` receipts locked (only a direct-root v3 `surface:unlock` mandate
+stamp matching `(surface, ledger)` lifts a lock; a delegated or mismatched v3 stamp stays locked even
+before cutover). When `--mandate` is presented, `surface unlock` fails closed (`mandate-not-stamped`,
+exit 3) if the gateway keeps v2 unstamped. The registry is the receipt's artifact, so inside a git
+checkout it must be committed and pushed first, as for `record --artifact`.
 
 `digest` prints one row per registry surface, `<surface>\t<ledger|->\t<merge>\t<deploy>\t<effect>\t<locked|open|->`,
 counting the `unlocked-<action>` receipts on its ledger inside `--since` (default `24h`, compared in

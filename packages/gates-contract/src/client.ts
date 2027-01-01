@@ -1001,6 +1001,7 @@ const RecordReply = Schema.Struct({
   issue: Schema.String,
   gate: Schema.String,
   created_at: Schema.String,
+  // Validated against `SHA256_HEX` in `appendReceipt` after secret-echo detection so a reflected secret is never quoted on decode.
   record_sha256: Schema.optionalKey(Schema.String),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
@@ -1140,7 +1141,7 @@ export const MANDATE_STORE_CODES = {
   revoked: { status: 401, slug: "mandate-revoked", what: "the mandate was revoked" },
   org_mismatch: { status: 401, slug: "mandate-org-mismatch", what: "the handle belongs to another org than this login" },
   mandate_session_required: { status: 422, slug: "mandate-session-required", what: "a mandate is presented from a session: --actor must be session:<id>" },
-  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the store stamps a mandate only on a skip, a door sign-off, a lowered impact class or a review-report endorsement (review:endorse)" },
+  mandate_act_unsupported: { status: 422, slug: "mandate-act-unsupported", what: "the store stamps a mandate only on a skip, a door sign-off, a lowered impact class, a surface lock lift (surface:unlock) or a review-report endorsement (review:endorse)" },
   handle_in_receipt: { status: 422, slug: "mandate-handle-in-receipt", what: "the receipt or its prose carries a mandate handle" },
   mandate_client_supplied: { status: 422, slug: "mandate-client-supplied", what: "the receipt carries its own mandate stamp; only the store writes one" },
   mandate_unavailable: { status: 503, slug: "mandate-unavailable", what: "the mandate service is unavailable, so nothing was stamped or stored" },
@@ -1232,6 +1233,9 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   }
   if (textReflectsToken(rawBody, ep.token)) {
     return fail(mismatch(`${a.value.url} answered ${what} with a body that echoed a credential`));
+  }
+  if (d.value.record_sha256 !== undefined && !SHA256_HEX.test(d.value.record_sha256)) {
+    return fail(mismatch(`${a.value.url} answered ${what} with a record_sha256 that is not 64 lowercase hex`));
   }
   return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
 }

@@ -98,6 +98,7 @@ let seen: Seen[];
 let clock: number;
 let ignoreMandateHandle: boolean;
 let omitRecordSha: boolean;
+let overrideRecordSha: ((submittedSha: string, stampedSha: string) => string) | undefined;
 let mandateUnavailable: boolean;
 let rateLimitRemaining: number;
 let mandateActive: boolean | undefined;
@@ -187,7 +188,9 @@ function handleReceiptPost(body: { comment_id: string; issue: string; receipt: R
       },
     };
   }
+  const submittedSha = sha256Hex(JSON.stringify(body.receipt));
   const sha = sha256Hex(JSON.stringify(payload));
+  const replySha = overrideRecordSha !== undefined ? overrideRecordSha(submittedSha, sha) : sha;
   const row: StoredRow = { comment_id: body.comment_id, created_at: at(), marker_version: "v2", payload, record_sha256: sha, prose: body.prose };
   (store[body.issue] ??= []).push(row);
   return Response.json(
@@ -196,7 +199,7 @@ function handleReceiptPost(body: { comment_id: string; issue: string; receipt: R
       issue: body.issue,
       gate: String(body.receipt.gate),
       created_at: row.created_at,
-      ...(omitRecordSha ? {} : { record_sha256: sha }),
+      ...(omitRecordSha ? {} : { record_sha256: replySha }),
       contract_version: "gates-contract/v1",
     },
     { status: 201 },
@@ -302,6 +305,7 @@ beforeEach(() => {
   clock = 0;
   ignoreMandateHandle = false;
   omitRecordSha = false;
+  overrideRecordSha = undefined;
   mandateUnavailable = false;
   rateLimitRemaining = 0;
   mandateActive = undefined;
@@ -549,6 +553,65 @@ describe("eris gate skip --mandate", () => {
     expect(posts.length).toBe(2);
     expect(JSON.parse(posts[0]!.body).comment_id).toBe(JSON.parse(posts[1]!.body).comment_id);
     expect(mandates.get(HANDLE_A)!.usesSpent).toBe(1);
+  });
+
+  // admits: boundary-io: a mandate-stamped receipt must build its optional receiptLink from the store's stamped v3 record_sha256 rather than the submitted v2 hash and never trigger onMismatch; observed via receiptLink.url arguments and stderr INFO line.
+  it("builds receiptLink from the stored stamped v3 record_sha256 on gate skip --mandate instead of the submitted v2 hash", async () => {
+    const seenShas: string[] = [];
+    const mismatches: Array<{ url: string; storeSha: string | undefined }> = [];
+    const linkDefaults: GateDefaults = {
+      receiptLink: () => ({
+        url: (sha) => {
+          seenShas.push(sha);
+          return `https://viewer.example.com/receipt/${sha}`;
+        },
+        note: (url) => `, View ${url}`,
+        onMismatch: (url, storeSha) => mismatches.push({ url, storeSha }),
+      }),
+    };
+    const r = await run(skipArgs(["--mandate", HANDLE_A]), {}, true, linkDefaults);
+    expect(r.rc).toBe(0);
+    const post = seen.find((s) => s.method === "POST" && s.path === "/v1/gates/receipts")!;
+    const submittedSha = sha256Hex(JSON.stringify((JSON.parse(post.body) as { receipt: unknown }).receipt));
+    const storedSha = store[ISSUE]![0]!.record_sha256;
+    expect(storedSha).not.toBe(submittedSha);
+    expect(seenShas).toEqual([storedSha]);
+    expect(r.stderr).toContain(`, View https://viewer.example.com/receipt/${storedSha}`);
+    expect(r.stderr).not.toContain(submittedSha);
+    expect(mismatches).toEqual([]);
+  });
+
+  // admits: boundary-io: a gateway returning empty, uppercase v2-equal, or non-hex path/query record_sha256 on gate skip --mandate must fail closed (exit 3) before setting mandateStamped or calling receiptLink.url; observed at exit code, stderr, and receiptLink.url calls.
+  it("fails closed on empty, uppercase v2-equal, and non-hex record_sha256 on gate skip --mandate without calling receiptLink.url", async () => {
+    const cases: Array<readonly [string, (submittedSha: string) => string]> = [
+      ["empty string", () => ""],
+      ["uppercase unstamped v2 hash", (submittedSha) => submittedSha.toUpperCase()],
+      ["path/query injection", () => "../../evil?x=1#frag"],
+    ];
+    for (const [label, makeReplySha] of cases) {
+      store = {};
+      mandates.get(HANDLE_A)!.usesSpent = 0;
+      uses = [];
+      overrideRecordSha = (submittedSha) => makeReplySha(submittedSha);
+      const seenShas: string[] = [];
+      const linkDefaults: GateDefaults = {
+        receiptLink: () => ({
+          url: (sha) => {
+            seenShas.push(sha);
+            return `https://viewer.example.com/receipt/${sha}`;
+          },
+          note: (url) => `, View ${url}`,
+        }),
+      };
+      const r = await run(skipArgs(["--mandate", HANDLE_A]), {}, true, linkDefaults);
+      expect(r.rc, label).toBe(3);
+      expect(r.stdout, label).toBe("");
+      expect(r.stderr, label).not.toContain("mandate stamped");
+      expect(r.stderr, label).not.toContain("../../evil");
+      expect(r.stderr, label).not.toContain(HANDLE_A);
+      expect(seenShas, label).toEqual([]);
+    }
+    overrideRecordSha = undefined;
   });
 });
 
