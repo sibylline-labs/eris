@@ -165,8 +165,14 @@ function parityUsageError(what: string): ErisError {
 const SHELL_UNQUOTED: ReadonlySet<string> = new Set(["|", "&", ";", "<", ">", "(", ")", "`", "*", "?", "["]);
 /** What a shell acts on at the start of a word: home expansion and a comment. */
 const SHELL_WORD_START: ReadonlySet<string> = new Set(["~", "#"]);
-/** What makes a `$` an expansion, inside double quotes as well as outside; before anything else it is literal. */
-const SHELL_EXPANSION = /^\$[A-Za-z0-9_{(@*#?$!-]/;
+/** What after a `$` makes it an expansion, inside double quotes as well as outside; before anything else it is literal. */
+const SHELL_EXPANSION = /[A-Za-z0-9_{(@*#?$!-]/;
+
+/** The character a shell reads at `i`, past any backslash-newline, which it removes before it reads on. */
+function shellCharAt(raw: string, i: number): string {
+  while (raw[i] === "\\" && raw[i + 1] === "\n") i += 2;
+  return raw[i] ?? "";
+}
 
 /** Why a command that relies on a shell is refused, and how to write it. */
 function needsShell(flag: string, syntax: string): { readonly ok: false; readonly reason: string } {
@@ -194,8 +200,10 @@ export function splitCommand(raw: string, flag: string): { readonly ok: true; re
         i++;
         continue;
       }
-      const expansion = ch === "$" ? SHELL_EXPANSION.exec(raw.slice(i, i + 2)) : null;
-      if (expansion !== null) return needsShell(flag, expansion[0]);
+      if (ch === "$") {
+        const next = shellCharAt(raw, i + 1);
+        if (SHELL_EXPANSION.test(next)) return needsShell(flag, `$${next}`);
+      }
       if (ch === "`") return needsShell(flag, ch);
     }
     if (quote === "'") {

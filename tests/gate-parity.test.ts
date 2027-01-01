@@ -106,6 +106,8 @@ describe("splitCommand", () => {
       'a "`b`"',
       'a "$HOME/x"',
       'a "$1"',
+      'a "$\\\nHOME"',
+      "a $\\\n\\\n(b)",
       "a\nb",
       "cat *.txt",
       "a b?",

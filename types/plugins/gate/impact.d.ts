@@ -60,10 +60,8 @@ export declare function activeReplaces(receipts: ReadonlyArray<GateReceipt>, rec
 }): ReadonlySet<string>;
 /**
  * The `replaces: <ref>` evidence a floor gate's receipt adds for replacements `changeImpact`
- * reports that neither `given` nor another gate's receipt in `prior` declares. A floor gate's own
- * declarations do not count: the receipt being recorded supersedes them, and `undeclaredReplaces`
- * reads only the latest. Suppressed when `given` (or a gate off the floor, with no active
- * replacements on the issue) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
+ * reports that neither `given` nor `prior` already declare. Suppressed when `given` (or `prior`,
+ * with no active replacements) explicitly declares `replaces: none <reason>` on a `PASS`/`AMENDED` receipt.
  */
 export declare function replacesEvidence(impact: ChangeImpact | null, given: ReadonlyArray<string>, prior?: ReadonlyArray<GateReceipt>, receiptAt?: ReadonlyMap<GateReceipt, string>, opts?: {
     readonly issue?: string | undefined;

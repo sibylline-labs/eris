@@ -19,8 +19,8 @@
  *    before any upload or write, unless it carries a `carve-override:` line (slice.ts).
  *  - A passing receipt whose evidence `check` would read as `incomplete` (shape.ts) is refused before
  *    any upload, write or mandate use: the run that recorded it could not heal it.
- *  - A passing floor-gate receipt declares again the replaced targets of the one it supersedes, unless
- *    it says `replaces: none <reason>`: check reads only a gate's latest, so a dropped line would drop
+ *  - A passing floor-gate receipt keeps the `replaces:` lines of the one it supersedes, unless it says
+ *    `replaces: none <reason>` itself: check reads only a gate's latest, so a dropped target would drop
  *    the parity it owes.
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
@@ -102,7 +102,7 @@ import { FINAL_GATES, locateArtifact, rebuildEvidence, recordedAtEvidence } from
 import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { type Git, repoRoot } from "./git";
-import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
+import { declaredReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
 import type { AcceptanceVerb } from "./mandate";
 import { evidenceLines, shapeGap } from "./shape";
@@ -535,12 +535,22 @@ function pendingEndorsementOf(issue: string, endorsement: MandateRecordEndorseme
 
 const textsOf = (read: ReadonlyArray<ReadEvidence>): string[] => read.flatMap((e) => (e.kind === "text" ? [e.content] : []));
 
-/** The targets `gate`'s latest passing receipt declares that `texts` neither names nor withdraws with `replaces: none <reason>`. */
+/**
+ * The `replaces:` lines of `gate`'s latest passing receipt that the one being recorded would drop: each
+ * target `texts` does not name, or, when there is no target on either side, its `replaces: none <reason>`.
+ * A `replaces: none <reason>` in `texts` withdraws them all.
+ */
 async function supersededReplaces(gate: string, texts: ReadonlyArray<string>, loadPrior: () => Promise<PriorListing>): Promise<string[]> {
   const given = parseReplacesLines(evidenceLines(texts));
   if (given.noneDeclared) return [];
   const prior = await loadPrior();
-  return [...activeReplaces(prior.receipts.filter((r) => r.gate === gate), prior.receiptAt)].filter((target) => !given.targets.has(target));
+  const own = prior.receipts.filter((r) => r.gate === gate);
+  const declared = declaredReplaces(own, prior.receiptAt);
+  if (declared.targets.size > 0 || given.targets.size > 0 || !declared.noneDeclared) {
+    return [...declared.targets].filter((target) => !given.targets.has(target)).map((target) => `replaces: ${target}`);
+  }
+  const latest = own.at(-1)?.evidence.flatMap((e) => (e.kind === "text" ? [e.content] : [])) ?? [];
+  return evidenceLines(latest).filter((l) => parseReplacesLines([l]).noneDeclared);
 }
 
 /** Hash, snapshot, upload, and append one receipt. */
@@ -638,10 +648,10 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   }
 
   if (isFloorGate(input.gate) && COPIED.has(verdict)) {
-    const kept = (await supersededReplaces(input.gate, textsOf(read), loadPrior)).map((target) => `replaces: ${target}`);
+    const kept = await supersededReplaces(input.gate, textsOf(read), loadPrior);
     if (kept.length > 0) {
       read.push(...readEvidence(run.cwd, kept.map((content): EvidenceInput => ({ kind: "text", content })), undefined, run.extraSecretRules));
-      run.progress?.(`WARN gate record: kept ${kept.join(", ")} from the ${input.gate} receipt this one supersedes; pass --evidence "replaces: none <reason>" to withdraw`);
+      run.progress?.(`WARN gate record: kept ${kept.join(", ")} from the ${input.gate} receipt this one supersedes; pass --evidence "replaces: none <reason>" to withdraw a target`);
     }
   }
 

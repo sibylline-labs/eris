@@ -80,12 +80,13 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   computed floor so waivers never silently survive later floor escalation); a floor gate's receipt
   (`final-gates`, `user-impact`) gains one `ingress: <door>` line per door the change adds or widens
   (so `deployed` owes its `first-contact`), and one `replaces: <ref>` line per detected replacement
-  that neither this receipt nor another gate's declares (unless a passing receipt explicitly declares `replaces: none <reason>`),
+  not already declared on the issue (unless a passing receipt explicitly declares `replaces: none <reason>`),
   printing a `WARN` on stderr naming each auto-appended `replaces:` target so callers know a `parity`
   receipt is now owed.
-- A passing floor-gate receipt supersedes the one before it, so `record` declares that receipt's
-  `replaces:` targets again and names them in a `WARN` on stderr. Pass
-  `--evidence "replaces: none <reason>"` to withdraw them.
+- A passing floor-gate receipt supersedes the one before it, so `record` carries that receipt's
+  `replaces:` targets onto the new one and names them in a `WARN` on stderr. Pass
+  `--evidence "replaces: none <reason>"` to withdraw them. A `replaces: none <reason>` is carried the
+  same way until a receipt names a target.
 - A passing receipt for a gate with an [evidence shape](#evidence-shapes) is refused before anything is
   sent when `check` would read it as `incomplete`
   ([`gate-evidence-incomplete`](ERRORS.md#gate-evidence-incomplete), exit 3), naming each bad or
@@ -809,8 +810,9 @@ inputs, write its report to `--out`, and record the `parity` floor receipt again
   ([`gate-usage`](ERRORS.md#gate-usage), exit 2) before anything runs: an unquoted operator, redirect,
   glob or newline, a word-initial `~` or `#`, or a `$` or backtick expansion, inside double quotes too.
   Write it as `sh -c 'cd app && bun run.ts'`; under `--input-mode arg` name the operand,
-  `sh -c 'bun run.ts "$1" | jq .' sh`. Single quotes pass the same characters as text. Commands run with eris bearer environment variables stripped, bounded
-  concurrency (`ERIS_BATCH_CONCURRENCY`), and a per-command timeout (`--timeout`, default 30 s).
+  `sh -c 'bun run.ts "$1" | jq .' sh`. Single quotes pass the same characters as text.
+  Commands run with eris bearer environment variables stripped, bounded concurrency
+  (`ERIS_BATCH_CONCURRENCY`), and a per-command timeout (`--timeout`, default 30 s).
 - Optional `--normalize <cmd>` pipes each command's stdout through a normalizer before diffing (for
   example, stripping timestamps or non-semantic whitespace).
 - Comparison is deterministic: when both outputs parse as JSON, objects are compared structurally

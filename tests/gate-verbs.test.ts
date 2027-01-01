@@ -1639,11 +1639,17 @@ describe("evidence shapes: merged is not live", () => {
     expect((await record([], replacing)).code).toBe(0);
     expect(last()).toEqual([]);
 
-    // A superseded `replaces: none` no longer clears the detected targets, so the new receipt declares them.
+    // `replaces: none <reason>` is kept as well: the gate's own by declaring it again, another floor gate's by leaving it to stand.
     store[ISSUE] = [];
-    put(passing("final-gates", ["replaces: none (earlier diff)"]));
+    put(passing("final-gates", ["replaces: none (false positive)"]));
     expect((await record([], replacing)).code).toBe(0);
-    expect(last()).toEqual(["replaces: legacy/engine.ts", "replaces: legacy/view.ts"]);
+    expect(last()).toEqual(["replaces: none (false positive)"]);
+    store[ISSUE] = [];
+    put(passing("user-impact", ["replaces: none (false positive)"], { user_impact: "U0" }));
+    put(passing("final-gates", []));
+    expect((await record([], replacing)).code).toBe(0);
+    expect(last()).toEqual([]);
+    expect((await gate(["check", "--issue", ISSUE, "--gates", "final-gates"], { defaults: replacing })).out).not.toContain("@parity\tundeclared");
   });
 
   // admits: integration: record and check must judge a shaped gate's lines alike; a PASS that check reads as `incomplete` cannot be healed by the run that wrote it, observed at the exit code and at nothing having been posted.
