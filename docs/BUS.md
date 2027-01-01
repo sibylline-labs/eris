@@ -455,19 +455,23 @@ A `claude-code` binding records no PID and is never pruned this way, even when
 its channel bind names the Claude process: a parked Claude Code session has no
 process and is woken by `claude --bg --resume` only while it stays attached. Its staleness shows as an old `last_active_at` instead.
 
-One kind of `claude-code` binding is pruned anyway: a finished session. A hook-bound binding with no PID,
-no channel subscription, no `--agent` or `--lane`, no push connection and no unhandled wake frame is
-dropped the same way once idle for 30 minutes (`bus.channel_pruned` with `reason: idle_oneoff`, then
-`session_detach`), or for 2 hours when it names a `--repo`, `--issue` or `--caller-session`
-(`reason: idle_identified`). The sweep, daemon start and hub open all run the check, so bindings an older
-build leaked go without a manual step. A parked session that has subscribed or registered stays attached;
-an interactive session that was only idle re-binds on its next prompt.
+One kind of `claude-code` or `opencode` binding is pruned anyway: a finished session. A binding with no
+channel subscription, no `--agent` or `--lane`, no push connection and no unhandled wake frame (and no PID
+for `claude-code`; an `opencode` binding may still carry its shared server PID) is dropped the same way
+once idle for 30 minutes (`bus.channel_pruned` with `reason: idle_oneoff`, then `session_detach`), or for
+2 hours when it names a `--repo`, `--issue` or `--caller-session` (`reason: idle_identified`). The sweep,
+daemon start and hub open all run the check, so bindings an older build leaked go without a manual step. A
+parked session that has subscribed or registered stays attached; an interactive session that was only idle
+re-binds on its next prompt.
 
 **Attach waves and `bad_frame`.** On each hub connect the daemon attaches the most recently active binding
 alone, then the rest in batches of 16 once a `roster` arrives (or a second passes). If the hub answers an
 attach with `bad_frame` (a full roster, say), the daemon stops the wave, sends no `session_attach` for a
 backoff that doubles from 1 second to 5 minutes (`bus.attach_backoff` with `attempt` and `retry_ms`), then
-retries only the bindings the roster does not list.
+retries only the bindings the roster does not list, probing one unlisted session at a time until a
+`roster` lists it before resuming batches of 16. `bus.hub_error` logs the error `code`, optional `ref`,
+`publishes_in_flight` when a publish awaits an answer, and recent attach context (`last_attach_session`,
+`last_attach_runtime`, `last_attach_listed`, `roster_count`, `wave_remaining`, `attach_holds`).
 
 ### register
 

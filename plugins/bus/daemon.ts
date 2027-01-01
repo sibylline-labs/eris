@@ -82,7 +82,8 @@
  *  - An open attaches the most recently active binding first, then the rest in batches of
  *    `ATTACH_BATCH` once a roster arrives (or `ATTACH_FIRST_WAIT_MS` passes), one attach per binding.
  *  - A `bad_frame` answering an attach stops the wave and holds every `session_attach`, across
- *    reconnects, for a doubling backoff; the retry sends only what the roster does not list.
+ *    reconnects, for a doubling backoff; the retry sends only what the roster does not list, probing
+ *    one unlisted session at a time until a roster confirms it before resuming batching.
  *  - A paused or away session (session-sync.ts) is never attached on the hub, whatever path asks: `sendAttach` is the
  *    one sender of `session_attach`. Its channel frames wake nothing and its dead push PID drops nothing.
  *  - The hub's `channel_ack` settles every message up to its `c_seq`, so the one sent is the highest handled
@@ -96,8 +97,9 @@
  *  - The hub drops a closed socket's sessions only when no other socket of this machine is open, and a
  *    handover or a half-open socket overlaps two. So every dropped session is detached explicitly
  *    (`detachOnHub`), and again on each hub open until a roster no longer lists it.
- *  - A hook bind with nothing to wake it for (no PID, no channel pattern, no agent or lane, no unhandled
- *    wake frame, no push connection) is a finished session: it is pruned and detached the same way once
+ *  - A binding with nothing to wake it for (no channel pattern, no agent or lane, no unhandled
+ *    wake frame, no push connection — and no PID for `claude-code`, while `opencode` may still carry
+ *    its shared server PID) is a finished session: it is pruned and detached the same way once
  *    idle `ONEOFF_IDLE_MS`, or `IDENTIFIED_IDLE_MS` when it names a repo, issue or caller (on the sweep,
  *    at daemon start and on hub open, so bindings an older build leaked go without a manual step).
  */
@@ -900,14 +902,17 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     // Sessions whose attach went out on the live hub connection, and when the last one did.
     const attached = new Set<string>();
     let attachSentAt = 0;
+    let lastAttach: { readonly session: string; readonly runtime: ChannelAttach["runtime"]; readonly alreadyListed: boolean } | null = null;
     // Sessions an open (or a retry) still has to attach, and the timer for the next batch.
     let wave: string[] = [];
     let waveTimer: ReturnType<typeof setTimeout> | null = null;
     let awaitingRoster = false;
-    // The `bad_frame` hold: its timer while held, how many holds in a row, and when the last one ended.
+    // The `bad_frame` hold: its timer while held, how many holds in a row, when the last one ended,
+    // and the single unlisted session being probed before normal batching resumes.
     let attachHeld: ReturnType<typeof setTimeout> | null = null;
     let attachHolds = 0;
     let attachHoldEndedAt = 0;
+    let attachProbing: string | null = null;
     // Socket publishes awaiting their answer, by id. `hubLacksAck` marks a connection whose hub refused
     // `ack` (`bad_frame` with no `ref`), so later publishes go straight to HTTP until the next open.
     const publishes = new Map<string, { readonly conn: Conn; readonly timer: ReturnType<typeof setTimeout> }>();
@@ -929,6 +934,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       if (waveTimer !== null) clearTimeout(waveTimer);
       waveTimer = null;
       awaitingRoster = false;
+      attachProbing = null;
       wave = [];
     };
     // Sessions dropped here that the hub may still list. The hub keeps a closed socket's rows while another socket
@@ -947,34 +953,52 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       if (!hub.send(hubTracksActivity && binding.lastActiveAt !== null ? { ...binding.attach, last_active_at: binding.lastActiveAt } : binding.attach)) return false;
       attached.add(binding.attach.session);
       attachSentAt = Date.now();
+      lastAttach = {
+        session: binding.attach.session,
+        runtime: binding.attach.runtime,
+        alreadyListed: roster?.sessions.some((s) => s.session === binding.attach.session) ?? false,
+      };
       return true;
     };
     /** Attach `binding` on the live hub socket, then subscribe its patterns; a closed socket re-sends on its next open. */
-    const attachOnHub = (binding: ChannelBinding): void => {
-      if (!sendAttach(binding)) return;
+    const attachOnHub = (binding: ChannelBinding): boolean => {
+      if (!sendAttach(binding)) return false;
       if (binding.patterns.length > 0) hub.send({ t: "subscribe", session: binding.attach.session, patterns: [...binding.patterns] });
       sync.attached(binding.attach.session);
+      return true;
     };
-    /** Send the next `size` attaches of the wave, then arm the timer for what is left. */
+    /** Send the next `size` attaches of the wave (or one probe while recovering from `bad_frame`), then arm the timer for what is left. */
     const sendWave = (size: number, waitMs: number): void => {
       if (waveTimer !== null) clearTimeout(waveTimer);
       waveTimer = null;
-      for (const session of wave.splice(0, size)) {
+      const step = attachHolds > 0 ? 1 : size;
+      let sentProbe: string | null = null;
+      for (const session of wave.splice(0, step)) {
         const binding = attached.has(session) ? null : store.channelBinding(session);
-        if (binding !== null) attachOnHub(binding);
+        if (binding !== null && attachOnHub(binding) && sentProbe === null) sentProbe = session;
       }
+      if (attachHolds > 0 && sentProbe !== null) attachProbing = sentProbe;
       if (wave.length === 0) return;
       waveTimer = setTimeout(() => {
         awaitingRoster = false;
-        guarded(undefined, () => sendWave(ATTACH_BATCH, ATTACH_BATCH_MS));
+        guarded(undefined, () => sendWave(attachHolds > 0 ? 1 : ATTACH_BATCH, attachHolds > 0 ? ATTACH_FIRST_WAIT_MS : ATTACH_BATCH_MS));
       }, waitMs);
       waveTimer.unref?.();
     };
-    /** Attach `bindings`: the most recently active alone, the rest once the hub has answered it. */
+    /** Attach `bindings`: the most recently active alone (or an unlisted one first while recovering from `bad_frame`), the rest once the hub has answered it. */
     const startWave = (bindings: readonly ChannelBinding[]): void => {
       clearWave();
       const at = (b: ChannelBinding): string => b.lastActiveAt ?? b.seenAt;
-      wave = [...bindings].sort((a, b) => at(b).localeCompare(at(a))).map((b) => b.attach.session);
+      const listed = attachHolds > 0 ? new Set(roster?.sessions.map((s) => s.session)) : null;
+      wave = [...bindings]
+        .sort((a, b) => {
+          if (listed !== null) {
+            const diff = Number(listed.has(a.attach.session)) - Number(listed.has(b.attach.session));
+            if (diff !== 0) return diff;
+          }
+          return at(b).localeCompare(at(a));
+        })
+        .map((b) => b.attach.session);
       sendWave(1, ATTACH_FIRST_WAIT_MS);
       awaitingRoster = wave.length > 0;
     };
@@ -1051,14 +1075,18 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
     const oneOffIdleMs = options.oneOffIdleMs ?? ONEOFF_IDLE_MS;
     const identifiedIdleMs = options.identifiedIdleMs ?? IDENTIFIED_IDLE_MS;
     /**
-     * Drop a hook-bound Claude binding that holds nothing to wake it for: no PID, no push connection, no
-     * channel pattern, no agent or lane, no unhandled wake frame, and idle past `oneOffIdleMs`, or
-     * `identifiedIdleMs` when it names a repo, issue or caller. A parked interactive session re-binds on
-     * its next prompt; one that subscribed or registered is never touched.
+     * Drop a `claude-code` or `opencode` binding that holds nothing to wake it for: no push connection,
+     * no channel pattern, no agent or lane, no unhandled wake frame, and idle past `oneOffIdleMs`, or
+     * `identifiedIdleMs` when it names a repo, issue or caller. A `claude-code` binding must also carry
+     * no PID; an `opencode` binding may still carry its shared server PID, which stays alive across
+     * finished sessions. A parked or disconnected session re-binds on its next prompt; one that
+     * subscribed, registered, or holds a live push socket is never touched.
      */
     const pruneIdle = (binding: ChannelBinding): boolean => {
       const session = binding.attach.session;
-      if (binding.pid !== null || binding.attach.runtime !== "claude-code" || binding.patterns.length > 0) return false;
+      if (binding.attach.runtime !== "claude-code" && binding.attach.runtime !== "opencode") return false;
+      if (binding.attach.runtime === "claude-code" && binding.pid !== null) return false;
+      if (binding.patterns.length > 0) return false;
       if (binding.attach.agent !== undefined || binding.attach.lane !== undefined) return false;
       const identified = IDENTITY_FIELDS.some((field) => binding.attach[field] !== undefined);
       if (pushConnOf(session) !== null || !sync.attachable(session) || store.newestWake(session) !== null) return false;
@@ -1068,7 +1096,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       pushTargets.delete(session);
       touchResentAt.delete(session);
       detachOnHub(session);
-      log.info("bus.channel_pruned", { session, pid: null, reason: identified ? "idle_identified" : "idle_oneoff" });
+      log.info("bus.channel_pruned", { session, pid: binding.pid, reason: identified ? "idle_identified" : "idle_oneoff" });
       return true;
     };
     /** Prune every disconnected dead-PID channel binding, optionally narrowed to `pid`; with no `pid`, idle one-off hook bindings too. */
@@ -1710,7 +1738,23 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
       onPublished: ({ id, c_seq, delivered }) => void settlePublish(id, { c_seq, delivered }),
       onDisconnect: () => settleAllPublishes(),
       onError: (code, ref) => {
-        log.warn("bus.hub_error", { code });
+        const now = Date.now();
+        const attachInFlight = ref === undefined && now - attachSentAt <= ATTACH_ANSWER_MS && lastAttach !== null;
+        log.warn("bus.hub_error", {
+          code,
+          ...(ref === undefined ? {} : { ref }),
+          ...(ref === undefined && publishes.size > 0 ? { publishes_in_flight: publishes.size } : {}),
+          ...(attachInFlight && lastAttach !== null
+            ? {
+                last_attach_session: lastAttach.session,
+                last_attach_runtime: lastAttach.runtime,
+                last_attach_listed: lastAttach.alreadyListed,
+                roster_count: roster?.sessions.length ?? null,
+                wave_remaining: wave.length,
+                attach_holds: attachHolds,
+              }
+            : {}),
+        });
         // A refused publish burns no id: HTTP answers it again, with the refusal the verb reports.
         if (ref !== undefined && settlePublish(ref)) return;
         if (code === "bad_frame" && ref === undefined && publishes.size > 0) {
@@ -1718,7 +1762,6 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
           settleAllPublishes();
           return;
         }
-        const now = Date.now();
         if (code !== "bad_frame" || attachHeld !== null || now - attachSentAt > ATTACH_ANSWER_MS) return;
         clearWave();
         if (now - attachHoldEndedAt > ATTACH_ANSWER_MS) attachHolds = 0;
@@ -1744,6 +1787,7 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
         hubLacksAck = false;
         touchResentAt.clear();
         attached.clear();
+        lastAttach = null;
         clearWave();
         sync.opened();
         try {
@@ -1784,7 +1828,12 @@ function run(options: StartBusOptions, paths: BusPaths, lock: DirLockHandle): Bu
               if (binding.lastActiveAt !== null && Date.parse(binding.lastActiveAt) > Date.parse(theirs)) sendAttach(binding);
             }
           }
+          if (attachProbing !== null && listed.has(attachProbing)) {
+            attachProbing = null;
+            attachHolds = 0;
+          }
           if (awaitingRoster) {
+            if (attachProbing !== null) return;
             awaitingRoster = false;
             sendWave(ATTACH_BATCH, ATTACH_BATCH_MS);
           }
