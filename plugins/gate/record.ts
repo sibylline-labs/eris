@@ -729,6 +729,8 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
       continue;
     }
     if ("content" in e) {
+      // Strip caller-supplied `recorded-at:` lines so provenance can never be forged (especially when `recordedAtEvidence` returns null).
+      if (e.kind === "text" && /^\s*recorded-at:/i.test(e.content)) continue;
       evidence.push({ ...e, sha256: sha256Hex(e.content) });
       continue;
     }

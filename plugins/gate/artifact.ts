@@ -202,6 +202,32 @@ export async function branchesAt(g: Git, top: string, head: string, where: reado
 }
 
 /**
+ * Whether the branch being checked goes by one of `branches`: it is the event's (`headBranch`), else the
+ * checked-out one, else, for a detached or explicit head, any branch whose tip it is. `unknown` when nothing
+ * says: no branch is at the head, or one of `branches` is what the checked-out one tracks and `origin` has
+ * none of its own name, since a renamed checkout of that branch and a new branch cut from it look the same.
+ */
+export async function isCheckedBranch(
+  g: Git,
+  top: string,
+  head: string,
+  headBranch: string | undefined,
+  branches: ReadonlyArray<string>,
+): Promise<"yes" | "no" | "unknown"> {
+  if (headBranch !== undefined) return branches.includes(headBranch) ? "yes" : "no";
+  const lh = head.toLowerCase();
+  const { local, upstream } = await checkedOutBranch(g, top);
+  if (local !== undefined && (await revParse(g, "HEAD", top)) === lh) {
+    // A local name used again and pushed under a new one is the new one's.
+    const pushedAs = upstream !== undefined && upstream !== local && (await revParse(g, `refs/remotes/origin/${upstream}`, top)) === lh ? upstream : local;
+    if (branches.includes(pushedAs)) return "yes";
+    return upstream !== undefined && branches.includes(upstream) && (await revParse(g, `refs/remotes/origin/${local}`, top)) === null ? "unknown" : "no";
+  }
+  const names = await branchesAt(g, top, lh);
+  return names.length === 0 ? "unknown" : names.some((n) => branches.includes(n)) ? "yes" : "no";
+}
+
+/**
  * record's `recorded-at:` evidence: the repo, HEAD and checked-out branch of `dir`'s checkout (a committed
  * artifact's own, else where record runs); null outside a checkout with a hosted `origin`. `pushed` is the
  * pull request's name when that differs: the branch it tracks, or with none of its own name on `origin` the

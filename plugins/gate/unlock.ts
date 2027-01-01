@@ -99,6 +99,7 @@ import {
   isAtOrAfterCutover,
   isBlankGrant,
   isGateReviewReportEvidence,
+  isValidTargetRepo,
   LINEAR_REVIEW_GATE,
   linearReviewHead,
   type ListedReceipt,
@@ -114,7 +115,7 @@ import {
   type UClass,
   unlockReviewGates,
 } from "eris/gates-contract";
-import { recordedAtOf } from "./artifact";
+import { isCheckedBranch, recordedAtOf } from "./artifact";
 import { targetChanges } from "./burden";
 import { badDigest, type CheckInput, type Checking, humanGrantGap, type Judged, judgeReports, type Latest, listingReceiptsWithAt, openFindings, readListing, recordedBytes, statusOf } from "./check";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
@@ -268,6 +269,8 @@ export interface UnlockInput {
   readonly repo?: string | undefined;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
+  /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+  readonly headBranch?: string | undefined;
   /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
   readonly pr?: number | undefined;
   /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -569,10 +572,13 @@ export function announceCommand(
  * `define-future` is a planning-stage, strictly door-closing signal: its provenance comes either
  * from a committed `git` artifact (`repo` + full 40-hex `commit`) or from a verified `file`
  * artifact's `recorded-at:` evidence line (`repo` + full 40-hex `head`, attached by `gate record`
- * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases the repo must
- * match `expectedRepo` and the commit must lie strictly in `fork..head` (equal to or an ancestor of
- * `head`, and not an ancestor of the merge-base `fork`). Unbound file receipts, base/older-slice
- * commits, off-branch commits, wrong repos, and git errors all fail closed (AU1).
+ * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases `expectedRepo`
+ * and the recorded repo must be valid `<owner>/<repo>` slugs that match, the commit must lie
+ * strictly in `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the
+ * merge-base `fork`), and when recorded on an earlier commit naming a branch, that branch must
+ * match the checked branch (rejecting squash-merged parent slices on stacked branches). Unbound
+ * file receipts, missing/malformed repos, base/older-slice commits, off-branch commits, wrong
+ * repos, and git errors all fail closed (AU1, AU3).
  */
 export async function defineFutureBoundToPr(
   g: Git,
@@ -581,9 +587,11 @@ export async function defineFutureBoundToPr(
   head: string,
   fork: string,
   expectedRepo: string,
+  headBranch?: string,
 ): Promise<CommitBound> {
   let repo: string;
   let commit: string;
+  let branches: ReadonlyArray<string>;
   if (receipt.artifact._tag === "file") {
     const at = recordedAtOf(receipt);
     if (at === null) {
@@ -591,15 +599,25 @@ export async function defineFutureBoundToPr(
     }
     repo = at.repo;
     commit = at.commit;
+    branches = at.branches;
   } else {
     if (receipt.artifact.commit === undefined) return { bound: false, why: "the receipt names no commit" };
     repo = receipt.artifact.repo;
     commit = receipt.artifact.commit;
+    branches = SHA_40.test(receipt.artifact.ref) ? [] : [receipt.artifact.ref];
   }
   if (!SHA_40.test(commit)) return { bound: false, why: `recorded commit '${commit.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!SHA_40.test(head)) return { bound: false, why: `head '${head.slice(0, 40)}' is not a full 40-hex commit sha` };
   if (!SHA_40.test(fork)) return { bound: false, why: `merge-base '${fork.slice(0, 40)}' is not a full 40-hex commit sha` };
-  if (expectedRepo !== "" && repo.toLowerCase() !== expectedRepo.toLowerCase()) {
+  if (!isValidTargetRepo(expectedRepo)) {
+    const label = expectedRepo.replace(/\s+/g, " ").trim();
+    return { bound: false, why: `expected repo ${label || "(none)"} is not a valid <owner>/<repo> slug` };
+  }
+  if (!isValidTargetRepo(repo)) {
+    const label = repo.replace(/\s+/g, " ").trim();
+    return { bound: false, why: `recorded repo ${label || "(blank)"} is not a valid <owner>/<repo> slug` };
+  }
+  if (repo.toLowerCase() !== expectedRepo.toLowerCase()) {
     return { bound: false, why: `recorded on repo ${repo}, not ${expectedRepo}` };
   }
   const lc = commit.toLowerCase();
@@ -621,8 +639,16 @@ export async function defineFutureBoundToPr(
   if (ok(inFork)) {
     return { bound: false, why: `recorded at ${lc.slice(0, 12)}, which is already on the base ${lf.slice(0, 12)} (not a PR commit)` };
   }
-  if (inFork.kind === "exit" && inFork.code === 1) return { bound: true };
-  return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is already on the base ${lf.slice(0, 12)}` };
+  if (!(inFork.kind === "exit" && inFork.code === 1)) {
+    return { bound: false, why: `git could not check whether ${lc.slice(0, 12)} is already on the base ${lf.slice(0, 12)}` };
+  }
+  if (lc !== lh && branches.length > 0) {
+    const onBranch = await isCheckedBranch(g, top, lh, headBranch, branches);
+    if (onBranch === "no") {
+      return { bound: false, why: `recorded on ${branches.join(", pushed as ")}, which is not the branch checked here` };
+    }
+  }
+  return { bound: true };
 }
 
 /** Whether an external review gate's receipt is bound to `head` and to `--pr <N>`. */
@@ -1298,7 +1324,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   let dfStatus: string | undefined = judgedDf?.status;
   let dfStaleWhy: string | undefined;
   if (df !== undefined && dfStatus === "pass") {
-    const b = await defineFutureBoundToPr(g, top, df.receipt, head, fork, expectedRepo);
+    const b = await defineFutureBoundToPr(g, top, df.receipt, head, fork, expectedRepo, input.headBranch);
     if (!b.bound) {
       dfStatus = "stale-head";
       dfStaleWhy = b.why;

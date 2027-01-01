@@ -167,6 +167,8 @@ export interface UnlockInput {
     readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
+    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+    readonly headBranch?: string | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -261,12 +263,15 @@ export declare function announceCommand(input: Pick<UnlockInput, "issue" | "acti
  * `define-future` is a planning-stage, strictly door-closing signal: its provenance comes either
  * from a committed `git` artifact (`repo` + full 40-hex `commit`) or from a verified `file`
  * artifact's `recorded-at:` evidence line (`repo` + full 40-hex `head`, attached by `gate record`
- * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases the repo must
- * match `expectedRepo` and the commit must lie strictly in `fork..head` (equal to or an ancestor of
- * `head`, and not an ancestor of the merge-base `fork`). Unbound file receipts, base/older-slice
- * commits, off-branch commits, wrong repos, and git errors all fail closed (AU1).
+ * for file-backed `define-future` notes such as `<git-dir>/eris/...`). In both cases `expectedRepo`
+ * and the recorded repo must be valid `<owner>/<repo>` slugs that match, the commit must lie
+ * strictly in `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the
+ * merge-base `fork`), and when recorded on an earlier commit naming a branch, that branch must
+ * match the checked branch (rejecting squash-merged parent slices on stacked branches). Unbound
+ * file receipts, missing/malformed repos, base/older-slice commits, off-branch commits, wrong
+ * repos, and git errors all fail closed (AU1, AU3).
  */
-export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string): Promise<CommitBound>;
+export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */
 export interface HumanSignoffHead {
     readonly headSha: string;

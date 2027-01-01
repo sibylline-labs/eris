@@ -49,10 +49,11 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   evidence line (no diff bytes) and `check` re-derives the diff from it.
 - A `final-gates` receipt (and a file-backed `define-future` receipt, such as a note under `<git-dir>/eris/`)
   also carries `recorded-at: repo=… head=… branch=… pushed=…`: the HEAD and branch of
-  the checkout that holds a committed artifact, else of the one `record` runs in. `pushed` is the name the
+  the checkout that holds a committed artifact, else of the one `record` runs in (any caller-supplied
+  `recorded-at:` text evidence is stripped before appending). `pushed` is the name the
   branch has on `origin` at that commit, when it differs. `check` needs them to tell
   [which branch](#one-issue-several-pull-requests) the final gates ran on, and `--unlock merge` uses them
-  to prove a file-backed `define-future` receipt was recorded on a commit of the judged PR (`fork..head`).
+  to prove a file-backed `define-future` receipt was recorded on this branch and PR (`fork..head`).
   For `final-gates`, a `WARN` says when the receipt names
   no branch (a detached HEAD), or cannot name the pull request's (it tracks another branch and is not pushed,
   or tracks none and `origin` has several there).
@@ -534,9 +535,9 @@ targets whatever `--base` names, and in `gate ci`, which reads it from the event
 So does every other head-bound receipt: `surface-widen`, a `user_impact` class, `linear-review` and an
 `unlocked-<action>` announcement. `define-future` is a planning-stage, strictly door-closing signal: a verified
 `git` artifact or a verified `file` artifact (such as a note under `<git-dir>/eris/`) carrying `recorded-at:`
-provenance recorded on a commit of the PR (`fork..head`, matching the repo) stays bound across later PR commits
-and merges of the base, while unbound file artifacts (no `recorded-at:`), commits already on the base (including
-earlier merged slices), off-branch commits, wrong-repo artifacts, and git errors fail closed as `stale-head`.
+provenance recorded on a commit of the PR (`fork..head`, matching a valid `<owner>/<repo>` slug and, for earlier commits naming a branch, matching the checked branch) stays bound across later PR commits
+and merges of the base, while unbound file artifacts (no `recorded-at:`), missing/invalid repos, commits already on the base (including
+earlier merged slices or squash-merged parent slices from another branch), off-branch commits, wrong-repo artifacts, and git errors fail closed as `stale-head`.
 
 **The bar it was judged against.** Under `--unlock` and in the unlock leg of `gate ci`, a bound sign-off or
 bar receipt must also have been judged against everything the change is held to now. CI checks out a merge

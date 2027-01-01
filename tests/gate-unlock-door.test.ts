@@ -249,6 +249,7 @@ async function unlock(
     base?: string;
     repo?: string;
     headSha?: string;
+    headBranch?: string;
     registry?: string;
     registryExplicit?: boolean;
     action?: "merge" | "deploy" | "effect";
@@ -307,6 +308,7 @@ async function unlock(
       base,
       ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
       headSha,
+      ...(opts.headBranch !== undefined ? { headBranch: opts.headBranch } : {}),
       ...(opts.pr !== undefined ? { pr: opts.pr } : {}),
       registry: opts.registry ?? ".claude/surfaces.yml",
       ...(opts.registryExplicit !== undefined ? { registryExplicit: opts.registryExplicit } : {}),
@@ -3412,5 +3414,205 @@ ${REVIEW_SKILLS}`;
     expect(announceCommand({ issue: ISSUE, action: "effect", base: "origin/main", registry: ".claude/surfaces.yml" })).toBe(
       `eris gate check --issue ${ISSUE} --unlock effect --effect-kind <kind> --announce`,
     );
+
+    // Empty or malformed expectedRepo / recorded repo must fail closed, never accept foreign or non-slug repos.
+    const okAncestryGit = {
+      env: {},
+      run: async (argv: readonly string[]) =>
+        argv.includes(f)
+          ? { kind: "exit" as const, code: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
+          : { kind: "ok" as const, code: 0 as const, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
+    };
+    const emptyExpectedForeign = await defineFutureBoundToPr(okAncestryGit, "/tmp", fileWithAt(`recorded-at: repo=evil/other-repo head=${c}`), h, f, "");
+    expect(emptyExpectedForeign.bound).toBe(false);
+    expect(emptyExpectedForeign.bound ? "" : emptyExpectedForeign.why).toContain("valid <owner>/<repo>");
+
+    const emptyExpectedBadSlug = await defineFutureBoundToPr(okAncestryGit, "/tmp", fileWithAt(`recorded-at: repo=NOT_EVEN_A_SLUG head=${c}`), h, f, "");
+    expect(emptyExpectedBadSlug.bound).toBe(false);
+
+    const badExpectedSlug = await defineFutureBoundToPr(okAncestryGit, "/tmp", gitReceipt, h, f, "NOT_A_SLUG");
+    expect(badExpectedSlug.bound).toBe(false);
+
+    const badRecordedSlugFile = await defineFutureBoundToPr(okAncestryGit, "/tmp", fileWithAt(`recorded-at: repo=NOT_EVEN_A_SLUG head=${c}`), h, f, "acme/shop");
+    expect(badRecordedSlugFile.bound).toBe(false);
+    expect(badRecordedSlugFile.bound ? "" : badRecordedSlugFile.why).toContain("valid <owner>/<repo>");
+
+    const badRecordedSlugGit = await defineFutureBoundToPr(okAncestryGit, "/tmp", { artifact: { ...art, repo: "NOT_EVEN_A_SLUG" }, evidence: [] }, h, f, "acme/shop");
+    expect(badRecordedSlugGit.bound).toBe(false);
+    expect(badRecordedSlugGit.bound ? "" : badRecordedSlugGit.why).toContain("valid <owner>/<repo>");
+  });
+
+  // admits: integration: an unhosted checkout (expectedRepo=""), a caller-forged recorded-at: line when recordedAtEvidence returns null, and a squash-merged parent slice carried into a stacked child branch all previously satisfied defineFutureBoundToPr; git remotes, recordGate, and squash-merge history run at runtime.
+  it("fails closed on unhosted origin, strips caller-forged recorded-at evidence, and rejects squash-merged parent slices on stacked branches", async () => {
+    // 1. Checkout with no hosted origin and no --repo must fail closed on file-backed foreign/bad-slug and git-backed define-future receipts.
+    const unhosted = shop();
+    git(unhosted.d, "remote", "remove", "origin");
+    const unhostedNote = join(unhosted.d, ".git", "eris", "df.md");
+    mkdirSync(join(unhosted.d, ".git", "eris"), { recursive: true });
+    writeFileSync(unhostedNote, "# df\n");
+    const foreignFileDf = {
+      schema: "gate-receipt@v2",
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "file" as const, path: unhostedNote, sha256: sha256Hex("# df\n") },
+      actor: "op@example.com",
+      evidence: [line("door: two-way (+0 -0 ~0)"), line(`recorded-at: repo=evil/other-repo head=${unhosted.head} branch=feat`)],
+      recorded_at: "2026-11-20T08:00:00.000Z",
+    };
+    const badSlugFileDf = {
+      ...foreignFileDf,
+      evidence: [line("door: two-way (+0 -0 ~0)"), line(`recorded-at: repo=NOT_EVEN_A_SLUG head=${unhosted.head} branch=feat`)],
+    };
+    const unhostedScope = {
+      ...scoped("U1", unhosted.head),
+      artifact: { ...(scoped("U1", unhosted.head).artifact as Record<string, unknown>), copy: gzipCopy(REVIEW_DOC) },
+    };
+    const unhostedGitDf = {
+      ...defineFuture(unhosted.head, ["door: two-way (+0 -0 ~0)"]),
+      artifact: { ...(defineFuture(unhosted.head, ["door: two-way (+0 -0 ~0)"]).artifact as Record<string, unknown>), copy: gzipCopy(REVIEW_DOC) },
+    };
+    for (const dfReceipt of [foreignFileDf, badSlugFileDf, unhostedGitDf]) {
+      const res = await unlock(unhosted.d, { issue: [dfReceipt, unhostedScope], headSha: unhosted.head });
+      expect({ rc: res.rc, door: res.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+      expect(res.stderr).toContain("valid <owner>/<repo>");
+    }
+
+    // 2. Recording define-future from a non-git directory (or unhosted checkout where recordedAtEvidence is null)
+    // with a forged --evidence "recorded-at: ..." must strip the forged line so unlock fails closed.
+    const { d, head } = shop();
+    const outsideDir = tmp({ "forged-df.md": "# forged define-future\n" });
+    const outsideNote = join(outsideDir, "forged-df.md");
+    const forgedRec = await runGate(
+      [
+        "record",
+        "define-future",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        outsideNote,
+        "--evidence",
+        "door: two-way (+0 -0 ~0)",
+        "--evidence",
+        `recorded-at: repo=acme/shop head=${head} branch=feat`,
+        "--evidence",
+        `  RECORDED-AT: repo=acme/shop head=${head} branch=feat`,
+        "--actor",
+        "op@example.com",
+      ],
+      outsideDir,
+    );
+    expect(forgedRec.code).toBe(0);
+    const forgedPayload = store[ISSUE]!.at(-1)!.payload as { evidence: Array<{ kind: string; content?: string }> };
+    expect(forgedPayload.evidence.some((e) => e.kind === "text" && /^\s*recorded-at:/i.test(e.content ?? ""))).toBe(false);
+    const forgedUnlock = await unlock(d, { issue: [forgedPayload, scoped("U1", head)], headSha: head });
+    expect({ rc: forgedUnlock.rc, door: forgedUnlock.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+    expect(forgedUnlock.stderr).toContain("no recorded-at PR provenance");
+
+    // In a hosted repo, caller-forged recorded-at: is stripped and replaced only by the authentic git recorded-at: line.
+    const hostedNote = join(d, ".git", "eris", "hosted-df.md");
+    mkdirSync(join(d, ".git", "eris"), { recursive: true });
+    writeFileSync(hostedNote, "# hosted define-future\n");
+    const hostedRec = await runGate(
+      [
+        "record",
+        "define-future",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        hostedNote,
+        "--evidence",
+        "door: two-way (+0 -0 ~0)",
+        "--evidence",
+        `recorded-at: repo=evil/other head=${"0".repeat(40)} branch=forged`,
+        "--actor",
+        "op@example.com",
+      ],
+      d,
+    );
+    expect(hostedRec.code).toBe(0);
+    const hostedPayload = store[ISSUE]!.at(-1)!.payload as { evidence: Array<{ kind: string; content?: string }> };
+    const recordedAtLines = hostedPayload.evidence.filter((e) => e.kind === "text" && /^\s*recorded-at:/i.test(e.content ?? ""));
+    expect(recordedAtLines.length).toBe(1);
+    expect(recordedAtLines[0]!.content).toBe(`recorded-at: repo=acme/shop head=${head} branch=feat`);
+
+    // 3. Stacked slice after squash merge: slice-1 records two-way define-future at sliceOneCommit, slice-2 branches from it,
+    // slice-1 is squash-merged into main (whose parent is initial main, not sliceOneCommit), and slice-2 merges main.
+    // Even though sliceOneCommit is an ancestor of mergedSliceTwo and not an ancestor of squashedMain, slice-1's receipt must NOT satisfy slice-2.
+    const stacked = shop();
+    git(stacked.d, "checkout", "-q", "-b", "slice-1", "main");
+    write(stacked.d, "src/auth/login.ts", "export const a = 10;\n");
+    write(stacked.d, "thoughts/s1-df.md", "# slice 1 define-future\n");
+    git(stacked.d, "add", "-A");
+    git(stacked.d, "commit", "-q", "-m", "slice 1 work");
+    const sliceOneCommit = git(stacked.d, "rev-parse", "HEAD");
+    const sliceOneFileNote = join(stacked.d, ".git", "eris", "s1-df.md");
+    mkdirSync(join(stacked.d, ".git", "eris"), { recursive: true });
+    writeFileSync(sliceOneFileNote, "# slice one file df\n");
+    const sliceOneFileDf = {
+      schema: "gate-receipt@v2",
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "file" as const, path: sliceOneFileNote, sha256: sha256Hex("# slice one file df\n") },
+      actor: "op@example.com",
+      evidence: [line("door: two-way (+0 -0 ~0)"), line(`recorded-at: repo=acme/shop head=${sliceOneCommit} branch=slice-1`)],
+      recorded_at: "2026-11-20T08:00:00.000Z",
+    };
+    const sliceOneGitDf = {
+      schema: "gate-receipt@v2",
+      gate: "define-future",
+      issue: ISSUE,
+      verdict: "PASS",
+      artifact: { _tag: "git" as const, repo: "acme/shop", ref: "slice-1", commit: sliceOneCommit, path: "thoughts/s1-df.md", sha256: sha256Hex("# slice 1 define-future\n") },
+      actor: "op@example.com",
+      evidence: [line("door: two-way (+0 -0 ~0)")],
+      recorded_at: "2026-11-20T08:00:00.000Z",
+    };
+
+    // slice-2 branches from sliceOneCommit and adds its own change.
+    git(stacked.d, "checkout", "-q", "-b", "slice-2");
+    write(stacked.d, "src/auth/login.ts", "export const a = 20;\n");
+    git(stacked.d, "add", "src/auth/login.ts");
+    git(stacked.d, "commit", "-q", "-m", "slice 2 work");
+
+    // slice-1 is squash-merged into main (creating a squash commit whose only parent is initial main, not sliceOneCommit).
+    git(stacked.d, "checkout", "-q", "main");
+    git(stacked.d, "merge", "-q", "--squash", "slice-1");
+    git(stacked.d, "commit", "-q", "-m", "squash slice 1");
+    git(stacked.d, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const squashedMain = git(stacked.d, "rev-parse", "HEAD");
+
+    // slice-2 merges main: sliceOneCommit is still in squashedMain..mergedSliceTwo by commit ancestry alone.
+    git(stacked.d, "checkout", "-q", "slice-2");
+    git(stacked.d, "merge", "-q", "-X", "ours", "--no-edit", "main");
+    const mergedSliceTwo = git(stacked.d, "rev-parse", "HEAD");
+
+    // Both local branch detection and explicit CI headBranch must reject slice-1's file and git receipts on slice-2.
+    for (const earlierSliceReceipt of [sliceOneFileDf, sliceOneGitDf]) {
+      const localRes = await unlock(stacked.d, { issue: [earlierSliceReceipt, scoped("U1", mergedSliceTwo)], base: squashedMain, headSha: mergedSliceTwo });
+      expect({ rc: localRes.rc, door: localRes.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+      expect(localRes.stderr).toContain("not the branch checked here");
+
+      const ciRes = await unlock(stacked.d, { issue: [earlierSliceReceipt, scoped("U1", mergedSliceTwo)], base: squashedMain, headSha: mergedSliceTwo, headBranch: "slice-2" });
+      expect({ rc: ciRes.rc, door: ciRes.stdout.split("\n")[0] }).toEqual({ rc: 3, door: "@door\tone-way\tdefine-future stale-head" });
+      expect(ciRes.stderr).toContain("not the branch checked here");
+    }
+
+    // A receipt recorded on slice-2 itself (or local branch pushed as slice-2) passes cleanly with headBranch: "slice-2".
+    const pushedAliasDf = {
+      ...sliceOneFileDf,
+      evidence: [line("door: two-way (+0 -0 ~0)"), line(`recorded-at: repo=acme/shop head=${sliceOneCommit} branch=wt pushed=slice-2`)],
+    };
+    const sameBranchCi = await unlock(stacked.d, { issue: [pushedAliasDf, scoped("U1", mergedSliceTwo)], base: squashedMain, headSha: mergedSliceTwo, headBranch: "slice-2" });
+    expect({ rc: sameBranchCi.rc, door: sameBranchCi.stdout.split("\n")[0], last: sameBranchCi.stdout.split("\n").at(-2) }).toEqual({
+      rc: 0,
+      door: `@door\ttwo-way\tdefine-future, rung ${AUTO} (U1:auth)`,
+      last: "@unlock\tnot-needed\tmerge",
+    });
   });
 });
