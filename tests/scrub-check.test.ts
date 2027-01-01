@@ -164,6 +164,39 @@ describe("the history scan", () => {
   });
 });
 
+describe("the history scan after an action pin moves", () => {
+  // admits: integration: the old pin stays in every earlier commit, and with only the current workflows read for pins the first bump turned the gate red for good; only a real history shows it.
+  it("accepts a pin a workflow once held, and still reports one that none did", () => {
+    /** When past pins are not read, moving an action's pin fails every later pull request; when they are read too widely, a cited foreign commit passes. Observed at the CLI's exit and output. */
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "scrub-pins-")));
+    try {
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+        if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+      };
+      const history = () => {
+        const r = Bun.spawnSync(["bun", SCRIPT, "--history"], { cwd: dir, env: { ...process.env, ...PINNED } });
+        return { rc: r.exitCode, hits: r.stdout.toString().split("\n").filter((l) => l !== "").length };
+      };
+      const pin = (sha: string) => writeFileSync(join(dir, ".github/workflows/ci.yml"), `env:\n  TOOL_SHA: ${sha}\nsteps:\n  - uses: acme/tool@${sha} # v1\n`);
+      mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+      git("init", "-q");
+      pin(KNOWN_SHA);
+      git("add", "-A");
+      git("commit", "-q", "-m", "pin");
+      pin("a1".repeat(20));
+      git("commit", "-q", "-am", "move the pin");
+      expect(history()).toEqual({ rc: 0, hits: 0 });
+      writeFileSync(join(dir, "a.md"), `see ${FOREIGN_SHA}\n`);
+      git("add", "-A");
+      git("commit", "-q", "-m", "cite");
+      expect(history()).toEqual({ rc: 1, hits: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("denylistRule", () => {
   const deny = denylistRule(["# a comment", "", "acme", "  zork  "])!;
   const denied = (text: string) => scan("src/a.ts", text, { extra: [deny], extraOnly: true }).length;
