@@ -258,7 +258,7 @@ for (const [name, make] of [
       }
     });
 
-    // admits: a repeat stored as a second ask or spending session budget, a repeat joined past a full budget, or a stronger repeat folded into a weaker ask
+    // admits: integration: a repeat stored as a second ask or spending session budget, a repeat joined past a full budget, or a stronger repeat folded into a weaker ask
     it("a repeat joins the open ask (+N) without spending budget unless stronger, and is refused once the session is at budget", async () => {
       const h = await make({});
       const session = { key: "sess-1", budget: 2 };
