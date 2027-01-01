@@ -24,6 +24,7 @@ import {
   readDoctrineFile,
   succeed,
   type DatedReport,
+  effectiveAsk,
   effectiveRemediate,
   type Finding,
   GATE_MAX_ROUNDS_CAP,
@@ -43,7 +44,8 @@ import {
 } from "eris/gates-contract";
 import { fromOutcome, type GitCtx, type VerbContext } from "../../src/cli/gateway";
 import { GateFailure, invalidListingFailure } from "./failure";
-import type { GateDeps } from "./gate";
+import { type GateDeps, verbFor } from "./gate";
+import { raiseOnce } from "./notice";
 import type { GateDefaults } from "./index";
 import { listGateReceipts, recordGateReceipt } from "./sdk-helpers";
 import type { LaunchRound } from "./subcommands";
@@ -296,6 +298,48 @@ function reportLines(state: RemediationState): string[] {
     }),
   );
 }
+
+interface HandOff {
+  readonly comment: string;
+  readonly max: number;
+  readonly lines: ReadonlyArray<string>;
+  readonly link?: string | undefined;
+  readonly paused: boolean;
+}
+
+/** The blocking ask of a hand-off, once per hand-off receipt. The receipt holds the gate either way, so a failure only warns. */
+const askHandOff = (input: RemediateInput, h: HandOff) =>
+  Effect.promise(async () => {
+    const title = `Remediation hand-off on ${input.issue} (receipt ${h.comment})`;
+    let why: string | null;
+    try {
+      const v = await verbFor(input.ctx, input.gateDefaults, { home: input.home, cwd: input.cwd, ...input.gateDeps }, input.issue);
+      const failed = await raiseOnce(
+        { ep: await v.endpoint(), raise: input.gateDefaults.raiseAsk, paused: h.paused },
+        {
+          issue: input.issue,
+          question:
+            `${title}: max_rounds ${h.max} reached with open findings. Sign off? The sign-off is recorded with ` +
+            `'eris gate record remediate --issue ${input.issue} --verdict PASS --artifact <note> --authorized "<name> asked: <request>"'.\n` +
+            h.lines.join("\n"),
+          blocking: true,
+          door: "one-way",
+          options: [
+            { id: "sign-off", label: "Sign off the hand-off" },
+            { id: "keep-blocked", label: "Leave it blocked" },
+          ],
+          links: h.link === undefined ? [] : [h.link],
+          actor: input.actor,
+          actorInfo: input.actorInfo,
+        },
+        title,
+      );
+      why = failed?.slug ?? null;
+    } catch (e) {
+      why = e instanceof GateFailure ? e.failure.slug : e instanceof Error ? e.name : "unknown";
+    }
+    if (why !== null) input.ctx.stderr.write(`WARN the hand-off ask was not raised (${why}); re-run 'eris gate remediate' to raise it\n`);
+  });
 
 /** A lock older than this is a dead caller's: taken over, never waited on. */
 export const LOCK_STALE_MS = 10 * 60_000;
@@ -685,6 +729,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
   const invalid = read === null || file === undefined ? null : invalidDoctrine(file, read);
   const posture = activePosture(yield* fromOutcome(invalid === null ? succeed(read) : fail(invalid)));
   const eff = effectiveRemediate(posture?.policy);
+  const asksPaused = effectiveAsk(posture?.policy).mode === "paused";
   const gateDeps: GateDeps = { home: input.home, cwd: input.cwd, now: () => input.now, ...input.gateDeps };
   const listing = yield* Effect.tryPromise({
     try: () => listGateReceipts(input.ctx, input.gateDefaults, input.issue, gateDeps),
@@ -879,6 +924,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
     case "pending":
       return { kind: "pending", n: plan.n, max: plan.max, session: plan.session } as RemediateOutcome;
     case "handed-off":
+      yield* askHandOff(input, { comment: plan.comment, max: plan.max, lines: reportLines(state), paused: asksPaused });
       return { kind: "hand-off", max: plan.max, comment: plan.comment, recorded: false } as RemediateOutcome;
     case "exhausted": {
       const dir = join(yield* gitDir(input.git, input.cwd), "eris");
@@ -923,6 +969,7 @@ const remediateStep = fn("Remediate.run")(function* (input: RemediateInput, comm
           ),
         catch: fromGateFailure,
       });
+      yield* askHandOff(input, { comment: written.commentId, max: plan.max, lines, link: written.linkUrl, paused: asksPaused });
       return { kind: "hand-off", max: plan.max, comment: written.commentId, recorded: true } as RemediateOutcome;
     }
     case "launch": {

@@ -36,6 +36,7 @@ import {
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { commitBoundToHead, type Git } from "./git";
 import type { ReceiptLink } from "./index";
+import { type NoticeSink, raiseOnce } from "./notice";
 import { recordGate } from "./record";
 
 /** The gate a lock or its lift is recorded under, on the surface's ledger. */
@@ -301,6 +302,8 @@ export interface AnnounceInput {
   readonly readRetry: RetryOpts;
   readonly writeRetry: RetryOpts;
   readonly receiptLink?: ReceiptLink | null | undefined;
+  /** Where the announcement is also raised as an ask; absent raises none. */
+  readonly notice?: Omit<NoticeSink, "ep"> | undefined;
   readonly out: (line: string) => void;
   readonly warn: (line: string) => void;
 }
@@ -497,11 +500,13 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     reportLine(input.bar),
     `doctrine: ${input.posture}`,
   ];
+  const written: string[] = [];
+  const links: string[] = [];
   const writeRun = { ep: input.ep, g: input.g, cwd: input.cwd, now: input.now, retry: input.writeRetry };
   const record = async (issue: string, surface: string, existing: ReadonlyArray<ListedReceipt>, since?: string): Promise<"already" | "recorded" | "locked"> => {
     if (await announcedAt(existing, gate, input.issue, issue, head, input.g, input.top, since)) return "already";
     try {
-      await recordGate(writeRun, {
+      const done = await recordGate(writeRun, {
         gate,
         issue,
         verdict: "PASS",
@@ -513,6 +518,8 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         commentId: commentIdFor(`${issue}|${input.action}|${head}${since !== undefined ? `|${since}` : ""}`),
         allowReservedGate: true,
       });
+      written.push(`${done.commentId} on ${issue}`);
+      if (done.linkUrl !== undefined) links.push(done.linkUrl);
       return "recorded";
     } catch (err) {
       // A concurrent announce at this head took the comment id with another timestamp: the store refuses the second as a conflict.
@@ -645,6 +652,29 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   const overshotFinal = await recheckBudgets();
   if (overshotFinal.length > 0) {
     return { kind: "budget-exhausted", surfaces: overshotFinal, ...(recordedAny || issueRecorded ? { partial: true as const } : {}) };
+  }
+  if (input.notice !== undefined) {
+    const on = input.surfaces.map((s) => s.name).join(",");
+    const stem = `Unlocked one-way ${input.action} on ${on || allSurfaceNames || "no surface"} (${input.issue} `;
+    const title = `${stem}@ ${head.slice(0, 12)})`;
+    const receipts = written.length > 0 ? written.join(", ") : `${gate} on ${[...new Set([...input.surfaces.map((s) => s.ledger), input.issue])].join(", ")}`;
+    const failed = await raiseOnce(
+      { ...input.notice, ep: input.ep },
+      {
+        issue: input.issue,
+        question: `${title}: announced; nothing waits on an answer. Hold this ask to stop the issue's close.\nReceipts: ${receipts}`,
+        blocking: false,
+        door: "two-way",
+        options: [],
+        links,
+        headSha: head,
+        actor: input.actor,
+        actorInfo: input.actorInfo,
+      },
+      // A run that wrote no receipt is a retry: an ask for an earlier head it is bound to already announces it.
+      written.length > 0 ? title : stem,
+    );
+    if (failed !== null) stop(failed);
   }
   return { kind: "recorded" };
 }

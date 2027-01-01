@@ -35,6 +35,7 @@ const loopRuntimes = (): readonly string[] => ["claude", ...Object.keys(LOOP_DEF
 
 /** The gate verbs read the org's pulled, verified tree for their doctrine, profiles and policy sha; `monotone`, `schema` and `linear-review` come from `gatePlugin` by default. */
 const GATE_DEFAULTS: GateDefaults = {
+  raiseAsk: async (ep, notice) => (await import("./ask/notice")).raiseNotice(ep, notice),
   pulled: async (ctx, req) => (await import("./doctrine/pull")).pulledTree(ctx, req),
   gateSummary: "Gate receipts on tracker issues (record, skip, check, monotone, schema, remediate, linear-review, parity, ci); not feature flags",
   subcommands: {

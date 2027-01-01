@@ -72,6 +72,7 @@
 import { join, posix } from "node:path";
 import {
   activePosture,
+  effectiveAsk,
   AUDIT_TTL,
   DEFAULT_AUDIT_TTL,
   DEFAULT_CHANGE_BUDGET,
@@ -114,7 +115,7 @@ import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { baseGap, onDefaultBranch, originHost, readContained } from "./contained";
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, forkOf, type Git, isAncestor, isCleanMerge, ok, originSlug, repoRoot, revParse, run, shellQuote, soleMergeBase, untrackedFiles } from "./git";
-import type { ChangeImpact, ChangeImpactRequest, GateReviews, ReceiptLink } from "./index";
+import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { barPaths, gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
@@ -295,6 +296,8 @@ export interface UnlockInput {
         readonly actorInfo?: GateActor | undefined;
         readonly writeRetry: RetryOpts;
         readonly receiptLink?: ReceiptLink | null | undefined;
+        /** The build's asks client (`GateDefaults.raiseAsk`). */
+        readonly raiseAsk?: GateDefaults["raiseAsk"];
       }
     | undefined;
   readonly out: (line: string) => void;
@@ -1604,6 +1607,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       readRetry: input.readRetry,
       writeRetry: input.announce.writeRetry,
       receiptLink: input.announce.receiptLink,
+      notice: { raise: input.announce.raiseAsk, paused: effectiveAsk(posture?.policy).mode === "paused" },
       out: input.out,
       warn: input.warn,
     });
