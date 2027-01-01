@@ -60,7 +60,8 @@ export async function gatherProvenance(opts: ProvenanceOptions = {}): Promise<Ya
   const cwd = opts.cwd ?? process.cwd();
   const pid = opts.pid ?? process.pid;
   const ppid = opts.ppid ?? process.ppid;
-  const run: Runner = opts.run ?? ((cmd, dir, ms) => runBounded(cmd, dir, ms, { env: childEnv(withoutBearers(env)) }));
+  const spawnEnv = childEnv(withoutBearers({ ...(env.PATH === undefined && process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}), ...env }));
+  const run: Runner = opts.run ?? ((cmd, dir, ms) => runBounded(cmd, dir, ms, { env: spawnEnv }));
 
   const provenance: { -readonly [K in keyof YakProvenance]: YakProvenance[K] } = {};
 
