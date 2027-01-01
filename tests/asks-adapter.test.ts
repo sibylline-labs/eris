@@ -286,6 +286,7 @@ for (const [name, make] of [
     it("the same issue and question with a different decision identity is a distinct ask", async () => {
       const h = await make({});
       const variants: ReadonlyArray<readonly [string, object]> = [
+        ["issue", { binds: { ...DECISION.binds, issue: "ABC-2" } }],
         ["pr", { binds: { ...DECISION.binds, pr: 13 } }],
         ["no pr", { binds: { issue: "ABC-1" } }],
         ["repo", { binds: { ...DECISION.binds, repo: "acme/other" } }],
@@ -327,6 +328,19 @@ for (const [name, make] of [
       const oneWay = value(await run(h.layer, (a) => a.create(decision({ question: "Deploy?", door: "one-way", timeout_hours: undefined }))));
       const twoWay = value(await run(h.layer, (a) => a.create(decision({ question: "Deploy?", timeout_hours: undefined }))));
       expect([twoWay.id, twoWay.duplicates]).toEqual([oneWay.id, 1]);
+    });
+
+    // admits: integration: a double folding a repeat into a weaker or already closed ask, so a one-way door or a fresh question is lost
+    it("a one-way repeat of a two-way ask, and a repeat of an answered ask, are distinct asks", async () => {
+      const h = await make({});
+      const ask = decision({ timeout_hours: undefined });
+      const twoWay = value(await run(h.layer, (a) => a.create(ask)));
+      const oneWay = value(await run(h.layer, (a) => a.create({ ...ask, door: "one-way" })));
+      expect([oneWay.id === twoWay.id, oneWay.duplicates]).toEqual([false, 0]);
+      h.answer(twoWay.id, { option: "yes", by: "@ana", at: "2026-11-02T18:00:00.000Z", via: "slack" });
+      h.answer(oneWay.id, { option: "yes", by: "@ana", at: "2026-11-02T18:00:00.000Z", via: "slack" });
+      const again = value(await run(h.layer, (a) => a.create(ask)));
+      expect([[twoWay.id, oneWay.id].includes(again.id), again.state]).toEqual([false, "open"]);
     });
 
     // admits: an over-budget session still creating asks, or 409 ask_budget_exceeded not mapped to ask-budget-exceeded with open list
