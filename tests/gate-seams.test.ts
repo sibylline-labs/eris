@@ -135,7 +135,7 @@ beforeAll(() => {
         );
       }
       if (s.method === "GET" && s.path.startsWith("/v1/gates/artifacts/")) return problem(404, "artifact_not_found");
-      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks });
+      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks, next: null });
       return problem(404, "not_found");
     },
   });

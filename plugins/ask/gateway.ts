@@ -4,11 +4,13 @@
  *
  *   POST /v1/asks                 AskCreate → 201 <ask>
  *   GET  /v1/asks/<id>            → 200 <ask> | 404 ask_not_found
- *   GET  /v1/asks?issue=&state=&blocking=   → 200 { asks: [<ask>] }
+ *   GET  /v1/asks?issue=&state=&blocking=&limit=&cursor=
+ *                                 → 200 { asks: [<ask>], next }
  *   POST /v1/asks/<id>/withdraw   {note?} → 200 <ask> | 409 ask_not_open | 403 human_required
  *
  * A single ask
- * is served bare (with a `notice` this client ignores), a listing as `{ asks }`.
+ * is served bare (with a `notice` this client ignores), a listing as `{ asks, next }`, read page by page
+ * until `next` is null.
  *
  * Every reply is decoded against `ask@1` (contract.ts); a body it does not
  * describe is `asks-contract-mismatch`. Refusals map to one precondition slug
@@ -26,6 +28,8 @@ import * as Schema from "effect/Schema";
 import { ErisError, HeraHttp, RateLimitedError, decodeResult } from "@sibylline-labs/hera/cli";
 import { bearerOriginProblem, loginUrlRefused } from "../../src/cli/gateway";
 import {
+  ASKS_LIST_MAX,
+  ASKS_MAX_PAGES,
   Ask,
   AskMetrics,
   BudgetOpenAsk,
@@ -48,6 +52,8 @@ import { AsksAdapter, type AsksAdapterShape } from "./service";
 export const ASKS_PATH = "/v1/asks";
 const TIMEOUT_MS = 20_000;
 const REPLY_MAX_BYTES = 1024 * 1024;
+/** A page is up to `ASKS_LIST_MAX` asks, each as large as a create body may be (64 KiB). */
+const LIST_REPLY_MAX_BYTES = 8 * 1024 * 1024;
 
 export interface GatewayAsksOptions {
   readonly baseUrl: string;
@@ -55,7 +61,8 @@ export interface GatewayAsksOptions {
   readonly fetch?: typeof globalThis.fetch | undefined;
 }
 
-const ManyAsks = Schema.Struct({ asks: Schema.Array(Ask) });
+/** `next` is required: a reply without it cannot say whether it is the whole listing. */
+const ManyAsks = Schema.Struct({ asks: Schema.Array(Ask), next: Schema.NullOr(Schema.NonEmptyString) });
 const BudgetProblem = Schema.Struct({
   fields: Schema.Struct({
     budget: Schema.Number,
@@ -134,18 +141,27 @@ function gatewayShape(opts: GatewayAsksOptions): AsksAdapterShape {
   return {
     create: (ask: AskCreate) => one("", "the ask create", HeraHttp.post(base, { ...common, body: ask, schema: Ask })),
     get: (id) => one(id, `the read of ask ${id}`, HeraHttp.get(`${base}/${encodeURIComponent(id)}`, { ...common, schema: Ask })),
-    list: (q: AskQuery) => {
-      const params = new URLSearchParams();
-      if (q.issue !== undefined) params.set("issue", q.issue);
-      if (q.state !== undefined) params.set("state", q.state);
-      if (q.blocking !== undefined) params.set("blocking", String(q.blocking));
-      if (q.limit !== undefined) params.set("limit", String(q.limit));
-      const qs = params.toString();
-      return Effect.mapBoth(HeraHttp.get(qs === "" ? base : `${base}?${qs}`, { ...common, schema: ManyAsks }), {
-        onFailure: (e) => mapFailure("", "the asks listing", e),
-        onSuccess: (r) => r.data.asks,
-      });
-    },
+    list: (q: AskQuery) =>
+      Effect.gen(function* () {
+        const params = new URLSearchParams();
+        if (q.issue !== undefined) params.set("issue", q.issue);
+        if (q.state !== undefined) params.set("state", q.state);
+        if (q.blocking !== undefined) params.set("blocking", String(q.blocking));
+        params.set("limit", String(ASKS_LIST_MAX));
+        const rows: Ask[] = [];
+        const seen = new Set<string>();
+        for (let page = 0; page < ASKS_MAX_PAGES; page += 1) {
+          const { data } = yield* Effect.mapError(HeraHttp.get(`${base}?${params.toString()}`, { ...common, maxBytes: LIST_REPLY_MAX_BYTES, schema: ManyAsks }), (e) =>
+            mapFailure("", "the asks listing", e),
+          );
+          rows.push(...data.asks);
+          if (data.next === null) return rows;
+          if (seen.has(data.next)) return yield* Effect.fail(asksContractMismatch("the asks listing repeated a page cursor"));
+          seen.add(data.next);
+          params.set("cursor", data.next);
+        }
+        return yield* Effect.fail(asksContractMismatch(`the asks listing did not end within ${ASKS_MAX_PAGES} pages`));
+      }),
     withdraw: (id, note) =>
       one(id, `the withdraw of ask ${id}`, HeraHttp.post(`${base}/${encodeURIComponent(id)}/withdraw`, { ...common, body: note === undefined ? {} : { note }, schema: Ask })),
     metrics: (since: string) => {

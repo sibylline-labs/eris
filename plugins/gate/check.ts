@@ -989,25 +989,16 @@ export function askMatchesPrContext(
 
 /**
  * The asks holding the gate (open and blocking, or held) bound to the issue, or to `targetPr`, by id
- * in first-seen order. Every row is kept only when its `binds` match the read and it holds, so a server that ignored
- * a filter cannot pass an ask through. A full page fails closed: asks past it may be open.
+ * in first-seen order. Every page is read, and a row is kept only when it holds.
  */
 async function fetchOpenBlockingAsks(ep: GatesEndpoint, issue: string, targetPr?: number): Promise<AskRow[]> {
-  const read = async (q: { issue?: string; state: "open" | "held"; blocking?: true }): Promise<ReadonlyArray<AskRow>> => {
-    const rows = unwrap(await listAsks(ep, { ...q, limit: ASKS_LIST_MAX }));
-    if (rows.length >= ASKS_LIST_MAX) {
-      precondition(
-        "asks-listing-truncated",
-        `the asks listing returned a full page of ${rows.length}; asks past that page may be open, so the check fails closed`,
-        "Answer or withdraw stale asks to bring the open blocking set under the page, or page the asks route and update eris.",
-      );
-    }
-    return rows;
-  };
+  const read = async (q: { issue?: string; pr?: number; state: "open" | "held"; blocking?: true }): Promise<ReadonlyArray<AskRow>> =>
+    unwrap(await listAsks(ep, { ...q, limit: ASKS_LIST_MAX }));
   const live = (a: AskRow) => a.state === "held" || (a.state === "open" && a.blocking);
-  const holding = async (q: { issue?: string }) => [...(await read({ ...q, state: "open", blocking: true })), ...(await read({ ...q, state: "held" }))].filter(live);
+  const holding = async (q: { issue?: string; pr?: number }) => [...(await read({ ...q, state: "open", blocking: true })), ...(await read({ ...q, state: "held" }))].filter(live);
   const rows = (await holding({ issue })).filter((a) => a.binds.issue === issue);
-  if (targetPr !== undefined) rows.push(...(await holding({})).filter((a) => a.binds.pr === targetPr));
+  // A second read: the server's `pr` filter leaves out the issue's asks that are bound to no PR.
+  if (targetPr !== undefined) rows.push(...(await holding({ pr: targetPr })));
   const open = new Map<string, AskRow>();
   for (const a of rows) if (!open.has(a.id)) open.set(a.id, a);
   return [...open.values()];

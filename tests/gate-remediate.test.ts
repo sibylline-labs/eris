@@ -576,7 +576,7 @@ beforeAll(() => {
           { status: 201 },
         );
       }
-      if (req.method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [] });
+      if (req.method === "GET" && url.pathname === "/v1/asks") return Response.json({ asks: [], next: null });
       return Response.json({ status: 404, code: "not_found" }, { status: 404 });
     },
   });

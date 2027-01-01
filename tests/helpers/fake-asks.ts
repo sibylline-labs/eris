@@ -17,7 +17,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { ErisError, ErrorSlug, RateLimitedError } from "@sibylline-labs/hera/cli";
 import {
-  ASKS_LIST_DEFAULT,
   ASK_SCHEMA,
   Ask,
   AskCreate,
@@ -239,7 +238,6 @@ export function makeFakeAsks(opts: FakeAsksOptions = {}): FakeAsks {
                 (q.state === undefined || a.state === q.state) &&
                 (q.blocking === undefined || a.blocking === q.blocking),
             )
-            .slice(0, q.limit ?? ASKS_LIST_DEFAULT),
         ),
       ),
     // The fake keeps no Linear thread, so the note is not stored.

@@ -233,7 +233,7 @@ beforeAll(() => {
       if (s.method === "POST" && s.path === "/v1/gates/receipts") {
         return handleReceiptPost(JSON.parse(s.body));
       }
-      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [] });
+      if (s.method === "GET" && s.path === "/v1/asks") return Response.json({ asks: [], next: null });
       return problem(404, "not_found");
     },
   });

@@ -11,7 +11,7 @@ export function fakeAsks() {
     /** When set, every create answers this status. */
     refuse: 0,
     answer(method: string, body: string): { status: number; body: unknown } {
-      if (method === "GET") return { status: 200, body: { asks: rows } };
+      if (method === "GET") return { status: 200, body: { asks: rows, next: null } };
       if (state.refuse !== 0) return { status: state.refuse, body: { status: state.refuse, code: "unavailable" } };
       const made = { ...(JSON.parse(body) as AskCreate), id: `ask_${rows.length + 1}`, state: "open" };
       rows.push(made);
