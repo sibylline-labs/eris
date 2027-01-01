@@ -34,7 +34,7 @@ import {
   type UNLOCK_ACTIONS,
 } from "eris/gates-contract";
 import { assertValidListing, precondition, stop, unwrap } from "./failure";
-import { commitBoundToHead, type Git } from "./git";
+import { commitBoundToHead, type Git, revParse } from "./git";
 import type { ReceiptLink } from "./index";
 import { type NoticeSink, raiseOnce } from "./notice";
 import { recordGate } from "./record";
@@ -489,21 +489,15 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
   // What the notice names: the receipts that announce this unlock, and the heads they announce it at.
   let wrote = false;
   const receipts = new Set<string>();
-  const heads = new Set<string>([head]);
   const links: string[] = [];
-  const noteAnnounced = async (matches: ReadonlyArray<ListedReceipt>, ledger: string): Promise<void> => {
-    for (const c of matches) {
-      receipts.add(`${c.id} on ${ledger}`);
-      for (const h of headsOf(c, gate, input.issue, ledger)) {
-        if (h === head || (await commitBoundToHead(input.g, input.top, h, head)).bound) heads.add(h);
-      }
-    }
+  const noteAnnounced = (matches: ReadonlyArray<ListedReceipt>, ledger: string): void => {
+    for (const c of matches) receipts.add(`${c.id} on ${ledger}`);
   };
   const writeRun = { ep: input.ep, g: input.g, cwd: input.cwd, now: input.now, retry: input.writeRetry };
   const record = async (issue: string, surface: string, existing: ReadonlyArray<ListedReceipt>, since?: string): Promise<"already" | "recorded" | "locked"> => {
     const matches = await matchingAnnouncements(existing, gate, input.issue, issue, head, input.g, input.top, since);
     if (matches.length > 0) {
-      await noteAnnounced(matches, issue);
+      noteAnnounced(matches, issue);
       return "already";
     }
     try {
@@ -535,7 +529,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
       const sinceNs = since === undefined ? undefined : parseTimestampNs(since);
       const raced = now.receipts.filter((c) => (sinceNs === undefined || afterInstant(c.createdAt, sinceNs)) && carries(c, gate, input.issue, issue, head));
       if (raced.length > 0) {
-        await noteAnnounced(raced, issue);
+        noteAnnounced(raced, issue);
         return "already";
       }
       throw err;
@@ -555,7 +549,7 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     }
     const ownBefore = await matchingAnnouncements(current.receipts, gate, input.issue, s.ledger, head, input.g, input.top, s.baselineAt);
     const already = ownBefore.length > 0;
-    await noteAnnounced(ownBefore, s.ledger);
+    noteAnnounced(ownBefore, s.ledger);
     if (already) {
       const slotBefore = budgetSlotStatus(s.ledger, current.receipts, s.baselineAt, s.budget, ownBefore);
       if (!slotBefore.withinBudget) {
@@ -652,9 +646,26 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
     input.out(`@announce\t${issueState}\t${input.issue}`);
     if (issueState === "recorded") issueRecorded = true;
   }
+  const refusedNow = async (): Promise<Announced | null> => {
+    const partial = recordedAny || issueRecorded ? { partial: true as const } : {};
+    const names = await recheckAllLocks();
+    if (names.length > 0) return { kind: "locked", names, ...partial };
+    const surfaces = await recheckBudgets();
+    return surfaces.length > 0 ? { kind: "budget-exhausted", surfaces, ...partial } : null;
+  };
   if (input.notice !== undefined) {
     const on = input.surfaces.map((s) => s.name).join(",") || allSurfaceNames || "no surface";
     const title = (at: string): string => `Unlocked one-way ${input.action} on ${on} (${input.issue} @ ${at.slice(0, 12)})`;
+    // A run that wrote nothing is a retry: an ask an earlier retry titled with any head bound to this one stands.
+    const stands = async (question: string): Promise<boolean> => {
+      if (question.startsWith(title(head))) return true;
+      const prefix = title("").slice(0, -1);
+      if (wrote || !question.startsWith(prefix)) return false;
+      const named = /^([0-9a-f]{12})\)/.exec(question.slice(prefix.length))?.[1];
+      const full = named === undefined ? null : await revParse(input.g, named, input.top);
+      return full !== null && (await commitBoundToHead(input.g, input.top, full, head)).bound;
+    };
+    let refused: Announced | null = null;
     const failed = await raiseOnce(
       { ...input.notice, ep: input.ep },
       {
@@ -668,18 +679,11 @@ export async function announceUnlocked(input: AnnounceInput): Promise<Announced>
         actor: input.actor,
         actorInfo: input.actorInfo,
       },
-      // A run that wrote nothing is a retry: only an ask for a head these receipts announce, and that binds this one, stands.
-      (wrote ? [head] : [...heads]).map(title),
+      stands,
+      async () => (refused = await refusedNow()) === null,
     );
+    if (refused !== null) return refused;
     if (failed !== null) stop(failed);
   }
-  const lockedFinal = await recheckAllLocks();
-  if (lockedFinal.length > 0) {
-    return { kind: "locked", names: lockedFinal, ...(recordedAny || issueRecorded ? { partial: true as const } : {}) };
-  }
-  const overshotFinal = await recheckBudgets();
-  if (overshotFinal.length > 0) {
-    return { kind: "budget-exhausted", surfaces: overshotFinal, ...(recordedAny || issueRecorded ? { partial: true as const } : {}) };
-  }
-  return { kind: "recorded" };
+  return (await refusedNow()) ?? { kind: "recorded" };
 }
