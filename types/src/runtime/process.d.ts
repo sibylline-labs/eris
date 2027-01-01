@@ -81,7 +81,11 @@ export type RunResult = (Captured & {
 export interface Runner {
     run(argv: readonly string[], opts: RunOptions): Promise<RunResult>;
 }
-export declare function childEnv(env?: Record<string, string | undefined>): Record<string, string>;
+export declare function childEnv(env?: Readonly<Record<string, string | undefined>>): Record<string, string>;
+/** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
+export declare function withoutCapabilities(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
+/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
+export declare function withoutBearers(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined>;
 /**
  * Spawn a fire-and-forget detached child (for example a desktop browser opener) using an argv
  * array only, `shell: false`, `stdio: "ignore"`, `detached: true`, and `child.unref()`, so it

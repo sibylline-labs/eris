@@ -18,7 +18,7 @@
  *   - The repo part of the provenance carries no remote credentials.
  */
 
-import { runCommand, type VerbContext } from "../../src/cli/plugin";
+import { childEnv, runCommand, type VerbContext, withoutBearers } from "../../src/cli/plugin";
 import { fail, printable, type SocratesDeps } from "./client";
 import { decode } from "./decode";
 import { SOCRATES_EVIDENCE_MAX_LENGTH, SocratesProvenance, type SocratesUnfitEvidence } from "./socrates-contract.v1";
@@ -55,7 +55,7 @@ type GitOutcome = { ok: true; out: string } | { ok: false; code: number | null; 
 
 function gitIn(ctx: VerbContext, cwd: string): (args: readonly string[]) => Promise<GitOutcome> {
   return async (args) => {
-    const r = await runCommand(["git", ...args], { env: ctx.env, timeoutMs: GIT_TIMEOUT_MS, cwd });
+    const r = await runCommand(["git", ...args], { env: childEnv(withoutBearers(ctx.env)), timeoutMs: GIT_TIMEOUT_MS, cwd });
     if (r.kind === "ok") return { ok: true, out: r.stdout.toString("utf8") };
     if (r.kind === "exit") return { ok: false, code: r.code, why: `git exited ${r.code}` };
     if (r.kind === "timeout") return { ok: false, code: null, why: `git gave no answer within ${GIT_TIMEOUT_MS / 1000}s` };

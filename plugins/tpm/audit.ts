@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import * as Result from "effect/Result";
 import { activePosture, effectiveTpmPolicy, invalidDoctrine, readDoctrineFile } from "eris/gates-contract";
-import { CliExit, groupArgs, nodeRunner, readArgs, renderFailureBlock, resolveOrgBearer, type Runner, sanitizeDisplay, type VerbContext, type VerbHandler } from "../../src/cli/gateway";
+import { childEnv, CliExit, groupArgs, nodeRunner, readArgs, renderFailureBlock, resolveOrgBearer, type Runner, sanitizeDisplay, type VerbContext, type VerbHandler, withoutBearers } from "../../src/cli/gateway";
 import { decodeTpmAuditSnapshot, TPM_AUDIT_VERSION, TPM_BUCKETS, TPM_LIMITS, type TpmAuditReport, type TpmAuditSnapshot, type TpmReviewCriterion, type TpmScope, type TpmSkippedLeg } from "./contract";
 import { auditTpm } from "./engine";
 import { TPM_ROWS, type TpmDefaults } from "./index";
@@ -116,7 +116,7 @@ export function criteriaOf(raw: unknown): TpmReviewCriterion[] | string {
 /** The repos a scope covers: `--repo`, else the enclosing checkout, else the repositories directly under `cwd`. */
 async function reposIn(runner: Runner, env: VerbContext["env"], cwd: string, repo: string | undefined): Promise<string[]> {
   const top = async (dir: string): Promise<string | null> => {
-    const r = await runner.run(["git", "-C", dir, "rev-parse", "--show-toplevel"], { timeoutMs: 30_000, env: { ...env } });
+    const r = await runner.run(["git", "-C", dir, "rev-parse", "--show-toplevel"], { timeoutMs: 30_000, env: childEnv(withoutBearers(env)) });
     return r.kind === "ok" ? r.stdout.toString("utf8").trim() : null;
   };
   if (repo !== undefined) {

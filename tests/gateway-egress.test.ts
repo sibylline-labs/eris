@@ -10,7 +10,11 @@ import * as Result from "effect/Result";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { browserEnv, fromOutcome, loginBearer, mandateRequestGateway, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { browserEnv, fromOutcome, loginBearer, mandateRequestGateway, nodeRunner, runGit, withoutBearers, withoutCapabilities } from "../src/cli/gateway";
+import { reviewScope } from "../plugins/acp/pull-request";
+import { publishReview } from "../plugins/acp/review";
+import { gatherProvenance } from "../plugins/yak/yak-context";
+import { runBounded } from "../plugins/yak/yak-identity";
 import { gatewayAsks, AsksAdapter } from "../plugins/ask/adapter";
 import { connectHub } from "../plugins/bus/hub";
 import { pullFromHub } from "../plugins/bus/pull";
@@ -25,6 +29,7 @@ import { submitYak } from "../plugins/yak/yak-submit";
 import * as Schema from "effect/Schema";
 import { sandbox, type Sandbox } from "./helpers/blackbox";
 import { type Registry, startRegistry } from "./helpers/loopback";
+import { H1, ORG_POLICY, policyResult } from "./helpers/socrates-fake";
 
 setDefaultTimeout(60_000);
 
@@ -161,6 +166,221 @@ describe("a child's environment", () => {
     // The positive control: every spawn site the row names did run.
     expect(calls.filter((call) => !children.some((c) => c.includes(call)))).toEqual([]);
     expect(children.filter((c) => /ERIS_YAKS_TOKEN|ERIS_MANDATE|OLYMPUS_TOKEN/.test(c) || !c.includes("GH_TOKEN"))).toEqual([]);
+  });
+
+  // admits: boundary-io: doctrine set, socrates fragment/discover, and tpm audit each spawn external git subprocesses; raw env leaks ERIS_YAKS_TOKEN, capabilities, and BUN_CONFIG_VERBOSE_FETCH across the OS spawn boundary.
+  it("strips bearers, capabilities, and BUN_CONFIG_VERBOSE_FETCH from git spawns in doctrine set, socrates fragment/discover, and tpm audit", async () => {
+    /** When doctrine set, socrates fragment/discover, or tpm audit pass raw ctx.env to git, a git hook or credential helper inherits the login bearer, mandate handle, and verbose-fetch flag: observed in the environment dumped by a stand-in git executable on PATH. */
+    const seen = join(sb.dir, "all-git-env.txt");
+    const realGit = Bun.which("git")!;
+    sb.fake(
+      "git",
+      `vars="$(env | cut -d= -f1 | grep -Ei '^(ERIS|OLYMPUS|OPENCODE|BUN_CONFIG_VERBOSE_FETCH|GH)_?' | sort | tr '\\n' ' ')"
+printf '%s| %s\\n' "$vars" "$*" >> ${JSON.stringify(seen)}
+exec ${JSON.stringify(realGit)} "$@"`,
+    );
+    const repo = join(sb.dir, "repo");
+    const gitCfg = join(sb.dir, "gitconfig");
+    writeFileSync(gitCfg, "[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n");
+    spawnSync(realGit, ["init", "-q", repo], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    writeFileSync(join(repo, "note.ts"), "export const x = 1;\n");
+    spawnSync(realGit, ["-C", repo, "add", "note.ts"], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    spawnSync(realGit, ["-C", repo, "commit", "-q", "-m", "init"], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    const doctrineFile = join(sb.dir, "doctrine.md");
+    writeFileSync(
+      doctrineFile,
+      [
+        "active: steady",
+        "",
+        "## steady",
+        "Steady.",
+        "",
+        "```yaml",
+        "policy:",
+        "  profile_default: deep",
+        "```",
+        "",
+        "## fast",
+        "Fast.",
+        "",
+        "```yaml",
+        "policy:",
+        "  profile_default: spine",
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    const token = ["sib", ORG, "A".repeat(43)].join("_");
+    const mandate = ["mnd", ORG, "B".repeat(43)].join("_");
+    const approval = ["mnd", ORG, "C".repeat(43)].join("_");
+    const lease = ["ebl", ORG, "D".repeat(43)].join("_");
+    const store = await startRegistry((req) => {
+      const pathname = req.path.split("?")[0];
+      if (pathname === "/v1/gates/doctrine-comments") return { status: 200, body: JSON.stringify({ issues: [], contract_version: "gates-contract/v1" }) };
+      if (pathname === "/v1/socrates/policy") return { status: 200, body: JSON.stringify(policyResult(H1, ORG_POLICY)) };
+      if (pathname === "/v1/socrates/submit") return { status: 200, body: JSON.stringify({ candidate_id: "c1", deduped: false, contract_version: "1.0.0", unfit: { state: "needs_input" } }) };
+      return { status: 200, body: JSON.stringify({ contract_version: "1.0.0" }) };
+    });
+
+    const poisonedEnv = {
+      GIT_CONFIG_GLOBAL: gitCfg,
+      ERIS_YAKS_TOKEN: token,
+      eris_yaks_token: token,
+      ERIS_YAKS_URL: store.url,
+      ERIS_MANDATE: mandate,
+      ERIS_GATES_APPROVAL: approval,
+      ERIS_BUS_LEASE: lease,
+      OLYMPUS_TOKEN: "olympus-secret",
+      OPENCODE_PASSWORD: "opencode-secret",
+      BUN_CONFIG_VERBOSE_FETCH: "curl",
+      GH_TOKEN: "gh-kept",
+    };
+
+    try {
+      const docRes = await sb.run(["doctrine", "set", "fast", "--reason", "check env strip", "--file", doctrineFile], { cwd: repo, env: poisonedEnv });
+      expect(docRes.status, docRes.stderr).toBe(0);
+
+      const fragRes = await sb.run(
+        [
+          "socrates",
+          "submit",
+          "--kind",
+          "decision",
+          "--title",
+          "Strip env",
+          "--statement",
+          "Child git processes never receive bearers.",
+          "--source",
+          "https://example.com/1",
+          "--unfit",
+          "--hypothesis",
+          "Subprocess env check.",
+          "--fragment",
+          "note.ts#L1",
+        ],
+        { cwd: repo, env: poisonedEnv },
+      );
+      expect(fragRes.status, fragRes.stderr).toBe(0);
+
+      const discRes = await sb.run(["socrates", "discover"], { cwd: repo, env: poisonedEnv });
+      expect(discRes.status, discRes.stderr).toBe(0);
+
+      const tpmRes = await sb.run(["tpm", "audit", "--output", "json"], { cwd: repo, env: poisonedEnv });
+      expect([0, 1]).toContain(tpmRes.status);
+    } finally {
+      await store.close();
+    }
+
+    const lines = readFileSync(seen, "utf8").trim().split("\n");
+    // Positive controls: every spawn site actually ran git.
+    expect(lines.some((l) => l.includes("| config user.email"))).toBe(true);
+    expect(lines.some((l) => l.includes("| ls-files"))).toBe(true);
+    expect(lines.some((l) => l.includes("| log "))).toBe(true);
+    expect(lines.some((l) => l.includes(`| -C ${repo} rev-parse --show-toplevel`))).toBe(true);
+
+    const leaked = /ERIS_YAKS_TOKEN|ERIS_MANDATE|ERIS_GATES_APPROVAL|ERIS_BUS_LEASE|OLYMPUS_TOKEN|OPENCODE_PASSWORD|BUN_CONFIG_VERBOSE_FETCH/i;
+    expect(lines.filter((l) => leaked.test(l) || !l.includes("GH_TOKEN"))).toEqual([]);
+  });
+
+  // admits: boundary-io: runGit, acp pull-request/review gh calls, and yak provenance git probes must strip bearers/capabilities/verbose-fetch at the real subprocess boundary while self-spawned eris gate record retains auth.
+  it("strips bearers from runGit, acp pull-request/review gh spawns, and yak provenance git probes", async () => {
+    /** When runGit, acp pull-request/review gh spawns, or yak-context git probes pass raw env, bearers and capabilities leak to git/gh subprocesses: observed in dumped child environments and injected runner calls. */
+    const realGit = Bun.which("git")!;
+    const seen = join(sb.dir, "helper-spawn-env.txt");
+    const repo = join(sb.dir, "repo-helpers");
+    const gitCfg = join(sb.dir, "gitconfig-helpers");
+    writeFileSync(gitCfg, "[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n");
+    spawnSync(realGit, ["init", "-q", repo], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    spawnSync(realGit, ["-C", repo, "remote", "add", "origin", "git@github.com:acme/shop.git"], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    writeFileSync(join(repo, "f.txt"), "hi\n");
+    spawnSync(realGit, ["-C", repo, "add", "f.txt"], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+    spawnSync(realGit, ["-C", repo, "commit", "-q", "-m", "init"], { env: { PATH: process.env.PATH, HOME: sb.home, GIT_CONFIG_GLOBAL: gitCfg } });
+
+    const headSha = "a1b2".repeat(10);
+    const prUrl = "https://github.com/acme/shop/pull/9";
+    sb.fake(
+      "git",
+      `vars="$(env | cut -d= -f1 | grep -Ei '^(ERIS|OLYMPUS|OPENCODE|BUN_CONFIG_VERBOSE_FETCH|GH)_?' | sort | tr '\\n' ' ')"
+printf '%s| git %s\\n' "$vars" "$*" >> ${JSON.stringify(seen)}
+exec ${JSON.stringify(realGit)} "$@"`,
+    );
+    sb.fake(
+      "gh",
+      `vars="$(env | cut -d= -f1 | grep -Ei '^(ERIS|OLYMPUS|OPENCODE|BUN_CONFIG_VERBOSE_FETCH|GH)_?' | sort | tr '\\n' ' ')"
+printf '%s| gh %s\\n' "$vars" "$*" >> ${JSON.stringify(seen)}
+case "$*" in
+  "pr view"*) echo '{"number":9,"url":"${prUrl}","headRefOid":"${headSha}","state":"OPEN","changedFiles":1}' ;;
+  "api --paginate"*) echo '{"path":"f.txt","was":null}' ;;
+  "api --method POST"*) echo '{"html_url":"${prUrl}#pullrequestreview-1"}' ;;
+  *) exit 1 ;;
+esac`,
+    );
+
+    const token = ["sib", ORG, "A".repeat(43)].join("_");
+    const mandate = ["mnd", ORG, "B".repeat(43)].join("_");
+    const poisonedEnv: Record<string, string | undefined> = {
+      PATH: sb.env.PATH,
+      HOME: sb.home,
+      GIT_CONFIG_GLOBAL: gitCfg,
+      ERIS_YAKS_TOKEN: token,
+      eris_yaks_token: token,
+      ERIS_MANDATE: mandate,
+      ERIS_GATES_APPROVAL: mandate,
+      ERIS_BUS_LEASE: ["ebl", ORG, "C".repeat(43)].join("_"),
+      OLYMPUS_TOKEN: "oly-secret",
+      OPENCODE_PASSWORD: "oc-secret",
+      BUN_CONFIG_VERBOSE_FETCH: "curl",
+      GH_TOKEN: "gh-kept",
+    };
+
+    const gitCtx = { runner: nodeRunner, env: poisonedEnv };
+    const rGit = await runGit(gitCtx, repo, ["rev-parse", "HEAD"]);
+    expect(rGit.kind).toBe("ok");
+
+    const pullInput = { runner: nodeRunner, env: poisonedEnv, git: gitCtx, cwd: repo };
+    const scope = await Effect.runPromise(reviewScope(pullInput, { repo: "acme/shop", number: 9 }, { surfaces: null, surfacesProblem: null, changed: [] } as never));
+    expect(scope.pr?.number).toBe(9);
+
+    const published = await Effect.runPromise(
+      publishReview(pullInput, {
+        scope,
+        lines: [],
+        agent: "opencode",
+        model: "vendor/model",
+        issue: undefined,
+        before: `${rGit.kind === "ok" ? rGit.stdout.toString("utf8").trim() : "-"}\n`,
+      }),
+    );
+    expect(published).toContain("Posted the review");
+
+    const prov = await gatherProvenance({ cwd: repo, env: poisonedEnv });
+    expect(prov.git?.branch).toBe("main");
+
+    // runBounded without opts.env must also strip ambient process.env bearers/capabilities.
+    const prevTok = process.env.ERIS_YAKS_TOKEN;
+    const prevMnd = process.env.ERIS_MANDATE;
+    process.env.ERIS_YAKS_TOKEN = token;
+    process.env.ERIS_MANDATE = mandate;
+    try {
+      const bounded = await runBounded(["sh", "-c", 'printf "%s|%s" "${ERIS_YAKS_TOKEN:-NONE}" "${ERIS_MANDATE:-NONE}"'], repo, 2_000);
+      expect(bounded).toEqual({ ok: true, stdout: "NONE|NONE" });
+    } finally {
+      if (prevTok === undefined) delete process.env.ERIS_YAKS_TOKEN;
+      else process.env.ERIS_YAKS_TOKEN = prevTok;
+      if (prevMnd === undefined) delete process.env.ERIS_MANDATE;
+      else process.env.ERIS_MANDATE = prevMnd;
+    }
+
+    const lines = readFileSync(seen, "utf8").trim().split("\n");
+    expect(lines.some((l) => l.includes("| git -C") && l.includes("rev-parse HEAD"))).toBe(true);
+    expect(lines.some((l) => l.includes("| gh pr view"))).toBe(true);
+    expect(lines.some((l) => l.includes("| gh api --paginate"))).toBe(true);
+    expect(lines.some((l) => l.includes("| gh api --method POST"))).toBe(true);
+    expect(lines.some((l) => l.includes("| git rev-parse --show-toplevel"))).toBe(true);
+
+    const leaked = /ERIS_YAKS_TOKEN|ERIS_MANDATE|ERIS_GATES_APPROVAL|ERIS_BUS_LEASE|OLYMPUS_TOKEN|OPENCODE_PASSWORD|BUN_CONFIG_VERBOSE_FETCH/i;
+    expect(lines.filter((l) => leaked.test(l) || !l.includes("GH_TOKEN"))).toEqual([]);
   });
 
   // admits: algorithmic: browserEnv must keep only the minimal desktop allowlist so browser openers never inherit unrelated cloud/CLI secrets.

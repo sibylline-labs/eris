@@ -28,7 +28,7 @@ import { bearerUrlRefusal } from "../runtime/credentials";
 import { identity, isCompiled } from "../runtime/home";
 import type { Runner, RunResult } from "../runtime/process";
 import { usageLine } from "./args";
-import { type ArgSinks, groupArgs, type OrgSelection, type OrgSurface, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext } from "./plugin";
+import { type ArgSinks, childEnv, groupArgs, type OrgSelection, type OrgSurface, readArgs, readEnv, type ReadOptions, RESOLVER_OWN_HEADING_SLUGS, resolveOrgBearer, type Row, tokenOrg, type VerbContext, withoutBearers } from "./plugin";
 
 export * from "./plugin";
 export {
@@ -55,7 +55,7 @@ export {
 export { info, ok, warn } from "../runtime/logging";
 export { BUILD_ID, isCompiled, VERSION } from "../runtime/home";
 export { checkForUpdate, DOCTOR_TIMEOUT_MS, updateTarget, type UpdateStatus } from "./update-check";
-export { childEnv, nodeRunner, spawnDetached } from "../runtime/process";
+export { nodeRunner, spawnDetached } from "../runtime/process";
 export type { Runner } from "../runtime/process";
 export { eachLine, openDuplex, type Duplex, type Line } from "../runtime/duplex";
 export { lintSkills } from "../runtime/skills-lint";
@@ -375,25 +375,6 @@ export { type CheckFinding, type CheckResult, type CheckRunDeps, type NoteCheck,
 
 // --- this program --------------------------------------------------------------------------------
 
-/** What `env` holds that can spend or approve something: a mandate handle, a policy approval, a bus lease. */
-const CAPABILITY_ENV = new Set(["ERIS_MANDATE", "ERIS_GATES_APPROVAL", "ERIS_BUS_LEASE"]);
-
-/** `env` without a capability its holder alone may spend: what a process that outlives or serves another session gets. */
-export function withoutCapabilities(env: Env): Record<string, string | undefined> {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !CAPABILITY_ENV.has(k.toUpperCase())));
-}
-
-/** `env` without any eris, gateway, or opencode bearer/secret: what a program with credentials of its own (git, gh, opencode) runs with. */
-export function withoutBearers(env: Env): Record<string, string | undefined> {
-  return Object.fromEntries(
-    Object.entries(withoutCapabilities(env)).filter(
-      ([k]) =>
-        !/^(?:ERIS|OLYMPUS)_.*(?:TOKEN|SECRET|KEY|PASSWORD|PASS|BEARER|CREDENTIAL|LEASE|APPROVAL|MANDATE)$/i.test(k) &&
-        !/^OPENCODE_.*(?:PASSWORD|TOKEN|SECRET|KEY)$/i.test(k),
-    ),
-  );
-}
-
 const BROWSER_ENV_EXACT = new Set([
   "HOME",
   "USER",
@@ -457,7 +438,7 @@ const captured = (b: Buffer): string => b.toString("utf8").replace(/\n+$/, "");
 
 /** `git -C <dir> …`, or plain `git …` for an empty dir. */
 export function runGit(g: GitCtx, dir: string, args: readonly string[]): Promise<RunResult> {
-  return g.runner.run(dir !== "" ? ["git", "-C", dir, ...args] : ["git", ...args], { timeoutMs: GIT_TIMEOUT_MS, env: { ...g.env } });
+  return g.runner.run(dir !== "" ? ["git", "-C", dir, ...args] : ["git", ...args], { timeoutMs: GIT_TIMEOUT_MS, env: childEnv(withoutBearers(g.env)) });
 }
 
 /** The enclosing checkout's top level, or null. */

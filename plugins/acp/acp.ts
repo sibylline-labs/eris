@@ -90,7 +90,7 @@ const session = fn("Acp.session")(function* (a: typeof Args.Type, ctx: VerbConte
   const home = readEnv(ctx.env, "HOME") ?? homedir();
   const cwd = process.cwd();
   const note = (level: "INFO" | "WARN", line: string): void => void ctx.stderr.write(`${level} ${sanitizeDisplay(line)}\n`);
-  const git = { runner: nodeRunner, env: ctx.env };
+  const git = { runner: nodeRunner, env: withoutBearers(ctx.env) };
   const doctrineFlag = a.doctrine === undefined ? undefined : resolve(cwd, a.doctrine);
   const input = { ctx, defaults, git, home, doctrineFlag };
   if (doctrineFlag !== undefined) yield* loadDoctrine({ ...input, cwd }, cwd);
