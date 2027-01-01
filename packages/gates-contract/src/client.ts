@@ -74,7 +74,8 @@ const ASSET_TIMEOUT_MS = 120_000;
 const ASSET_REPLY_MAX_BYTES = 64 * 1024;
 /** A stored copy is at most 1 MiB decoded (the server's cap), so its base64 reply stays under this. */
 const ARTIFACT_REPLY_MAX_BYTES = 4 * 1024 * 1024;
-const ASKS_REPLY_MAX_BYTES = 1024 * 1024;
+/** One asks page is up to 100 asks, each as large as a create body may be (64 KiB). */
+const ASKS_REPLY_MAX_BYTES = 8 * 1024 * 1024;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 /** Where the gates API is and the bearer it takes; made only by `gatesEndpoint`. */
@@ -1401,8 +1402,10 @@ export async function artifactCopy(ep: GatesEndpoint, sha256: string): Promise<O
 
 // --- the asks route --------------------------------------------------------------------------------
 
-/** The most rows one asks listing returns; the route has no cursor, so a full page may be partial. */
+/** The most rows one asks page holds; a listing follows `next` past it. */
 export const ASKS_LIST_MAX = 100;
+/** The most pages one listing walks before it is refused, so a listing that never ends cannot hold the caller. */
+export const ASKS_MAX_PAGES = 100;
 
 export const ASK_DOORS = ["one-way", "two-way"] as const;
 export const ASK_STATES = ["open", "answered", "expired", "withdrawn", "held"] as const;
@@ -1422,13 +1425,17 @@ export const AskRow = Schema.Struct({
 });
 export type AskRow = typeof AskRow.Type;
 
-const AskListing = Schema.Struct({ asks: Schema.Array(AskRow) });
+/** `next` is required: a reply without it cannot say whether it is the whole listing. */
+const AskListing = Schema.Struct({ asks: Schema.Array(AskRow), next: Schema.NullOr(Schema.NonEmptyString) });
 
 /** A listing filter; an absent member does not filter. */
 export interface AskQuery {
   readonly issue?: string | undefined;
   readonly state?: (typeof ASK_STATES)[number] | undefined;
   readonly blocking?: boolean | undefined;
+  /** Only asks whose `binds.pr` is this number; asks bound to no PR are left out. */
+  readonly pr?: number | undefined;
+  /** The page size; every page is read whatever it is. */
   readonly limit?: number | undefined;
 }
 
@@ -1437,11 +1444,8 @@ const asksUnreachable = (what: string) =>
 const asksMismatch = (what: string) => failure("asks-contract-mismatch", what, "Update eris ('eris update'); if it persists, the asks API and this client disagree on the ask@1 contract.");
 
 /**
- * The asks matching `q` (`GET /v1/asks?issue=&state=&blocking=&limit=`).
- *
- * @pragma:calls
- *   calls: srn:entrypoint:olympus-gateway/asks
- *   gated_by: srn:contract:olympus/object/token
+ * Every ask matching `q` (`GET /v1/asks?issue=&state=&blocking=&pr=&limit=&cursor=`), following `next`
+ * until it is null. Any page that fails, fails the whole read.
  */
 export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<ReadonlyArray<AskRow>>> {
   if (q.issue !== undefined && !validLinearIssueKey(q.issue)) {
@@ -1453,12 +1457,39 @@ export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<
   if (q.limit !== undefined && (typeof q.limit !== "number" || !Number.isSafeInteger(q.limit) || q.limit < 1 || q.limit > ASKS_LIST_MAX)) {
     return fail(asksMismatch(`invalid ask limit (expected an integer between 1 and ${ASKS_LIST_MAX})`));
   }
+  if (q.pr !== undefined && (typeof q.pr !== "number" || !Number.isSafeInteger(q.pr) || q.pr < 1)) {
+    return fail(asksMismatch("invalid pull request number (expected a positive integer)"));
+  }
   const what = "the asks listing";
   const params = new URLSearchParams();
   if (q.issue !== undefined) params.set("issue", q.issue);
   if (q.state !== undefined) params.set("state", q.state);
   if (q.blocking !== undefined) params.set("blocking", String(q.blocking));
+  if (q.pr !== undefined) params.set("pr", String(q.pr));
   if (q.limit !== undefined) params.set("limit", String(q.limit));
+  const rows: AskRow[] = [];
+  const seen = new Set<string>();
+  for (let page = 0; page < ASKS_MAX_PAGES; page += 1) {
+    const read = await askPage(ep, params, what);
+    if (!read.ok) return read;
+    rows.push(...read.value.asks);
+    const { next } = read.value;
+    if (next === null) return succeed(rows);
+    if (seen.has(next)) return fail(asksMismatch(`${what} repeated a page cursor`));
+    seen.add(next);
+    params.set("cursor", next);
+  }
+  return fail(asksMismatch(`${what} did not end within ${ASKS_MAX_PAGES} pages`));
+}
+
+/**
+ * One page of the listing.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/asks
+ *   gated_by: srn:contract:olympus/object/token
+ */
+async function askPage(ep: GatesEndpoint, params: URLSearchParams, what: string): Promise<Outcome<typeof AskListing.Type>> {
   const qs = params.toString();
   const a = await exchange(ep, { method: "GET", path: qs === "" ? ASKS_PATH : `${ASKS_PATH}?${qs}`, what, maxBytes: ASKS_REPLY_MAX_BYTES, unreachable: asksUnreachable });
   if (!a.ok) return a.failure.slug === "gate-contract-mismatch" ? fail(asksMismatch(a.failure.what)) : a;
@@ -1481,7 +1512,7 @@ export async function listAsks(ep: GatesEndpoint, q: AskQuery): Promise<Outcome<
   if (d.value.asks.some((row) => !validLinearIssueKey(row.binds.issue))) {
     return fail(asksMismatch(`${a.value.url} answered ${what} with an invalid issue key`));
   }
-  return succeed(d.value.asks);
+  return succeed(d.value);
 }
 
 // --- the /v1/linear routes and the yak lookup -------------------------------------------------------

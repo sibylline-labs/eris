@@ -37,7 +37,7 @@ beforeAll(() => {
         return Response.json({ issue: ISSUE, receipts, invalid: 0, contract_version: "gates-contract/v1" });
       }
       if (url.pathname === "/v1/gates/assets/digest") return Response.json({ sha256: sha256Hex("png"), bytes: 3, contentType: "image/png", contract_version: "gates-contract/v1.1" });
-      if (url.pathname === "/v1/asks") return Response.json({ asks: [] });
+      if (url.pathname === "/v1/asks") return Response.json({ asks: [], next: null });
       return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
     },
   });

@@ -348,7 +348,7 @@ describe("eris ask through the asks API (loopback)", () => {
     expect(await waiting).toMatchObject({ rc: 0, stdout: "go\n" });
     expect(reg.requests.filter((q) => q.method === "GET").every((q) => q.path === `/v1/asks/${id}`)).toBe(true);
     await cli(["list", "--open", "--issue", "ABC-7"], {}, env);
-    expect(reg.requests.at(-1)?.path).toBe("/v1/asks?issue=ABC-7&state=open");
+    expect(reg.requests.at(-1)?.path).toBe("/v1/asks?issue=ABC-7&state=open&limit=100");
   });
 
   // admits: a lost create printing an id or being retried (a duplicate ask to the operator); runtime failure path

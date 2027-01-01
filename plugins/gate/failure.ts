@@ -52,7 +52,6 @@ export type GateSlug =
   | "gate-parity-empty-output"
   | "gate-parity-output-unwritable"
   | "surface-lock-unauthorized"
-  | "asks-listing-truncated"
   | "mandate-handle-malformed"
   | "mandate-not-stamped"
   | "mandate-session-required"
