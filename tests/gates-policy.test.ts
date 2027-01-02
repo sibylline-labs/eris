@@ -289,6 +289,7 @@ describe.skipIf(checkoutOnly("reads gates.yaml, .gates/, docs/dev/surfaces/auth.
       "packages/gates-contract/src/monotone.ts",
       "packages/gates-contract/src/routing.ts",
       "packages/gates-contract/src/ratchet.ts",
+      "packages/gates-contract/src/receipt.ts",
       "plugins/gate/git.ts",
       "plugins/gate/artifact.ts",
       "plugins/gate/mandate.ts",
