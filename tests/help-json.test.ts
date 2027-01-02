@@ -49,7 +49,7 @@ describe("the four journeys", () => {
   it("socrates consult --help --json prints the verb's own document", async () => {
     const doc = await helpDoc(["socrates", "consult", "--help", "--json"]);
     expect({ path: doc.path, commands: doc.commands }).toEqual({ path: "socrates consult", commands: [] });
-    expect(names(doc, "flags")).toEqual(expect.arrayContaining(["--canon", "--practices", "--brief", "--project", "--help"]));
+    expect(names(doc, "flags")).toEqual(expect.arrayContaining(["--canon", "--practices", "--brief", "--project", "--issue", "--help"]));
     expect(String(doc.usage)).toStartWith("eris socrates consult ");
   });
 });

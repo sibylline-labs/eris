@@ -17,7 +17,8 @@ eris socrates consult --brief --index
 It prints the project's 1-Pager intact plus a one-line index (`[ID | hash] title`) of every active
 entry in the project's decisions first, then Canon (the project's team Canon, then the org's), key
 assumptions, retro findings and practices — plus any `## Open conflicts`. Project decisions lead so
-they are read before the broader Canon. An org that enrols several projects needs `--project <name>`.
+they are read before the broader Canon. An org that enrols several projects needs `--project <name>`
+(or `--issue <KEY>` to resolve the project from a Linear issue).
 When only one of the team and org Canons is chosen, the other is named in a `WARN` and the command
 still succeeds.
 

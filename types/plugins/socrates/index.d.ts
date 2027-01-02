@@ -477,11 +477,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly "socrates consult": {
         readonly summary: "Print a living doc, or a brief of several, from the Socrates endpoint";
         readonly json: true;
-        readonly usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
+        readonly usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
         readonly flags: readonly [{
             readonly name: "--canon";
             readonly takesValue: false;
-            readonly summary: "Print the Canon: the team's and the org's with --project or --team, else the org's";
+            readonly summary: "Print the Canon: the team's and the org's with --project, --team or --issue, else the org's";
         }, {
             readonly name: "--practices";
             readonly takesValue: false;
@@ -495,6 +495,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: true;
             readonly valueName: "name";
             readonly summary: "The enrolled project; required when the org enrols several";
+        }, {
+            readonly name: "--issue";
+            readonly takesValue: true;
+            readonly valueName: "key";
+            readonly summary: "Resolve --project from this Linear issue's project (e.g. ABC-123)";
         }, {
             readonly name: "--team";
             readonly takesValue: true;
