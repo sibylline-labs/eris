@@ -258,6 +258,26 @@ for (const [name, make] of [
       }
     });
 
+    // admits: integration: digest stored on ask@1, splitting de-dup clusters, or accepting an invalid cadence
+    it("digest is delivery-only (accepted for off/hourly/daily, omitted from record, excluded from de-dup) and rejects invalid values", async () => {
+      const h = await make({});
+      const hourly = value(
+        await run(h.layer, (a) => a.create({ ...FREE_TEXT, blocking: false, question: "Digest me?", digest: "hourly" } as unknown as AskCreate)),
+      ) as Record<string, unknown>;
+      expect("digest" in hourly).toBe(false);
+      const daily = value(
+        await run(h.layer, (a) => a.create({ ...FREE_TEXT, blocking: false, question: "Digest me?", digest: "daily" } as unknown as AskCreate)),
+      ) as Record<string, unknown>;
+      expect([daily.id, daily.duplicates]).toEqual([hourly.id, 1]);
+      const off = value(
+        await run(h.layer, (a) => a.create({ ...FREE_TEXT, blocking: false, question: "Digest me?", digest: "off" } as unknown as AskCreate)),
+      ) as Record<string, unknown>;
+      expect([off.id, off.duplicates]).toEqual([hourly.id, 2]);
+      expect(
+        slugOf(failure(await run(h.layer, (a) => a.create({ ...FREE_TEXT, blocking: false, digest: "weekly" } as unknown as AskCreate)))),
+      ).toBe("asks-contract-mismatch");
+    });
+
     // admits: integration: a repeat stored as a second ask or spending session budget, a repeat joined past a full budget, or a stronger repeat folded into a weaker ask
     it("a repeat joins the open ask (+N) without spending budget unless stronger, and is refused once the session is at budget", async () => {
       const h = await make({});

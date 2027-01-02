@@ -505,6 +505,43 @@ describe("eris ask doctrine timeout, session budget, de-dup join, and stats", ()
     expect(JSON.parse(reg.requests.at(-1)!.body).timeout_hours).toBeUndefined();
   });
 
+  // admits: integration: policy.ask.digest hourly/daily dropped before POST /v1/asks, or digest: off/absent sent on the wire
+  it("sends digest on POST /v1/asks for hourly and daily, and omits it for off or absent", async () => {
+    const { reg, env } = await loopback();
+    const h = home();
+
+    writeDoctrine(h, "active: bau\n\n## bau\nB\n- b\n\n```yaml\npolicy:\n  ask: { digest: hourly }\n```\n");
+    const hourly = await cli(["Check later?", "--issue", "ABC-7", ...ACTOR], {}, { ...env, HOME: h });
+    expect(hourly.rc).toBe(0);
+    const hourlyBody = JSON.parse(reg.requests.at(-1)!.body) as Record<string, unknown>;
+    expect(hourlyBody.digest).toBe("hourly");
+    expect(hourlyBody.blocking).toBe(false);
+
+    writeDoctrine(h, "active: bau\n\n## bau\nB\n- b\n\n```yaml\npolicy:\n  ask: { digest: daily }\n```\n");
+    const daily = await cli(["Review tomorrow?", "--issue", "ABC-7", ...ACTOR], {}, { ...env, HOME: h });
+    expect(daily.rc).toBe(0);
+    const dailyBody = JSON.parse(reg.requests.at(-1)!.body) as Record<string, unknown>;
+    expect(dailyBody.digest).toBe("daily");
+
+    const blocking = await cli(["Approve deploy?", "--issue", "ABC-7", "--blocking", ...ACTOR], {}, { ...env, HOME: h });
+    expect(blocking.rc).toBe(0);
+    const blockingBody = JSON.parse(reg.requests.at(-1)!.body) as Record<string, unknown>;
+    expect(blockingBody.digest).toBe("daily");
+    expect(blockingBody.blocking).toBe(true);
+
+    writeDoctrine(h, "active: bau\n\n## bau\nB\n- b\n\n```yaml\npolicy:\n  ask: { digest: off }\n```\n");
+    const off = await cli(["Notify now?", "--issue", "ABC-7", ...ACTOR], {}, { ...env, HOME: h });
+    expect(off.rc).toBe(0);
+    const offBody = JSON.parse(reg.requests.at(-1)!.body) as Record<string, unknown>;
+    expect("digest" in offBody).toBe(false);
+
+    writeDoctrine(h, "active: bau\n\n## bau\nB\n- b\n\n```yaml\npolicy:\n  ask: { session_budget: 5 }\n```\n");
+    const absent = await cli(["Default cadence?", "--issue", "ABC-7", ...ACTOR], {}, { ...env, HOME: h });
+    expect(absent.rc).toBe(0);
+    const absentBody = JSON.parse(reg.requests.at(-1)!.body) as Record<string, unknown>;
+    expect("digest" in absentBody).toBe(false);
+  });
+
   // admits: integration: an ask timed by the checkout's policy instead of its issue's runs another scope's timeout and budget; seen on what the build was asked for and what was sent.
   it("reads the timeout from the policy that governs the ask's issue", async () => {
     const { reg, env } = await loopback();

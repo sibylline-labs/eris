@@ -279,6 +279,8 @@ export declare const AskCreate: Schema.Struct<{
         readonly key: Schema.String;
         readonly budget: Schema.Number;
     }>>;
+    /** Delivery only, never stored on the record: a non-blocking ask under `hourly` or `daily` rolls into that cadence's digest. Absent reads as `off`. */
+    readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
 }>;
 export type AskCreate = typeof AskCreate.Type;
 /** A question as its de-dup cluster compares it. */

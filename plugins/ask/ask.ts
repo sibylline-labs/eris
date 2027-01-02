@@ -343,12 +343,14 @@ async function runCreate(args: string[], ctx: VerbContext, deps: AskDeps, defaul
           info(`no timeout set (${why}; doctrine two_way_timeout is ${effAsk.two_way_timeout_hours}h)`, ctx.stderr);
         }
         const timeoutHours = effAsk.two_way_timeout_hours !== null && canTimeout ? effAsk.two_way_timeout_hours : undefined;
+        const digest = effAsk.digest !== "off" ? effAsk.digest : undefined;
         const sessionKey = args.asker.at(-1)?.name ?? actor.actor;
         const asks = yield* AsksAdapter.current;
         const created = yield* edge(
           asks.create({
             ...args,
             ...(timeoutHours !== undefined ? { timeout_hours: timeoutHours } : {}),
+            ...(digest !== undefined ? { digest } : {}),
             session: { key: sessionKey, budget: effAsk.session_budget },
           }),
         );
