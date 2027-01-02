@@ -4,9 +4,10 @@
  * Linear takes a document's content only as a whole markdown body, with no partial
  * patch and no compare-and-swap. So a write is: fetch, splice locally, re-fetch and
  * check the body is unchanged, write the full body, re-fetch and verify. Every
- * guard runs before the write: a frozen doc, a truncated fetch, a splice that would
- * drop an entry or a register row, and a bad title all refuse with a typed
- * `Refusal`, and nothing reaches the port's `write`.
+ * guard runs before the write: a frozen doc, a truncated fetch, a trailing base
+ * read missing known written entries, a splice that would drop an entry or a
+ * register row, and a bad title all refuse with a typed `Refusal`, and nothing
+ * reaches the port's `write`.
  *
  * Entry identity is injected (`EntryIdentity`): this module never decides how an
  * entry is named, only that every named entry of the live doc survives.
@@ -60,6 +61,9 @@ export type Refusal = {
 } | {
     kind: "doc-not-found";
     docId: string;
+} | {
+    kind: "stale-base";
+    missingIds: string[];
 } | {
     kind: "changed-before-write";
 } | {
@@ -178,6 +182,14 @@ export type WriteResult = {
     written: boolean;
     refusal: Refusal;
 };
+export interface WriteDocOptions {
+    /**
+     * Entry IDs known to have been written to this doc before this call. When the
+     * fetched base body is missing any of them (a trailing read), `writeDoc` refuses
+     * with `stale-base` before splicing or writing.
+     */
+    readonly knownEntryIds?: readonly string[];
+}
 export type EnsureResult = {
     ok: true;
     status: "exists" | "created";
@@ -257,12 +269,13 @@ export declare function foldedEntryMd(md: string, folded: {
  */
 export declare function applyOps(body: string, ops: readonly SurgeryOp[], identity: EntryIdentity): ApplyResult;
 /**
- * Fetch `docId`, apply `ops`, re-fetch and check nothing changed, write the full body,
- * then re-fetch and verify every entry ID and register-row key the write carried is
- * stored, and nothing else appeared. Byte equality is reported (`canonicalMatch`),
- * never required: Linear rewrites markdown on save.
+ * Fetch `docId`, check it is writable and carries every entry ID in `options.knownEntryIds`,
+ * apply `ops`, re-fetch and check nothing changed, write the full body, then re-fetch and
+ * verify every entry ID and register-row key the write carried is stored, and nothing else
+ * appeared. Byte equality is reported (`canonicalMatch`), never required: Linear rewrites
+ * markdown on save.
  */
-export declare function writeDoc(port: LinearDocPort, docId: string, ops: readonly SurgeryOp[], identity: EntryIdentity): Promise<WriteResult>;
+export declare function writeDoc(port: LinearDocPort, docId: string, ops: readonly SurgeryOp[], identity: EntryIdentity, options?: WriteDocOptions): Promise<WriteResult>;
 /**
  * Return the doc titled exactly `title` under `parent`, creating it only when the
  * lookup succeeded and found none. A lookup that fails refuses: read as "absent", a

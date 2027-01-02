@@ -27,6 +27,7 @@ export {
   type SurgeryOp,
   type Title,
   type VerifiedBody,
+  type WriteDocOptions,
   type WriteResult,
 } from "./doc-surgery";
 export * from "./consult-view";
