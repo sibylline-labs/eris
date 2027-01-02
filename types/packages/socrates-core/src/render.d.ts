@@ -104,8 +104,16 @@ export declare const DECISION_ID = "[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[A-Z]+-?[1-9][
 export declare const REGISTER_SITE_ID = "(?:[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[A-Z]+-?[1-9][0-9]*|[A-Z][A-Z0-9]*-0*[1-9][0-9]*)";
 /** A v3 doc's entry hash: 8 lowercase hex characters. Legacy hashes stay readable as IDs, so a conflict site may cite one. */
 export declare const LEGACY_ENTRY_ID = "[0-9a-f]{8}";
-export declare function renderDecision(entry: DecisionEntry): string;
-export declare function renderPractice(entry: PracticeEntry): string;
+declare const rendered: unique symbol;
+/**
+ * An entry block rendered by code (`renderDecision` / `renderPractice`), or derived from one by `foldedEntryMd` /
+ * `demotedEntryMd`. `append_entry` and `supersede_entry` take only this, so a hand-built body does not type-check.
+ */
+export type RenderedEntry = string & {
+    readonly [rendered]: true;
+};
+export declare function renderDecision(entry: DecisionEntry): RenderedEntry;
+export declare function renderPractice(entry: PracticeEntry): RenderedEntry;
 export declare function renderPrdEntry(entry: PrdEntry): IssueEntry;
 export declare function renderConflictEntry(entry: ConflictEntry): IssueEntry;
 /** `YYYY-MON-DD [cycle N]`, or `YYYY-MON-DD` with no cycle. */
