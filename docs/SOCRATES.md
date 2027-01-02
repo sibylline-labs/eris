@@ -91,7 +91,8 @@ verdict (`load-bearing`, `not-load-bearing`, `rejected`, `rerouted`, `practice`,
 `"rubric_version": "rubric@v5"` in `--request` to score with it. It adds one answer to `end_condition`,
 `formal-acceptance`, which passes: a risk formally accepted, a waiver granted or a use ruled out, with
 the outside event that reopens it named. A shortcut that waits on a code change is still
-`has-end-condition`.
+`has-end-condition`. That scores only: `submit` stamps `rubric@v4`, which refuses the new answer
+whatever the `next:` line says.
 
 `--answer <question>=<answer>` (repeatable) answers the seven `rubric@v4` questions from direct
 observation: `already_recorded`, `end_condition`, `owning_layer`, `practice`, `reversibility`,
