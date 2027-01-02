@@ -54,8 +54,11 @@
  * `one-way-door` trigger (inline or in verified artifact bytes, monotonically across history) raise
  * `@door` to `one-way` even when `define-future` is empty and `user_impact` is `U1`, and fail closed
  * on tampered digests, failing/unauthorized verdicts, unverifiable artifact bytes, or unbound
- * receipts (`understandScopeBound`). `user_impact` and `surface-widen` receipts
- * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
+ * receipts (`understandScopeBound`). File-backed `PASS`/`AMENDED` `understand-scope` receipts
+ * carrying `user_impact` use `understandScopeBound` for PR-range validity, while lowering a prior
+ * class still requires strict head-binding (`commitBoundToHead` on `recorded-at:`). `SKIPPED`
+ * receipts, other `user_impact` receipts, and `surface-widen` receipts stay strictly bound to the
+ * PR head (`boundToHead`). Stale or unbound receipts fail closed to
  * one-way / uncovered while earlier `define-future` history, `understand-scope` `one-way-door`
  * triggers, and guarded `U2`/`U3` classes remain monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
@@ -1000,7 +1003,12 @@ const uGuarded = (u: UClass): boolean => (GUARDED_CLASSES as readonly UClass[]).
  * `gate:lower_impact` mandate stamp or, before `proseCutoverAt`, a human grant).
  */
 function effectiveClassForHead(
-  items: ReadonlyArray<{ readonly receipt: GateReceipt; readonly at?: string | undefined; readonly valid: boolean }>,
+  items: ReadonlyArray<{
+    readonly receipt: GateReceipt;
+    readonly at?: string | undefined;
+    readonly valid: boolean;
+    readonly canLower: boolean;
+  }>,
   opts?: { readonly issue?: string | undefined; readonly proseCutoverAt?: string | undefined; readonly requireMandate?: boolean | undefined },
 ): {
   readonly cls: UClass | undefined;
@@ -1009,13 +1017,14 @@ function effectiveClassForHead(
   if (items.length === 0) return { cls: undefined, stale: false };
   if (!items.some((i) => i.valid)) return { cls: undefined, stale: true };
   let cls: UClass | undefined;
-  for (const { receipt, at, valid } of items) {
+  for (const { receipt, at, valid, canLower } of items) {
     const next = receipt.user_impact;
     if (next === undefined) continue;
     const passing = receipt.verdict === "PASS" || receipt.verdict === "AMENDED";
     if (cls === undefined || uRank(next) >= uRank(cls)) cls = next;
     else if (
       valid &&
+      canLower &&
       passing &&
       (!uGuarded(cls) ||
         lowerImpactGrantGap(receipt, next, {
@@ -1665,7 +1674,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
   const history: { receipt: GateReceipt; bytes: Uint8Array | null }[] = [];
   const scopeHistory: { readonly receipt: GateReceipt; readonly bytes: Uint8Array | null; readonly badDigest?: boolean | undefined }[] = [];
-  const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean }[] = [];
+  const classedItems: { readonly receipt: GateReceipt; readonly at: string; readonly valid: boolean; readonly canLower: boolean }[] = [];
   let impactStaleWhy: string | undefined;
   if (doored) {
     for (const r of gateReceiptsOf(input.issue, DEFINE_FUTURE, listing.receipts)) {
@@ -1677,16 +1686,27 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       scopeHistory.push({ receipt: r, bytes, ...(digestBad ? { badDigest: true } : {}) });
     }
     for (const item of classedOf(input.issue, listing.receipts)) {
-      const b = await boundToHead(g, top, item.receipt.artifact, head);
+      const passing = item.receipt.verdict === "PASS" || item.receipt.verdict === "AMENDED";
+      const fileScope = item.receipt.gate === SCOPE_GATE && item.receipt.artifact._tag === "file" && passing;
+      const b = fileScope
+        ? await understandScopeBound(g, top, item.receipt, head, fork, expectedRepo, input.headBranch)
+        : await boundToHead(g, top, item.receipt.artifact, head);
       if (!b.bound) {
         impactStaleWhy = `${item.receipt.gate} (${b.why})`;
-        classedItems.push({ receipt: item.receipt, at: item.at, valid: false });
+        classedItems.push({ receipt: item.receipt, at: item.at, valid: false, canLower: false });
         continue;
       }
       const j = await statusOf(judgeOn(input.issue, atHead), item, read);
       const valid = j.status === "pass" || j.status === "skipped";
       if (!valid) impactStaleWhy = `${item.receipt.gate} (${j.status}${j.why !== undefined ? `: ${j.why}` : ""})`;
-      classedItems.push({ receipt: item.receipt, at: item.at, valid });
+      // PR-range provenance keeps a file-backed understand-scope class valid across later PR commits,
+      // but lowering an earlier class still requires strict head-binding on recorded-at.
+      let canLower = valid;
+      if (valid && fileScope) {
+        const at = recordedAtOf(item.receipt);
+        canLower = at !== null && (await commitBoundToHead(g, top, at.commit, head)).bound;
+      }
+      classedItems.push({ receipt: item.receipt, at: item.at, valid, canLower });
     }
   }
   const headClass = effectiveClassForHead(classedItems, {

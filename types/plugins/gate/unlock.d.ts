@@ -54,8 +54,11 @@
  * `one-way-door` trigger (inline or in verified artifact bytes, monotonically across history) raise
  * `@door` to `one-way` even when `define-future` is empty and `user_impact` is `U1`, and fail closed
  * on tampered digests, failing/unauthorized verdicts, unverifiable artifact bytes, or unbound
- * receipts (`understandScopeBound`). `user_impact` and `surface-widen` receipts
- * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
+ * receipts (`understandScopeBound`). File-backed `PASS`/`AMENDED` `understand-scope` receipts
+ * carrying `user_impact` use `understandScopeBound` for PR-range validity, while lowering a prior
+ * class still requires strict head-binding (`commitBoundToHead` on `recorded-at:`). `SKIPPED`
+ * receipts, other `user_impact` receipts, and `surface-widen` receipts stay strictly bound to the
+ * PR head (`boundToHead`). Stale or unbound receipts fail closed to
  * one-way / uncovered while earlier `define-future` history, `understand-scope` `one-way-door`
  * triggers, and guarded `U2`/`U3` classes remain monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
