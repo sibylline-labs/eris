@@ -334,7 +334,7 @@ const askHandOff = (input: RemediateInput, h: HandOff) =>
           actor: input.actor,
           actorInfo: input.actorInfo,
         },
-        [title],
+        (question) => question.startsWith(title),
       );
       why = failed?.slug ?? null;
     } catch (e) {

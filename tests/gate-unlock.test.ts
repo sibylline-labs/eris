@@ -54,6 +54,7 @@ let store: Record<string, StoredRow[]>;
 let invalidByIssue: Record<string, number> = {};
 let clock: number;
 let onReceiptRead: ((issue: string) => void) | undefined;
+let onAskList: (() => void) | undefined;
 
 const at = () => new Date(Date.UTC(2026, 10, 17, 10, 0, clock++)).toISOString();
 
@@ -157,6 +158,7 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/asks") {
+        if (req.method === "GET") onAskList?.();
         const a = asks.answer(req.method, await req.text());
         return Response.json(a.body, { status: a.status });
       }
@@ -198,6 +200,7 @@ beforeEach(() => {
   invalidByIssue = {};
   clock = 0;
   onReceiptRead = undefined;
+  onAskList = undefined;
 });
 
 describe("gate check --unlock", () => {
@@ -340,6 +343,54 @@ describe("gate check --unlock", () => {
     expect((await announce()).code).toBe(0);
     expect(asks.rows).toHaveLength(2);
     expect(asks.rows[1]!.question).toContain(next.slice(0, 12));
+  });
+
+  // admits: state-machine: a surface locked after the announcement writes leaving an open ask that says the unlock was announced, while the command refuses.
+  it("raises no ask when a lock lands before the ask is created", async () => {
+    const f = makeRepoWithSurface("notice-lock");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    onAskList = () => {
+      seedReceipt(LEDGER, "surface-lock", f.regArtifact, {
+        authorized: "Ada asked: emergency stop",
+        evidence: [{ kind: "text", content: "locked auth: emergency stop", sha256: sha256Hex("locked auth: emergency stop") }],
+      });
+    };
+    const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--announce", "--doctrine", f.doctrineFile], { raiseAsk: raiseNotice }, { cwd: f.repo });
+    expect(res.code).toBe(3);
+    expect(res.out).not.toContain("@unlock\tunlocked");
+    expect(asks.rows).toHaveLength(0);
+  });
+
+  // admits: integration: an ask first raised by a retry, titled with a head no receipt carries, being raised a second time after another gate-note commit.
+  it("keeps one ask across gate-note commits when a retry raised it", async () => {
+    const f = makeRepoWithSurface("notice-notes");
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    seedReceipt(ISSUE, "posture-check", f.loginArtifact);
+    const announce = () =>
+      runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--announce", "--doctrine", f.doctrineFile], { raiseAsk: raiseNotice }, { cwd: f.repo });
+    const commitNote = (name: string) => {
+      mkdirSync(join(f.repo, "thoughts"), { recursive: true });
+      writeFileSync(join(f.repo, "thoughts", name), "note\n");
+      git(f.repo, ["add", "thoughts"]);
+      git(f.repo, ["commit", "-m", name]);
+      git(f.repo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    };
+
+    asks.refuse = 503;
+    expect((await announce()).code).toBe(3);
+    asks.refuse = 0;
+    commitNote("a.md");
+    expect((await announce()).code).toBe(0);
+    commitNote("b.md");
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows).toHaveLength(1);
+
+    // A run that writes a new announcement (a fresh audit baseline) is not a retry: the older head's ask does not stand.
+    seedReceipt(LEDGER, "audit-surfaces", f.regArtifact);
+    commitNote("c.md");
+    expect((await announce()).code).toBe(0);
+    expect(asks.rows).toHaveLength(2);
   });
 
   // admits: state-machine: `--announce` must be idempotent across retries (same deterministic v5 UUID, single budget spend) and must abort without writing if a surface is locked between decision read and announce write.

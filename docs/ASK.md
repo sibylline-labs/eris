@@ -76,7 +76,9 @@ the commands to run. It adds no `--type` filter, which would apply to every subs
 
 Two gate verbs create an ask without being asked to. Neither sends a `session`, so neither spends a
 session's budget, and neither is raised under a posture with `ask.mode: paused`. Each is raised once:
-an ask of the issue that already names it, in any state, is not repeated.
+an ask of the issue that already names it, in any state, is not repeated. The match is on the question's
+text, so anyone who can create an ask on the issue can write one that suppresses the notice; the
+receipts are the record, not the ask.
 
 | Raised by | Ask |
 |---|---|
