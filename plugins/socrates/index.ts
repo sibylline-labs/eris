@@ -54,10 +54,10 @@ export default definePlugin({
       ],
     },
     "socrates resolve": {
-      summary: "Resolve a closed review Epic on the server and print what it did, amending Done entries first",
+      summary: "Resolve a closed review Epic, or every closed one when none is named, and print what it did",
       json: true,
       pos: ["epic?"],
-      usage: "<epic> [--amend <child>=<path>]...",
+      usage: "[<epic> [--amend <child>=<path>]...]",
       flags: [{ name: "--amend", takesValue: true, repeatable: true, valueName: "child>=<path", summary: "Edit a Done child from a JSON file before it is written" }],
     },
     "socrates harmonize": {

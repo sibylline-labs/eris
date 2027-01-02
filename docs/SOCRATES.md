@@ -20,7 +20,7 @@ eris socrates submit        --title <text> --statement <text> --source <url> [--
                             (--answer <q>=<a>... [--override <gate>=<reason>]... | --unfit --hypothesis <text> [--evidence-file <path|->])
                             [--fragment <path>#L<x>[-L<y>]]... [--allow-redaction <class> --override-reason <text>] [--output json]
 eris socrates status        [--candidate <id>] [--output json]
-eris socrates resolve       <epic> [--amend <child>=<path>]... [--output json]
+eris socrates resolve       [<epic> [--amend <child>=<path>]...] [--output json]
 eris socrates harmonize     [--epic <id>] [--force] [--filter-nfr-conflicts] [--limit <n>] [--timeout <seconds>] [--output json]
 eris socrates revert        (--candidate <id> | --entry <id>) [--reason <text>] [--output json]
 eris socrates discover      [--since <rev>] [--limit <n>] [--output json]
@@ -159,6 +159,13 @@ A `decision` must carry either `--answer` or `--unfit`, a `practice` must carry 
   moves open entries to a carry-over Epic. `--amend <child>=<path>` edits a `Done` child from a JSON
   file (`{title?, statement?, target?: "lbd"|"ka"|"practices", source_comment?}`) before applying.
   Re-running on an already resolved Epic changes nothing and prints the stored receipt.
+  With no `<epic>`, `eris socrates resolve` asks the server to resolve every closed review Epic it has
+  no receipt for and prints one receipt per Epic: `skipped <epic>: <reason>` for an Epic it left alone
+  (still open, too large, being settled, gone, or failed) and `nothing to resolve` when none is left. A
+  second bare run resolves nothing and says so; an open Epic is never resolved. It calls the server
+  again while more closed Epics remain (each call resolves a bounded batch) and exits 1 only when an
+  Epic failed (`socrates-resolve-failed`). `--amend` needs an `<epic>`. With `--output json` it prints
+  one record `{resolved: [receipt], skipped: [{epic, reason}], more, contract_version}`.
 - **`eris socrates discover [--since <rev>] [--limit <n>]`** and **`--advance <rev>`** — lists
   first-parent commits in the current git repo after the per-repo cursor stored in
   `~/.eris/socrates/cursors.json` (`--limit` 1–500, default 50; `--since <rev>` lists without moving

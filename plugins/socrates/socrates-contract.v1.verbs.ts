@@ -59,6 +59,7 @@ export const SOCRATES_ROUTES = {
   evidence_get: { method: "GET", path: "/v1/socrates/evidence/{fragment_id}" },
   consult: { method: "GET", path: "/v1/socrates/consult" },
   resolve: { method: "POST", path: "/v1/socrates/resolve" },
+  resolve_pending: { method: "POST", path: "/v1/socrates/resolve/pending" },
   status: { method: "GET", path: "/v1/socrates/status" },
   settings_team: { method: "PUT", path: "/v1/socrates/settings/team" },
   settings: { method: "GET", path: "/v1/socrates/settings" },
@@ -239,7 +240,28 @@ export const SocratesResolveReceipt = Schema.Struct({
   reporting: SocratesReporting,
   contract_version: Version,
 });
+export type SocratesResolveReceipt = typeof SocratesResolveReceipt.Type;
 export const SocratesResolveResponse = Schema.Union([SocratesResolveReceipt, SocratesProblem]);
+
+/** The bare resolve names no Epic: the server finds every closed one with no receipt. */
+export const SocratesResolvePendingRequest = Schema.Struct({ schema_version: Version });
+
+/** Why the server left an Epic alone; only `failed` is a failure the command exits non-zero on. */
+export const SOCRATES_RESOLVE_SKIP_REASONS = ["open", "too_large", "settling", "not_found", "failed"] as const;
+export const SocratesResolveSkipReason = Schema.Literals(SOCRATES_RESOLVE_SKIP_REASONS);
+export type SocratesResolveSkipReason = typeof SocratesResolveSkipReason.Type;
+
+export const SocratesResolveSkipped = Schema.Struct({ epic: Id, reason: SocratesResolveSkipReason });
+export type SocratesResolveSkipped = typeof SocratesResolveSkipped.Type;
+
+/** What one sweep did; `more` is true while closed Epics remain unexamined. */
+export const SocratesResolvePendingResult = Schema.Struct({
+  resolved: Schema.Array(SocratesResolveReceipt),
+  skipped: Schema.Array(SocratesResolveSkipped),
+  more: Schema.Boolean,
+  contract_version: Version,
+});
+export const SocratesResolvePendingResponse = Schema.Union([SocratesResolvePendingResult, SocratesProblem]);
 
 export const SocratesStatusRequest = Schema.Struct({ candidate_id: Schema.optional(Id) });
 

@@ -142,9 +142,8 @@ describe("eris socrates resolve", () => {
     expect(lapsed.stderr).toContain("fix: subscribe: https://example.com/subscribe\n");
   });
 
-  it("sends nothing without an Epic, or with one the contract refuses", async () => {
-    /** When a bare resolve reaches the wire, the endpoint's validation error hides the local fix. */
-    expect(await drive(["resolve"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
+  it("sends nothing with an Epic the contract refuses", async () => {
+    /** When a malformed Epic reaches the wire, the endpoint's validation error hides the local fix (a bare resolve is the sweep: tests/socrates-resolve-pending.test.ts). */
     expect(await drive(["resolve", " "])).toMatchObject({ rc: 1, slug: "socrates-flag-required" });
     expect(await drive(["resolve", "epic_401", "epic_402"])).toMatchObject({ rc: 1 });
     const ghp = ["ghp", "Zq8Lr2Vm5Nx7Pk1Ws4Ty6Hb9Jd3Gf0Ca8Ee2"].join("_");
