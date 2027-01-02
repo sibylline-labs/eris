@@ -204,6 +204,7 @@ function record(
   const links = (b.context_links ?? []) as unknown;
   if (!Array.isArray(links) || links.length > 20 || !links.every((l) => typeof l === "string" && /^https:\/\/\S{1,2000}$/.test(l))) return { kind: "bad" };
   if (b.sign_url !== undefined && (typeof b.sign_url !== "string" || !SIGN_URL.test(b.sign_url))) return { kind: "bad" };
+  if (b.digest !== undefined && b.digest !== "off" && b.digest !== "hourly" && b.digest !== "daily") return { kind: "bad" };
   let timeoutAt: string | null = null;
   if (b.timeout_hours !== undefined) {
     if (typeof b.timeout_hours !== "number" || !Number.isInteger(b.timeout_hours) || b.timeout_hours < 4 || b.timeout_hours > 720) return { kind: "bad" };

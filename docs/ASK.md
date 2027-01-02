@@ -26,7 +26,7 @@ Creates the ask and prints its id on stdout (`INFO ✓ asked on …` goes to std
 | `--issue <KEY>` | The Linear issue the ask binds (a key such as `ABC-123`). Required |
 | `--option <id>[=<label>]` | One answer choice; repeat for each. The id (lowercase letters, digits, `-`, `_`, at most 40) is what the answer names; the label (one line, at most 200) is what the operator reads, the id when omitted. None means a free-text answer; one alone is refused |
 | `--recommend <id>` | The option you recommend, by id |
-| `--blocking` | The ask blocks the gates, closes and merges bound to the issue or PR until it is answered. Only blocking asks notify; the rest roll into a digest |
+| `--blocking` | The ask blocks the gates, closes and merges bound to the issue or PR until it is answered. Blocking asks always notify immediately; non-blocking asks follow `policy.ask.digest` |
 | `--door one-way\|two-way` | Default `two-way`. A one-way ask is never answered by a timeout: `ask@1` cannot represent it |
 | `--pr <N>` | The PR the ask binds, beside the issue. With the checkout's `origin`, the Slack card links it |
 | `--link <https-url>` | A link the operator can follow (the PR's files, a doc, a dashboard); repeat for each, at most 20 with the session link. The Slack card labels each by its path (`PR #N`, a Linear key, `Dash`, else host and first segment) |
@@ -61,6 +61,12 @@ in `overrides.yaml`, so the settings below may differ from the org's:
   (the last asker hop's name, and `policy.ask.session_budget`, default 5, max 20).
   Over the budget, the service refuses the create with 409 (`ask-budget-exceeded`,
   exit 3) and stderr lists the session's open asks.
+- **Digest cadence**: when `policy.ask.digest` is `hourly` or `daily`, `create`
+  sends `digest: <cadence>`. Blocking asks always post immediately; non-blocking
+  asks roll into the service's Slack digest for that cadence (next UTC hour or
+  09:00 UTC) instead of posting their own card. `digest` is delivery-only: it is
+  not stored on the `ask@1` record and does not separate de-dup clusters. When
+  `policy.ask.digest` is `off` (the default), `create` omits `digest`.
 
 A create is never retried. If it fails as `asks-store-unreachable`, it may still
 have landed: run `eris ask list --issue <KEY>` before asking again, so the

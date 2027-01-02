@@ -16,7 +16,7 @@
 import * as Schema from "effect/Schema";
 import { ErisError, RateLimitedError } from "@sibylline-labs/hera/cli";
 import { HeraSchema } from "@sibylline-labs/hera/schema";
-import { ASK_TIMEOUT_FLOOR_HOURS, ASK_TIMEOUT_MAX_HOURS, SESSION_BUDGET_MAX } from "eris/gates-contract";
+import { ASK_TIMEOUT_FLOOR_HOURS, ASK_TIMEOUT_MAX_HOURS, AskDigest, SESSION_BUDGET_MAX } from "eris/gates-contract";
 
 /** The record version the asks API serves. */
 export const ASK_SCHEMA = "ask@1";
@@ -161,6 +161,8 @@ export const AskCreate = Schema.Struct({
     ),
   ),
   session: Schema.optionalKey(AskSession),
+  /** Delivery only, never stored on the record: a non-blocking ask under `hourly` or `daily` rolls into that cadence's digest. Absent reads as `off`. */
+  digest: Schema.optionalKey(AskDigest),
 }).check(
   Schema.makeFilter((a) => (a.free_text ? a.options.length === 0 : a.options.length >= 2), {
     expected: "no --option (free text) or at least two",
