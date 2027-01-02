@@ -340,6 +340,7 @@ const ROWS = {
       v("--base", "The ref the change's crossed surfaces, and in a build that computes it its impact, are measured from; origin/main by default", "ref"),
       v("--authorized", "The grant behind the receipt; the only way to lower a U2 or U3 class", "grant"),
       v("--mandate", "A signed mandate handle for a door sign-off, a lowered class or a refuted finding", "handle"),
+      v("--why", "Why this receipt was recorded (appended as a single-line 'why: <reason>' evidence entry)", "reason"),
       r("--evidence", "A line of supporting evidence, repeated for each", "text"),
       rf("--log", "A log file carried as evidence, repeated for each"),
       rf("--test-run", "A test-run file carried as evidence, repeated for each"),
@@ -351,7 +352,7 @@ const ROWS = {
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",

@@ -78,6 +78,22 @@ export async function repoRoot(g: Git, dir = "."): Promise<string | null> {
   return ok(r) ? captured(r.stdout) : null;
 }
 
+/** The lowercased 12-hex HEAD SHA when HEAD in `dir`'s checkout is a merge commit (2+ parents), else null. */
+export async function mergeCommitHead(g: Git, dir: string): Promise<string | null> {
+  const root = await repoRoot(g, dir);
+  if (root === null) return null;
+  const r = await run(g, root, ["cat-file", "-p", "HEAD"]);
+  if (!ok(r)) return null;
+  const text = r.stdout.toString("utf8");
+  const headerEnd = text.indexOf("\n\n");
+  const header = headerEnd === -1 ? text : text.slice(0, headerEnd);
+  const parents = header.split("\n").filter((line) => line.startsWith("parent ") && FULL_SHA.test(line.slice("parent ".length)));
+  if (parents.length < 2) return null;
+  const head = await revParse(g, "HEAD", root);
+  if (head === null || !FULL_SHA.test(head)) return null;
+  return head.slice(0, 12).toLowerCase();
+}
+
 /** The full sha of `rev`, or null when it does not resolve. */
 export async function revParse(g: Git, rev: string, dir = "."): Promise<string | null> {
   const r = await run(g, dir, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);

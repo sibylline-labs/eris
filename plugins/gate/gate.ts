@@ -151,6 +151,11 @@ the receipt; no flag takes comment text.
                  --review-report, or else the class --impact names. All but the
                  last need a direct passkey root. ERIS_MANDATE is read only for
                  a refuted finding, when --authorized is absent
+  --why          Why this receipt was recorded, appended as a 'why: <reason>'
+                 text evidence line (sanitized single-line; rejected if empty
+                 or secret-bearing). When omitted on a merge commit (2+
+                 parents) for a gate the issue already has a receipt for,
+                 auto-infers 'why: main-merge (<12-hex HEAD sha>)'
   --evidence     One text evidence line; repeat for several. A passing
                  understand-scope that crosses more than 3 surfaces of
                  .claude/surfaces.yml, by the branch's changes or a
@@ -561,7 +566,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
   validateRecordPreflight(
-    { gate, issue: fl["--issue"]!, actor: who.actor, authorized: fl["--authorized"] },
+    { gate, issue: fl["--issue"]!, actor: who.actor, authorized: fl["--authorized"], why: fl["--why"] },
     v.extraSecretRules,
   );
   const pinnedArtifact = await pinArtifact({ g: v.g, cwd: v.cwd, progress: say.progress }, artifact, { gate });
@@ -600,6 +605,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
     impact,
     authorized: fl["--authorized"],
+    ...(fl["--why"] !== undefined ? { why: fl["--why"] } : {}),
     evidence,
     base: fl["--base"],
     ...(parsedReports.size > 0 ? { parsedReports } : {}),
