@@ -59,6 +59,7 @@ const MESSAGES: Record<string, { request?: Schema.Top; response: Schema.Top }> =
   evidence_get: { request: Verbs.SocratesEvidenceGetRequest, response: Verbs.SocratesEvidenceGetResponse },
   consult: { request: Verbs.SocratesConsultRequest, response: Verbs.SocratesConsultResponse },
   resolve: { request: Verbs.SocratesResolveRequest, response: Verbs.SocratesResolveResponse },
+  resolve_pending: { request: Verbs.SocratesResolvePendingRequest, response: Verbs.SocratesResolvePendingResponse },
   status: { request: Verbs.SocratesStatusRequest, response: Verbs.SocratesStatusResponse },
   settings_team: { request: Verbs.SocratesSettingsTeamRequest, response: Verbs.SocratesSettingsTeamResponse },
   settings: { response: Verbs.SocratesSettingsResponse },

@@ -54,6 +54,7 @@ export type SocratesSlug =
   | "socrates-ref-ambiguous"
   | "socrates-amend-invalid"
   | "socrates-amend-ignored"
+  | "socrates-resolve-failed"
   | "socrates-export-refused"
   | "socrates-export-drifted"
   | "socrates-issue-no-project"

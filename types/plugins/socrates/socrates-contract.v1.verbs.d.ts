@@ -47,6 +47,10 @@ export declare const SOCRATES_ROUTES: {
         readonly method: "POST";
         readonly path: "/v1/socrates/resolve";
     };
+    readonly resolve_pending: {
+        readonly method: "POST";
+        readonly path: "/v1/socrates/resolve/pending";
+    };
     readonly status: {
         readonly method: "GET";
         readonly path: "/v1/socrates/status";
@@ -482,6 +486,7 @@ export declare const SocratesResolveReceipt: Schema.Struct<{
     readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
     readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>;
+export type SocratesResolveReceipt = typeof SocratesResolveReceipt.Type;
 export declare const SocratesResolveResponse: Schema.Union<readonly [Schema.Struct<{
     readonly epic: Schema.String;
     readonly outcome: Schema.Literals<readonly ["resolved", "queued"]>;
@@ -491,6 +496,81 @@ export declare const SocratesResolveResponse: Schema.Union<readonly [Schema.Stru
     /** The applied children whose entry was written as amended. */
     readonly amended: Schema.optional<Schema.$Array<Schema.String>>;
     readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
+/** The bare resolve names no Epic: the server finds every closed one with no receipt. */
+export declare const SocratesResolvePendingRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+/** Why the server left an Epic alone; only `failed` is a failure the command exits non-zero on. */
+export declare const SOCRATES_RESOLVE_SKIP_REASONS: readonly ["open", "too_large", "settling", "not_found", "failed"];
+export declare const SocratesResolveSkipReason: Schema.Literals<readonly ["open", "too_large", "settling", "not_found", "failed"]>;
+export type SocratesResolveSkipReason = typeof SocratesResolveSkipReason.Type;
+export declare const SocratesResolveSkipped: Schema.Struct<{
+    readonly epic: Schema.String;
+    readonly reason: Schema.Literals<readonly ["open", "too_large", "settling", "not_found", "failed"]>;
+}>;
+export type SocratesResolveSkipped = typeof SocratesResolveSkipped.Type;
+/** What one sweep did; `more` is true while closed Epics remain unexamined. */
+export declare const SocratesResolvePendingResult: Schema.Struct<{
+    readonly resolved: Schema.$Array<Schema.Struct<{
+        readonly epic: Schema.String;
+        readonly outcome: Schema.Literals<readonly ["resolved", "queued"]>;
+        readonly applied: Schema.$Array<Schema.String>;
+        readonly carried_over: Schema.$Array<Schema.String>;
+        readonly carry_over_epic: Schema.optional<Schema.String>;
+        /** The applied children whose entry was written as amended. */
+        readonly amended: Schema.optional<Schema.$Array<Schema.String>>;
+        readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
+        readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    }>>;
+    readonly skipped: Schema.$Array<Schema.Struct<{
+        readonly epic: Schema.String;
+        readonly reason: Schema.Literals<readonly ["open", "too_large", "settling", "not_found", "failed"]>;
+    }>>;
+    readonly more: Schema.Boolean;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export declare const SocratesResolvePendingResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly resolved: Schema.$Array<Schema.Struct<{
+        readonly epic: Schema.String;
+        readonly outcome: Schema.Literals<readonly ["resolved", "queued"]>;
+        readonly applied: Schema.$Array<Schema.String>;
+        readonly carried_over: Schema.$Array<Schema.String>;
+        readonly carry_over_epic: Schema.optional<Schema.String>;
+        /** The applied children whose entry was written as amended. */
+        readonly amended: Schema.optional<Schema.$Array<Schema.String>>;
+        readonly reporting: Schema.Literals<readonly ["pulse", "epic_comment", "none"]>;
+        readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    }>>;
+    readonly skipped: Schema.$Array<Schema.Struct<{
+        readonly epic: Schema.String;
+        readonly reason: Schema.Literals<readonly ["open", "too_large", "settling", "not_found", "failed"]>;
+    }>>;
+    readonly more: Schema.Boolean;
     readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
 }>, Schema.Struct<{
     readonly type: Schema.String;

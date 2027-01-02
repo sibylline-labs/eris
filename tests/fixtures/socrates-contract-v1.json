@@ -322,6 +322,30 @@
         ]
       }
     },
+    "resolve_pending": {
+      "request": {
+        "accept": [
+          {"schema_version": "1.0.0"},
+          {"schema_version": "1.1.0"}
+        ],
+        "reject": [
+          {},
+          {"schema_version": "2.0.0"}
+        ]
+      },
+      "response": {
+        "accept": [
+          {"resolved": [{"epic": "epic_412", "outcome": "resolved", "applied": ["epic_413"], "carried_over": [], "reporting": "none", "contract_version": "1.0.0"}], "skipped": [{"epic": "epic_500", "reason": "open"}], "more": false, "contract_version": "1.0.0"},
+          {"resolved": [], "skipped": [], "more": false, "contract_version": "1.0.0"},
+          {"resolved": [], "skipped": [{"epic": "epic_501", "reason": "too_large"}, {"epic": "epic_502", "reason": "settling"}, {"epic": "epic_503", "reason": "not_found"}, {"epic": "epic_504", "reason": "failed"}], "more": true, "contract_version": "1.0.0"}
+        ],
+        "reject": [
+          {"resolved": [], "skipped": [{"epic": "epic_500", "reason": "closed"}], "more": false, "contract_version": "1.0.0"},
+          {"resolved": [], "skipped": [], "contract_version": "1.0.0"},
+          {"resolved": [{"epic": "epic_412"}], "skipped": [], "more": false, "contract_version": "1.0.0"}
+        ]
+      }
+    },
     "status": {
       "request": {
         "accept": [

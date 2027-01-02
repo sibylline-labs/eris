@@ -159,10 +159,10 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         }];
     };
     readonly "socrates resolve": {
-        readonly summary: "Resolve a closed review Epic on the server and print what it did, amending Done entries first";
+        readonly summary: "Resolve a closed review Epic, or every closed one when none is named, and print what it did";
         readonly json: true;
         readonly pos: readonly ["epic?"];
-        readonly usage: "<epic> [--amend <child>=<path>]...";
+        readonly usage: "[<epic> [--amend <child>=<path>]...]";
         readonly flags: readonly [{
             readonly name: "--amend";
             readonly takesValue: true;

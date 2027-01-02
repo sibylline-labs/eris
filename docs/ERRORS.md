@@ -1136,6 +1136,15 @@ and optionally `source_comment`; any other key is refused. At most 250 children
 can be amended in one resolve. Nothing was sent. Fix: correct the named
 `--amend`, or drop it.
 
+### socrates-resolve-failed
+
+`eris socrates resolve` with no Epic reached the endpoint, and the endpoint
+reported one or more closed review Epics it could not resolve and could not
+explain as open, too large, being settled or gone. The other Epics in the sweep
+were resolved and printed above the failure. Fix: run the command again, since a
+resolve that failed part-way finishes on the next run; an Epic that fails again
+needs the endpoint's logs.
+
 ### socrates-amend-ignored
 
 `eris socrates resolve --amend` reached an endpoint that resolved the Epic
