@@ -25,10 +25,10 @@ const baseBundle = (): GatesOrgBundle => ({
 });
 
 describe("gates bundle versions", () => {
-  // admits: algorithmic: ensures version assignment matches the v1-v5 boundaries so older eris releases are not stranded by bundles using only older fields.
-  it("classifies v1 to v5 bundles and omits min_eris when none is published", () => {
-    expect(GATES_BUNDLE_VERSION).toBe(5);
-    expect(GATES_BUNDLE_VERSIONS.map((v) => v.version)).toEqual([1, 2, 3, 4, 5]);
+  // admits: algorithmic: ensures version assignment matches the v1-v6 boundaries so older eris releases are not stranded by bundles using only older fields.
+  it("classifies v1 to v6 bundles and omits min_eris when none is published", () => {
+    expect(GATES_BUNDLE_VERSION).toBe(6);
+    expect(GATES_BUNDLE_VERSIONS.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(GATES_BUNDLE_VERSION_UNSUPPORTED).toBe("bundle_version_unsupported");
 
     const v1 = baseBundle();
@@ -72,6 +72,14 @@ describe("gates bundle versions", () => {
       { ...v1, overrides: { "repo:acme/shop": { mode: "complete", postures: { "business-as-usual": posture } } } },
     ];
     for (const v5 of v5s) expect(gatesBundleNeeds(v5)).toEqual({ bundle_version: 5 });
+    const asks = { ask: { mode: "paused" as const } };
+    const asking = { ...v1.postures["business-as-usual"]!, policy: { ...v1.postures["business-as-usual"]!.policy, ...asks } };
+    const v6s: GatesOrgBundle[] = [
+      { ...v1, postures: { "business-as-usual": asking } },
+      { ...v1, overrides: { "repo:acme/shop": { policy: asks } } },
+      { ...v1, overrides: { "repo:acme/shop": { mode: "complete", postures: { "business-as-usual": asking } } } },
+    ];
+    for (const v6 of v6s) expect(gatesBundleNeeds(v6)).toEqual({ bundle_version: 6 });
     // A profile the bundle does not have would raise nothing, silently.
     expect(openGatesOrgBundle({ ...v1, overrides: { "repo:acme/shop": { policy: { profile_gates: { deeep: { "plan-review": "on" } } } } } })).toEqual({ _tag: "invalid" });
   });
@@ -98,9 +106,9 @@ describe("gates bundle versions", () => {
     expect(openGatesOrgBundle(v1)).toEqual({ _tag: "current", bundle: v1 });
 
     const topAhead = { ...v1, future_section: { enabled: true } };
-    expect(openGatesOrgBundle(topAhead, 5)).toEqual({ _tag: "invalid" });
+    expect(openGatesOrgBundle(topAhead, 6)).toEqual({ _tag: "invalid" });
     expect(openGatesOrgBundle(topAhead)).toEqual({ _tag: "invalid" });
-    expect(openGatesOrgBundle(topAhead, 6)).toEqual({ _tag: "ahead", needs: 6, supports: 5, known: v1 });
+    expect(openGatesOrgBundle(topAhead, 7)).toEqual({ _tag: "ahead", needs: 7, supports: 6, known: v1 });
 
     const nestedAhead = {
       ...v1,
@@ -111,11 +119,11 @@ describe("gates bundle versions", () => {
         },
       },
     };
-    const openedNested = openGatesOrgBundle(nestedAhead, 6);
+    const openedNested = openGatesOrgBundle(nestedAhead, 7);
     expect(openedNested._tag).toBe("ahead");
     if (openedNested._tag === "ahead") {
-      expect(openedNested.needs).toBe(6);
-      expect(openedNested.supports).toBe(5);
+      expect(openedNested.needs).toBe(7);
+      expect(openedNested.supports).toBe(6);
       expect(openedNested.known).toEqual(v1);
     }
 
@@ -125,7 +133,7 @@ describe("gates bundle versions", () => {
     const wire = decodeResult(GatesPolicyWireReply, {
       contract: "gates-contract/v1.5",
       bundle: nestedAhead,
-      bundle_version: 6,
+      bundle_version: 7,
       min_eris: "0.6.0",
       bundle_sha: "a".repeat(12),
     });

@@ -153,7 +153,7 @@ packages/yak-contract/  # the Yaks wire contract v2, a bun workspace package tha
                         #   schema/yak-v2.schema.json (committed; `bun run emit-schema` in the package re-emits)
 packages/gates-contract/ # the doctrine policy: contract, `eris/gates-contract`: src/doctrine.ts (the base Schema and
                         #   the gate-mode, gate-map, requirement, lift and remediation evaluators), src/policy.ts
-                        #   (DoctrinePolicy: sign-off and ask controls composed on), src/explains.ts and
+                        #   (DoctrinePolicy: sign-off composed on), src/ask.ts (the ask controls), src/explains.ts and
                         #   src/explain.ts (each knob's explanation and the machinery that reads it),
                         #   src/surfaces.ts (the .claude/surfaces.yml Schema), src/file.ts (the doctrine.md
                         #   reader), src/active.ts, src/profile.ts, src/effect.ts (one sentence per changed knob),

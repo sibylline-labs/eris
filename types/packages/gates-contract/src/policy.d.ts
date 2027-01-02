@@ -2,13 +2,14 @@
  * policy.ts — the doctrine `policy:` contract: the structured block a `## <slug>` posture in a
  * doctrine.md carries, read by `eris doctrine check` and `gates`, and exported as JSON Schema by
  * `eris doctrine schema`. `DoctrinePolicy` composes `SignoffPolicy` (who signs each door, and
- * whether registered surfaces may unlock one-way doors) and `AskPolicy` (ask volume controls)
- * onto the base `GateDoctrinePolicy` (doctrine.ts), under the names the verbs use.
+ * whether registered surfaces may unlock one-way doors) onto the base `GateDoctrinePolicy`
+ * (doctrine.ts), under the names the verbs use; the ask controls (ask.ts) are re-exported here.
  */
 import * as Schema from "effect/Schema";
 import { GATE_MODES, GateCloseMode, GateEscalation, GateMode, GateRemediate, GateRemediateScope, GateRemediateTrigger, GateRequirement, GateRung, GateSignoff } from "./doctrine";
 import { GATE_EXPLAINS, type GateUClass } from "./explains";
 import { RAISE_ALL, UNLOCK_SWITCH, UnlockRaise, UnlockSwitch } from "./signoff";
+export * from "./ask";
 export { GATE_EXPLAINS, GATE_MODES, GateMode, RAISE_ALL, UNLOCK_SWITCH, UnlockRaise, UnlockSwitch };
 export declare const CloseMode: Schema.Literals<readonly ["on", "file-only", "off"]>;
 export type CloseMode = GateCloseMode;
@@ -64,30 +65,6 @@ export declare const Remediate: Schema.Struct<{
 }>;
 export type Remediate = GateRemediate;
 export declare const LadderClasses: Schema.$Record<Schema.String, Schema.Literals<readonly ["R0", "R1", "R2"]>>;
-/**
- * Ask volume controls: how long a two-way ask waits before the doctrine answers it with its
- * recommendation, how a non-blocking ask is rolled up, and how many asks one session may hold
- * open. An absent block means no timeout and the default budget, never a default-on timeout.
- */
-export declare const ASK_TIMEOUT_FLOOR_HOURS = 4;
-export declare const ASK_TIMEOUT_MAX_HOURS = 720;
-export declare const SESSION_BUDGET_DEFAULT = 5;
-export declare const SESSION_BUDGET_MAX = 20;
-export declare const ASK_DIGESTS: readonly ["off", "hourly", "daily"];
-export declare const AskDigest: Schema.Literals<readonly ["off", "hourly", "daily"]>;
-export type AskDigest = typeof AskDigest.Type;
-/** `"none"` is null, `"<n>h"` with n within the bounds is n, anything else is undefined. */
-export declare function twoWayTimeoutHours(value: string): number | null | undefined;
-export declare const ASK_MODES: readonly ["active", "paused"];
-export declare const AskMode: Schema.Literals<readonly ["active", "paused"]>;
-export type AskMode = typeof AskMode.Type;
-export declare const AskPolicy: Schema.Struct<{
-    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
-    readonly two_way_timeout: Schema.optionalKey<Schema.String>;
-    readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
-    readonly session_budget: Schema.optionalKey<Schema.Number>;
-}>;
-export type AskPolicy = typeof AskPolicy.Type;
 export declare const DoctrinePolicy: Schema.Struct<{
     readonly signoff: Schema.optionalKey<Schema.Struct<{
         readonly waive: Schema.optionalKey<Schema.Unknown>;
@@ -99,18 +76,6 @@ export declare const DoctrinePolicy: Schema.Struct<{
             readonly deploy: Schema.optionalKey<Schema.$Array<Schema.String>>;
             readonly effect: Schema.optionalKey<Schema.$Array<Schema.String>>;
         }>>>;
-    }>>;
-    readonly ask: Schema.optionalKey<Schema.Struct<{
-        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
-        readonly two_way_timeout: Schema.optionalKey<Schema.String>;
-        readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
-        readonly session_budget: Schema.optionalKey<Schema.Number>;
-    }>>;
-    readonly user_impact: Schema.optionalKey<Schema.Struct<{
-        readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
-        readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
-        readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
-        readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
     }>>;
     readonly profile_default: Schema.optionalKey<Schema.String>;
     readonly escalate_on: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["one-way-door", "cross-repo-seam", "U1", "U2", "U3"]>>>;
@@ -163,6 +128,18 @@ export declare const DoctrinePolicy: Schema.Struct<{
         readonly capture_days: Schema.optionalKey<Schema.Number>;
         readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
+    }>>;
+    readonly ask: Schema.optionalKey<Schema.Struct<{
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+        readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+        readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+        readonly session_budget: Schema.optionalKey<Schema.Number>;
+    }>>;
+    readonly user_impact: Schema.optionalKey<Schema.Struct<{
+        readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+        readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+        readonly U2: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
+        readonly U3: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
     }>>;
 }>;
 export type DoctrinePolicy = typeof DoctrinePolicy.Type;

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeou
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { computeGatesBundleSha, governingScopes, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
+import { computeGatesBundleSha, effectiveAsk, governingScopes, readDoctrine, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
 import { freshTree, pulledTree } from "../plugins/doctrine/pull";
 import { type TpmDefaults, tpmPlugin } from "../plugins/tpm";
@@ -155,6 +155,17 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(fresh.value.loops).toEqual(["one-shot"]);
     expect(readFileSync(join(fresh.value.dir, "loops", "one-shot.md"), "utf8")).toBe("# Project loop\n");
     expect(hits[0]).toStartWith("/v1/gates/policy/resolve?issue=ABC-7&");
+  });
+
+  // admits: integration: an override that pauses asks must read as paused for the issue it governs; a client without policy.ask refuses the resolved bundle, seen on the effective ask of the resolved doctrine.
+  it("reads a resolved policy.ask as the ask settings for the issue", async () => {
+    await pullScoped();
+    const careful = posture("Careful", { profile_default: "spine", ask: { mode: "paused", session_budget: 2 } });
+    resolver = resolved(PROJECT_KEY, { ...RESOLVED, postures: { careful } });
+    const got = await pulledTree(ctxOf().ctx, { home, cwd: checkout, issue: "ABC-7" });
+    if (!got.ok || got.value === null) throw new Error(JSON.stringify(got));
+    const policy = readDoctrine(readFileSync(got.value.doctrineFile, "utf8")).postures.find((p) => p.slug === "careful")!.policy;
+    expect(effectiveAsk(policy)).toMatchObject({ mode: "paused", session_budget: 2 });
   });
 
   // admits: boundary-io: a policy nothing scoped can govern must cost no request, and one the floor governs must never read as the org default.

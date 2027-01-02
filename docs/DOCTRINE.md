@@ -81,7 +81,7 @@ builder or form reads both from there; nothing restates them.
 | `routing` | The runtime (`claude`, `opencode`), model and effort a session runs on, with per-role entries under `roles` (`tpm`, `loop`, `review`). |
 | `review` | How pull requests are reviewed: `mechanism` (`adversarial-review`, `linear-review`, `both`, `none`) and `one-way`, the review for one-way doors (never `none`). |
 | `tpm` | The TPM hygiene audit's thresholds: `pulse_days` (7), `harmonize_days` (3), `harmonize_min_children` (5), `stale_wip_days` (5), `capture_days` (7) and `exempt_labels` (none), and `child_stall_minutes` (45), how long a Workbench TPM's child may go without a report before the TPM checks on it ([WORKBENCH.md](WORKBENCH.md#eris-tpm)). Every key is optional and defaults as shown; none of them reaches a gate, a sign-off or a floor. |
-| `ask` | Ask controls: `mode` (`active`, the default, or `paused`), the two-way timeout, the digest cadence, the per-session budget. `mode` tells a build that writes its own loop prompt lines whether a loop may put its questions to the operator as asks; `eris ask` itself runs in either mode. |
+| `ask` | Ask controls: `mode` (`active`, the default, or `paused`), the two-way timeout, the digest cadence, the per-session budget. `mode` tells a build that writes its own loop prompt lines whether a loop may put its questions to the operator as asks; `eris ask` itself runs in either mode. A hosted policy carries it in a posture or an override: a `layer` override merges it per key, a `complete` one replaces it. |
 | `user_impact` | Evidence each user-impact class (U0 to U3) owes on top of its floor. |
 
 ## The floor
@@ -205,6 +205,21 @@ An org can give a Linear team, a Linear project or a repository its own policy (
 `overrides.yaml`), and hold every posture and override to a floor (`mandated.yaml`). Every verb that reads
 the pulled tree (`gate`, `doctrine check|gates|effect`, `ask`, `acp`, `tpm audit`, `loop`) reads the
 policy that governs its work instead of the org default:
+
+An override can set `policy.ask`, so one team, project or repository pauses asks while the rest of the
+org keeps them:
+
+```yaml
+# overrides.yaml
+repo:acme/lab:
+  policy:
+    ask:
+      mode: paused
+```
+
+A layer merges `ask` per key: the example keeps the posture's timeout, digest and session budget. A
+policy that sets `ask` is bundle version 6; an eris that reads only version 5 or lower refuses it and
+asks for an update.
 
 - The work is the issue the verb names (`gate --issue`, `ask --issue`, `loop launch`), the issue a
   Workbench loop's first prompt names, or `ERIS_ISSUE` in a launched session; else this checkout,

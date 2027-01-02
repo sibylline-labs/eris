@@ -12,6 +12,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse, stringify } from "yaml";
 import { bundleChanges, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings } from "eris/gates-contract";
 import { obtainGatesApproval } from "../plugins/doctrine/approval";
 import { doctrineHandler } from "../plugins/doctrine/doctrine";
@@ -205,6 +206,32 @@ describe("eris doctrine push", () => {
     expect(res.rc).toBe(0);
     expect(res.stdout + res.stderr).toContain("override repo:acme/app changed");
     expect((puts[0]!.body as { bundle: GatesOrgBundle }).bundle.overrides?.["repo:acme/app"]?.policy?.gates).toEqual({ "sdk-check": "lite" });
+    expect((await doctrine(["path"])).rc).toBe(0);
+  });
+
+  // admits: boundary-io: policy.ask typed into overrides.yaml must reach the PUT and come back in the re-pulled tree; a schema without it refuses the push as doctrine-push-invalid, seen on exit status and the PUT body.
+  it("pushes policy.ask from a layer override and a complete override in overrides.yaml", async () => {
+    const complete = { mode: "complete" as const, active: "business-as-usual", postures: BUNDLE.postures };
+    live = { ...BUNDLE, overrides: { "repo:acme/app": { policy: { gates: { "sdk-check": "on" } } }, "repo:acme/lab": complete } };
+    liveSha = await computeGatesBundleSha(live, SETTINGS);
+    expect((await doctrine(["pull"])).rc).toBe(0);
+    const ask = { mode: "paused", two_way_timeout: "8h", digest: "daily", session_budget: 2 } as const;
+    const file = join(linked(), "overrides.yaml");
+    const tree = parse(readFileSync(file, "utf8")) as NonNullable<GatesOrgBundle["overrides"]>;
+    writeFileSync(
+      file,
+      stringify({
+        ...tree,
+        "repo:acme/app": { policy: { ...tree["repo:acme/app"]!.policy, ask } },
+        "repo:acme/lab": { ...tree["repo:acme/lab"], postures: { ...BUNDLE.postures, "business-as-usual": { ...BUNDLE.postures["business-as-usual"]!, policy: { ask } } } },
+      }),
+    );
+    const res = await doctrine(["push"]);
+    expect([res.rc, slugOf(res.stderr)]).toEqual([0, undefined]);
+    const sent = (puts[0]!.body as { bundle: GatesOrgBundle }).bundle.overrides!;
+    expect(sent["repo:acme/app"]?.policy?.ask).toEqual(ask);
+    expect(sent["repo:acme/lab"]?.postures?.["business-as-usual"]?.policy.ask).toEqual(ask);
+    expect(parse(readFileSync(join(linked(), "overrides.yaml"), "utf8"))).toEqual(sent);
     expect((await doctrine(["path"])).rc).toBe(0);
   });
 
@@ -468,7 +495,7 @@ describe("eris doctrine push", () => {
     expect(treeState()).toEqual(before);
   });
 
-  // admits: algorithmic: covers nested policy structs (signoff.waive, signoff.raise.<surface>.<unknown>, ask, user_impact.U4), fence-root sibling keys, profiles.yaml union objects and co-occurring valid edits without echoing rejected values.
+  // admits: algorithmic: covers nested policy structs (signoff.waive, signoff.raise.<surface>.<unknown>, ask.<unknown>, user_impact.U4), fence-root sibling keys, profiles.yaml union objects and co-occurring valid edits without echoing rejected values.
   it("refuses unknown keys alongside a real edit across policy, fence root and profiles.yaml, naming every key and echoing no value", async () => {
     /** When an unsupported key rides beside a real edit, at the fence root or inside a profiles.yaml object, lax decode would save the rest and drop the key silently; values must never echo in the refusal: observed on stderr, request log and tree bytes. */
     expect((await doctrine(["pull"])).rc).toBe(0);
@@ -483,7 +510,7 @@ describe("eris doctrine push", () => {
         .replace("- The default.", "- The default, edited.")
         .replace(
           "  profile_default: deep\n",
-          `  profile_default: deep\n  signoff:\n    one-way: human\n    waive: ${sentinel}\n    raise:\n      auth:\n        ship:\n          - e2e\n  ask:\n    session_budget: 5\n  user_impact:\n    U4:\n      - e2e\n`,
+          `  profile_default: deep\n  signoff:\n    one-way: human\n    waive: ${sentinel}\n    raise:\n      auth:\n        ship:\n          - e2e\n  ask:\n    session_budget: 5\n    cadence: ${sentinel}\n  user_impact:\n    U4:\n      - e2e\n`,
         )
         .replace("\n```\n", "\nextra_root: true\n```\n");
     writeFileSync(docPath, editedDoc);
@@ -496,7 +523,7 @@ describe("eris doctrine push", () => {
     expect(slugOf(r.stderr)).toBe("doctrine-push-invalid");
     for (const keyPath of [
       "doctrine.md: business-as-usual: extra_root",
-      "doctrine.md: business-as-usual: policy.ask",
+      "doctrine.md: business-as-usual: policy.ask.cadence",
       "doctrine.md: business-as-usual: policy.signoff.waive",
       "doctrine.md: business-as-usual: policy.signoff.raise.auth.ship",
       "doctrine.md: business-as-usual: policy.user_impact.U4",

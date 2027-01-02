@@ -127,6 +127,12 @@ export declare const GateDoctrinePolicy: Schema.Struct<{
         readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
     }>>;
+    readonly ask: Schema.optionalKey<Schema.Struct<{
+        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+        readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+        readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+        readonly session_budget: Schema.optionalKey<Schema.Number>;
+    }>>;
     readonly user_impact: Schema.optionalKey<Schema.Struct<{
         readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
         readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -166,7 +172,7 @@ export declare function gateMode(policy: GateDoctrinePolicy | null | undefined, 
 export declare function effectiveGateMap(profiles: Readonly<Record<string, GateProfile>>, policy: GateDoctrinePolicy | null | undefined): {
     profile: string;
     gate: string;
-    mode: "on" | "lite" | "once-at-end" | "off";
+    mode: "on" | "off" | "lite" | "once-at-end";
 }[];
 /** What `cls` must prove: its floor ∪ the posture's `raise` (`policy.user_impact[cls]`), in `GATE_REQUIREMENTS` order. */
 export declare function gateRequirementsFor(cls: GateUClass, raise?: ReadonlyArray<GateRequirement>): GateRequirement[];
