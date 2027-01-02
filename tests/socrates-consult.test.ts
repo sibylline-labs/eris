@@ -31,10 +31,23 @@ const doc = (name: string, markdown = `# ${name}\nbody of ${name}\n`) => ({
 
 let server: ReturnType<typeof Bun.serve>;
 let answer: (doc: string, project: string | null, params: URLSearchParams) => Response;
+let issueAnswer: (key: string) => Response;
 const requests: { method: string; path: string; search: string; auth: string | null; contentType: string | null; body: string }[] = [];
 
 const problem = (status: number, code: string, detail: string, extra: Record<string, unknown> = {}) =>
   Response.json({ type: `urn:hera:error:${code}`, title: code, status, detail, code, ...extra }, { status, headers: { "content-type": "application/problem+json" } });
+
+const issueReply = (identifier: string, project: { id: string; name?: string | null } | null = { id: "proj_01abc", name: "Platform" }) =>
+  Response.json({
+    issue: {
+      id: "iss_01abc",
+      identifier,
+      title: "Example issue",
+      state: { name: "In Progress", type: "started" },
+      project,
+    },
+    contract_version: "linear-contract/v1",
+  });
 
 beforeAll(() => {
   server = Bun.serve({
@@ -43,6 +56,9 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url);
       requests.push({ method: req.method, path: url.pathname, search: url.search, auth: req.headers.get("authorization"), contentType: req.headers.get("content-type"), body: await req.text() });
+      if (url.pathname.startsWith("/v1/linear/issues/")) {
+        return issueAnswer(decodeURIComponent(url.pathname.slice("/v1/linear/issues/".length)));
+      }
       return answer(url.searchParams.get("doc") ?? "", url.searchParams.get("project"), url.searchParams);
     },
   });
@@ -51,6 +67,7 @@ afterAll(() => server.stop(true));
 beforeEach(() => {
   requests.length = 0;
   answer = (d) => Response.json(doc(d));
+  issueAnswer = (key) => issueReply(key);
 });
 
 async function drive(args: string[], opts: { format?: "text" | "json" } = {}) {
@@ -459,5 +476,136 @@ describe("eris socrates consult: compact, index, raw and filters", () => {
     expect(await drive(["consult", "--canon", "--index", "--raw"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
     expect(await drive(["consult", "--canon", "--query", "   "])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
     expect(await drive(["consult", "--canon", "--query", PAT])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-secret-detected" });
+  });
+});
+
+describe("eris socrates consult --issue", () => {
+  // admits: integration: --brief --issue (and bare --issue with lowercase key) must resolve the issue's Linear project via GET /v1/linear/issues/<KEY> and forward its id and scope=effective to every consult leg; observed on the loopback request log and stdout.
+  it("resolves --project from GET /v1/linear/issues/<KEY> for --brief and bare consult, normalizing key case", async () => {
+    /** When --issue is not resolved or fails to forward project=<id> and scope=effective, a multi-project org still returns 404 WARNs on the project docs; observed in request paths/queries and stdout. */
+    const r = await drive(["consult", "--brief", "--issue", "abc-123"]);
+    expect(r).toMatchObject({ rc: 0, stderr: "" });
+    expect(requests[0]).toEqual({
+      method: "GET",
+      path: "/v1/linear/issues/ABC-123",
+      search: "",
+      auth: `Bearer ${TOKEN}`,
+      contentType: null,
+      body: "",
+    });
+    expect(requests.slice(1).map((q) => `${q.path}${q.search}`)).toEqual([
+      "/v1/socrates/consult?doc=one_pager&project=proj_01abc",
+      "/v1/socrates/consult?doc=lbd&project=proj_01abc",
+      "/v1/socrates/consult?doc=canon&project=proj_01abc&scope=effective",
+      "/v1/socrates/consult?doc=ka&project=proj_01abc",
+      "/v1/socrates/consult?doc=retro&project=proj_01abc",
+      "/v1/socrates/consult?doc=practices&project=proj_01abc",
+    ]);
+    expect(r.stdout).toContain("<!-- eris socrates consult: one_pager https://docs.example.com/one_pager -->");
+    expect(r.stdout).toContain("<!-- eris socrates consult: practices https://docs.example.com/practices -->");
+
+    requests.length = 0;
+    const bare = await drive(["consult", "--issue", "4u-12"]);
+    expect(bare).toMatchObject({ rc: 0, stderr: "" });
+    expect(requests[0]?.path).toBe("/v1/linear/issues/4U-12");
+    expect(requests.slice(1).map((q) => new URLSearchParams(q.search).get("doc"))).toEqual(BRIEF_ORDER);
+  });
+
+  // admits: integration: --canon --issue and --practices --issue must resolve the issue's project, use its human name in socrates-canon-leg-unset warnings (control chars stripped), and preserve --output json shape.
+  it("supports --canon, --practices, view flags and --output json, using the project name in warnings", async () => {
+    /** When --canon --issue drops scope=effective or prints a raw UUID/control chars in socrates-canon-leg-unset, team Canon is skipped or unreadable; observed on request query, stderr and stdout JSON. */
+    issueAnswer = (k) => issueReply(k, { id: "proj_01abc", name: "Core\u001b[31m Platform" });
+    answer = (d) => Response.json(d === "canon" ? canonDoc([{ tier: "org" }]) : doc(d));
+    const canon = await drive(["consult", "--canon", "--issue", "ABC-123"]);
+    expect(canon).toMatchObject({ rc: 0, slugs: ["socrates-canon-leg-unset"] });
+    expect(canon.stderr).toContain("the Canon for project Core[31m Platform's team is not chosen: printing the org Canon alone");
+    expect(requests.map((q) => `${q.path}${q.search}`)).toEqual([
+      "/v1/linear/issues/ABC-123",
+      "/v1/socrates/consult?doc=canon&project=proj_01abc&scope=effective",
+    ]);
+
+    requests.length = 0;
+    answer = (d) => Response.json(doc(d));
+    const prac = await drive(["consult", "--practices", "--issue", "ABC-123"], { format: "json" });
+    expect(prac).toMatchObject({ rc: 0, stderr: "" });
+    expect(JSON.parse(prac.stdout)).toEqual({ docs: [doc("practices")], unavailable: [], contract_version: "1.0.0" });
+    expect(requests.map((q) => `${q.path}${q.search}`)).toEqual([
+      "/v1/linear/issues/ABC-123",
+      "/v1/socrates/consult?doc=practices&project=proj_01abc",
+    ]);
+  });
+
+  // admits: integration: an issue with project: null or absent must fail closed with socrates-issue-no-project and zero consult calls so an unassigned issue never silently reads another project's docs.
+  it("fails closed with socrates-issue-no-project when the issue has no Linear project", async () => {
+    /** When a null project falls back to a bare consult, a single-project org silently returns the wrong project's docs; observed as slug, empty stdout, and zero /v1/socrates/consult requests. */
+    issueAnswer = (k) => issueReply(k, null);
+    const r = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(r).toMatchObject({ rc: 1, stdout: "", slug: "socrates-issue-no-project" });
+    expect(r.stderr).toContain("issue ABC-123 has no Linear project");
+    expect(r.stderr).toContain("pass --project <name>");
+    expect(requests.map((q) => q.path)).toEqual(["/v1/linear/issues/ABC-123"]);
+
+    requests.length = 0;
+    issueAnswer = (k) => Response.json({ issue: { identifier: k }, contract_version: "linear-contract/v1" });
+    expect(await drive(["consult", "--practices", "--issue", "ABC-123"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-issue-no-project" });
+    expect(requests.map((q) => q.path)).toEqual(["/v1/linear/issues/ABC-123"]);
+  });
+
+  // admits: unit: conflicting scoping flags, invalid issue keys, and secrets in --issue must be refused before any network request leaves the machine; observed via slug and empty request log.
+  it("refuses conflicting flags, malformed issue keys, and secrets in --issue with zero requests", async () => {
+    /** When --issue conflicts or malformed keys reach the gateway, path traversal or unintended queries cross the wire; when secrets bypass outbound-scan, a token leaks in the URL path. */
+    for (const args of [
+      ["--brief", "--issue", "ABC-123", "--project", "P"],
+      ["--canon", "--issue", "ABC-123", "--team", "ENG"],
+      ["--canon", "--issue", "ABC-123", "--org-canon"],
+      ["--brief", "--issue", "../etc/passwd"],
+      ["--brief", "--issue", "ABC-0"],
+      ["--brief", "--issue", "123-456"],
+      ["--brief", "--issue", "ABC-123 "],
+      ["--brief", "--issue", "notakey"],
+    ]) {
+      expect(await drive(["consult", ...args])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-flag-required" });
+    }
+    expect(await drive(["consult", "--brief", "--issue", PAT])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-secret-detected" });
+    expect(requests).toEqual([]);
+  });
+
+  // admits: integration: gateway errors, mismatched issue replies, and unenrolled resolved projects must fail closed with clear slugs and fixes; observed on stderr, stdout and request log.
+  it("maps gateway refusals, bad responses, mismatched identifiers and unenrolled projects cleanly", async () => {
+    /** When a 404 issue_not_found, 409 linear_disconnected, HTML 404, or mismatched issue identifier is mishandled, the caller gets a confusing error or another issue's project docs; observed on slug, stderr fix line, and empty stdout. */
+    issueAnswer = () => problem(404, "issue_not_found", "No such issue in the org's Linear workspace");
+    const notFound = await drive(["consult", "--brief", "--issue", "ABC-999"]);
+    expect(notFound).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+    expect(notFound.stderr).toContain("fix: check the issue key in Linear, or pass --project <name> instead");
+
+    issueAnswer = () => problem(409, "linear_disconnected", "Linear is not connected");
+    const disconnected = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(disconnected).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+    expect(disconnected.stderr).toContain("an org admin reconnects Linear");
+
+    issueAnswer = () => problem(401, "unauthorized", "bad token");
+    const unauth = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(unauth).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+    expect(unauth.stderr).toContain("fix: run 'eris login'");
+
+    issueAnswer = () => new Response("<html>404</html>", { status: 404 });
+    const unserved = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(unserved).toMatchObject({ rc: 1, stdout: "", slug: "socrates-bad-response" });
+    expect(unserved.stderr).toContain("does not serve /v1/linear/issues/{key}");
+
+    issueAnswer = () => issueReply("ABC-999");
+    const wrongIssue = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(wrongIssue).toMatchObject({ rc: 1, stdout: "", slug: "socrates-bad-response" });
+    expect(wrongIssue.stderr).toContain("asked for issue ABC-123 and the endpoint answered with issue ABC-999");
+
+    issueAnswer = () => Response.json({ issue: { identifier: "ABC-123", project: { id: "proj_01abc" } }, contract_version: "wrong/v0" });
+    expect(await drive(["consult", "--brief", "--issue", "ABC-123"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-bad-response" });
+
+    // Unenrolled resolved project: consult fails with 404 naming the resolved project label in fix.
+    issueAnswer = (k) => issueReply(k, { id: "proj_unenrolled", name: "Unenrolled Lab" });
+    answer = () => problem(404, "not_found", 'Project "proj_unenrolled" is not enrolled in Socrates');
+    const unenrolled = await drive(["consult", "--brief", "--issue", "ABC-123"]);
+    expect(unenrolled).toMatchObject({ rc: 1, stdout: "", slug: "socrates-refused" });
+    expect(unenrolled.stderr).toContain('issue ABC-123 belongs to project "Unenrolled Lab"');
   });
 });

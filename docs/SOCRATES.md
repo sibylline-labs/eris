@@ -11,7 +11,7 @@ current directory acts as (`ERIS_ORG`, else `repo.tracker_org` or `repo.org` in 
 `policy --cached` run locally with no network request.
 
 ```
-eris socrates consult       [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw]
+eris socrates consult       [--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] [--index | --raw]
                             [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 eris socrates classify      (--title <text> --statement <text> --source <url> [--kind <kind>] [--project <name>]
                              --answer <q>=<a>... | --request <json>) [--override <gate>=<reason>]... [--output json]
@@ -41,7 +41,7 @@ for the exact bare JSON shapes.
 ## `consult`
 
 ```bash
-eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] \
+eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] \
   [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...] [--output json]
 ```
 
@@ -53,11 +53,12 @@ statements, active amendments and `## Open conflicts` are kept while `sources:`,
 | Flag | What it prints |
 |---|---|
 | `--brief` (default) | The project's 1-Pager, Load-Bearing Decisions, then Canon (the project's team Canon, then the org's), Key Assumptions, Retro Findings, and Practices, each preceded by `<!-- eris socrates consult: <doc> <url> -->`. Project documents come first so a project's own decisions are not drowned out by Canon |
-| `--canon` | With `--project` or `--team`, the team's Canon then the org's; alone, the org's Canon only. Fails with a link to settings only when neither Canon is chosen |
-| `--team <key\|id>` | With `--canon`: that Linear team's Canon then the org's. Not with `--project`: a project's team Canon follows its Linear team |
-| `--org-canon` | With `--canon`: the org's Canon only. Not with `--project` or `--team` |
+| `--canon` | With `--project`, `--team` or `--issue`, the team's Canon then the org's; alone, the org's Canon only. Fails with a link to settings only when neither Canon is chosen |
+| `--team <key\|id>` | With `--canon`: that Linear team's Canon then the org's. Not with `--project` or `--issue`: a project's team Canon follows its Linear team |
+| `--org-canon` | With `--canon`: the org's Canon only. Not with `--project`, `--team` or `--issue` |
 | `--practices` | The project's Practices document only |
-| `--project <name>` | The enrolled project; required when the org enrols more than one project |
+| `--project <name>` | The enrolled project; required when the org enrols more than one project (not with `--issue`) |
+| `--issue <key>` | Resolve `--project` from this Linear issue's project (for example `ABC-123`) via the gateway's Linear route; fails closed (`socrates-issue-no-project`) when the issue has no Linear project (not with `--project`, `--team` or `--org-canon`) |
 | `--index` | One-line index per active entry (`[ID \| hash] title`), with the 1-Pager intact, for progressive lookup |
 | `--raw` | Verbatim Linear markdown including `sources:`, metadata and `## Superseded` (combines with `--get` to inspect full provenance for specific entries) |
 | `--get <ref>` | Specific entries matching an ID, an 8-hex hash, or an ID the entry folded (its `folds:` field), so a citation of a folded entry's old ID still resolves (repeatable or comma-separated); unknown refs emit a `WARN` (`socrates-ref-not-found`) |

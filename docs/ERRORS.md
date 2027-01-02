@@ -1119,7 +1119,10 @@ active project or more than one has that name; nothing was written.
 is outside `1`–`900`, or `--epic`
 is blank or over 128 characters; `eris socrates revert` raises it when neither
 or both of `--candidate` and `--entry` are passed, or `--reason` exceeds 500
-characters; nothing was sent.
+characters; `eris socrates consult` raises it when selecting or scoping flags
+conflict (such as `--issue` with `--project`, `--team` or `--org-canon`), or
+when `--issue` is not a bounded Linear issue key (such as `ABC-123`); nothing
+was sent.
 
 ### socrates-amend-invalid
 
@@ -1435,10 +1438,20 @@ that name or id, and a 409 `linear_ref_ambiguous` that more than one project has
 `fix:` line lists each candidate's id and name: pass one id), and a 409
 `linear_disconnected` that the org's Linear connection must be restored first. For
 `consult`, a 404 means the org has several enrolled projects and `--project`
-was not passed (the detail lists them) or the project has not created that doc,
-and a 409 means no Canon doc has been chosen; when the endpoint sent a settings
-link (`_links.settings`), the `fix:` line is that link. Fix: for a 401 run
-`eris login`; otherwise correct what the detail names.
+was not passed (the detail lists them), the project has not created that doc, or
+with `--issue <key>` the issue key was not found (`issue_not_found`); a 409
+means no Canon doc has been chosen (or `linear_disconnected` when resolving
+`--issue`); when the endpoint sent a settings link (`_links.settings`), the
+`fix:` line is that link. Fix: for a 401 run `eris login`; otherwise correct
+what the detail names.
+
+### socrates-issue-no-project
+
+`eris socrates consult --issue <key>` resolved the Linear issue through the
+gateway, but the issue is not assigned to any Linear project (`project: null`),
+so no project could be selected for the consult. No Socrates docs were read and
+nothing was printed to stdout. Fix: assign the issue to a project in Linear,
+pass `--project <name>`, or run `eris socrates consult --canon` for Canon alone.
 
 ### socrates-doc-unavailable
 

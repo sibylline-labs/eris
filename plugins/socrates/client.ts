@@ -56,6 +56,7 @@ export type SocratesSlug =
   | "socrates-amend-ignored"
   | "socrates-export-refused"
   | "socrates-export-drifted"
+  | "socrates-issue-no-project"
   | "socrates-dream-failed"
   | "socrates-dream-pending";
 

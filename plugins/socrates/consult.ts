@@ -26,15 +26,42 @@
  *     with the first refusal.
  */
 
+import * as Schema from "effect/Schema";
 import { scanStrings } from "eris/outbound-scan";
 import { renderConsultDoc, type ConsultViewMode, type ConsultViewOptions, type ConsultViewResult } from "eris/socrates-core";
 import { readArgs, renderWarnLines, type VerbContext } from "../../src/cli/plugin";
 import { fail, printable, printableMarkdown, refuse, type SocratesCall, type SocratesDeps, type SocratesEndpoint, sendSocrates, socratesEndpoint } from "./client";
 import { decode } from "./decode";
 import plugin from "./index";
-import { SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult, type SocratesDocKind } from "./socrates-contract.v1.verbs";
+import { SocratesProblem } from "./socrates-contract.v1";
+import { ProjectHint, SOCRATES_ROUTES, SocratesConsultRequest, SocratesConsultResponse, type SocratesConsultResult, type SocratesDocKind } from "./socrates-contract.v1.verbs";
 
 type DocKind = typeof SocratesDocKind.Type;
+
+const LINEAR_ISSUES_PATH = "/v1/linear/issues";
+const LINEAR_CONTRACT_VERSION = "linear-contract/v1";
+const LINEAR_ISSUE_KEY_RE = /^[A-Z0-9]{1,16}-[1-9][0-9]{0,8}$/;
+
+const LinearIssueProject = Schema.Struct({
+  id: ProjectHint,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+
+const LinearIssueProjectReply = Schema.Struct({
+  issue: Schema.Struct({
+    identifier: Schema.String,
+    project: Schema.optionalKey(Schema.NullOr(LinearIssueProject)),
+  }),
+  contract_version: Schema.Literal(LINEAR_CONTRACT_VERSION),
+});
+
+const LinearIssueProjectResponse = Schema.Union([LinearIssueProjectReply, SocratesProblem]);
+
+/** Bounded uppercase Linear issue key (`ABC-123`, `4U-12`): at least one letter, no whitespace, slashes, or control characters. */
+function normalizeIssueKey(raw: string): string | null {
+  const upper = raw.toUpperCase();
+  return LINEAR_ISSUE_KEY_RE.test(upper) && /[A-Z]/.test(upper) ? upper : null;
+}
 
 /** WARN lines this module prints; each has a docs/ERRORS.md heading. */
 export type SocratesWarnSlug = "socrates-doc-unavailable" | "socrates-ref-not-found" | "socrates-canon-leg-unset";
@@ -48,18 +75,19 @@ const DOCS_BY_FLAG = { "--canon": ["canon"], "--practices": ["practices"], "--br
 /** The statuses that mean "this org has no such doc": a brief skips it, any other refusal aborts. */
 const MISSING_DOC = new Set([404, 409]);
 
-export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
+export const CONSULT_USAGE = `Usage: eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]
 
 Read living docs from the Socrates endpoint and print active entries (compact by default).
 
-  --canon              the Canon: with --project or --team, the team's Canon then the org's; alone, the org's
+  --canon              the Canon: with --project, --team or --issue, the team's Canon then the org's; alone, the org's
   --practices          the project's Practices doc
   --brief              the project's 1-Pager, Load-Bearing Decisions, then Canon (the project's team Canon and
                        the org's), Key Assumptions, Retro Findings and Practices, each under a
                        '<!-- eris socrates consult: <doc> <url> -->' line (the default when no flag is given)
   --project <name>     the enrolled project; required when the org enrols several
-  --team <key|id>      with --canon: that Linear team's Canon then the org's (not with --project)
-  --org-canon          with --canon: the org's Canon only (not with --project or --team)
+  --issue <key>        resolve --project from this Linear issue's project (e.g. ABC-123; not with --project, --team or --org-canon)
+  --team <key|id>      with --canon: that Linear team's Canon then the org's (not with --project or --issue)
+  --org-canon          with --canon: the org's Canon only (not with --project, --team or --issue)
   --index              one-line index per active entry (1-Pager intact) for progressive lookup
   --raw                verbatim Linear markdown including sources, metadata and superseded entries
   --get <ref>          fetch specific entries by ID, 8-hex hash, or an ID the entry folded (repeatable or comma-separated)
@@ -84,14 +112,97 @@ each doc carries its projected markdown and entries, plus view and missing_refs 
 Sign in first with 'eris login'.
 `;
 
-const refusalFix = (status: number): string | undefined => {
-  if (status === 404) return "pass --project <name>: the detail lists the enrolled projects, and a doc the project has not created yet is not served";
-  if (status === 409) return "ask an org admin to choose a Canon doc in Socrates settings";
-  return undefined;
-};
+const makeRefusalFix =
+  (resolvedFromIssue?: { issueKey: string; label: string }) =>
+  (status: number): string | undefined => {
+    if (status === 404) {
+      if (resolvedFromIssue !== undefined) {
+        return `pass --project <name>: issue ${resolvedFromIssue.issueKey} belongs to project ${JSON.stringify(printable(resolvedFromIssue.label))}, which may not be enrolled or may not have created that doc yet`;
+      }
+      return "pass --project <name>: the detail lists the enrolled projects, and a doc the project has not created yet is not served";
+    }
+    if (status === 409) return "ask an org admin to choose a Canon doc in Socrates settings";
+    return undefined;
+  };
 
 const badResponseFix = (status: number): string | undefined =>
   status === 404 || status === 405 ? `this endpoint does not serve ${SOCRATES_ROUTES.consult.path}: update the server, or check the url points at a Socrates endpoint` : undefined;
+
+const issueRefusalFix = (status: number, problem: Parameters<typeof refuse>[1]): string | undefined => {
+  if (status === 404 && problem.code === "issue_not_found") return "check the issue key in Linear, or pass --project <name> instead";
+  if (status === 409 && problem.code === "linear_disconnected") return "an org admin reconnects Linear from the dashboard, then run the command again";
+  return "check the issue key, or pass --project <name> instead";
+};
+
+const issueBadResponseFix = (status: number): string | undefined =>
+  status === 404 || status === 405 ? `this endpoint does not serve ${LINEAR_ISSUES_PATH}/{key}: update the server, or pass --project <name> instead` : undefined;
+
+/**
+ * Look up `issueKey` on the gateway's Linear route and return its Linear project id and display label.
+ *
+ * @pragma:calls
+ *   calls: srn:entrypoint:olympus-gateway/linear
+ *   gated_by: srn:contract:olympus/object/token
+ */
+async function resolveIssueProject(
+  ctx: VerbContext,
+  deps: SocratesDeps,
+  endpoint: SocratesEndpoint,
+  issueKey: string,
+): Promise<{ id: string; label: string }> {
+  const call: SocratesCall<typeof LinearIssueProjectReply.Type> = {
+    method: "GET",
+    path: `${LINEAR_ISSUES_PATH}/${encodeURIComponent(issueKey)}`,
+    query: {},
+    decoder: LinearIssueProjectResponse,
+    subject: `the lookup of issue ${issueKey}`,
+    refusalFix: issueRefusalFix,
+    badResponseFix: issueBadResponseFix,
+  };
+  const outcome = await sendSocrates(ctx, deps, endpoint, call);
+  if (outcome.kind === "problem") refuse(ctx, outcome.problem, call);
+  const { issue } = outcome.reply;
+  if (issue.identifier.toUpperCase() !== issueKey) {
+    fail(
+      ctx,
+      "socrates-bad-response",
+      `asked for issue ${issueKey} and the endpoint answered with issue ${printable(issue.identifier)}`,
+      "check the url points at the gateway endpoint, or pass --project <name> instead",
+    );
+  }
+  if (issue.project === undefined || issue.project === null) {
+    fail(
+      ctx,
+      "socrates-issue-no-project",
+      `issue ${issueKey} has no Linear project`,
+      `assign ${issueKey} to a project in Linear, pass --project <name>, or run 'eris socrates consult --canon' for Canon alone`,
+    );
+  }
+  const name = (issue.project.name ?? "").trim();
+  return { id: issue.project.id, label: name === "" ? issue.project.id : name };
+}
+
+function buildRequests(
+  docs: readonly DocKind[],
+  project: string | undefined,
+  team: string | undefined,
+  orgCanon: boolean,
+  ctx: VerbContext,
+  usage: string,
+): (typeof SocratesConsultRequest.Type)[] {
+  return docs.map((doc) => {
+    // Canon alone names its tier: --org-canon the org's, --project/--team/--issue the team's then the org's. With none, the field stays unsent and the endpoint answers the org Canon as before.
+    const tiered = doc === "canon" ? (orgCanon ? { scope: "org" } : project !== undefined || team !== undefined ? { scope: "effective" } : {}) : {};
+    const parsed = decode(SocratesConsultRequest, {
+      doc,
+      ...(typeof project === "string" && !orgCanon ? { project } : {}),
+      ...(typeof team === "string" ? { team } : {}),
+      ...tiered,
+    });
+    if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project or team name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
+    return parsed.value;
+  });
+}
 
 /** Split repeatable comma-delimited flags into trimmed, non-empty values. */
 function splitListFlag(rawValues: readonly string[], flagName: string, ctx: VerbContext, usage: string): string[] {
@@ -115,7 +226,7 @@ function renderSection(result: SocratesConsultResult, markdown: string, marked: 
 export async function runConsult(args: string[], ctx: VerbContext, deps: SocratesDeps = {}): Promise<number> {
   const a = readArgs(plugin.rows, "socrates consult", args, ctx, { help: CONSULT_USAGE });
   if (a === null) return 0;
-  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
+  const usage = "eris socrates consult [--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]";
   const chosen = (Object.keys(DOCS_BY_FLAG) as (keyof typeof DOCS_BY_FLAG)[]).filter((f) => a.flags[f] === true);
   if (chosen.length > 1) fail(ctx, "socrates-flag-required", `pass one of --canon, --practices, --brief, not ${chosen.join(" and ")}`, usage);
 
@@ -132,33 +243,52 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   const explicitViewOrFilter = asIndex || asRaw || filtering;
 
   const project = a.flags["--project"];
+  const issue = a.flags["--issue"];
   const team = a.flags["--team"];
   const orgCanon = a.flags["--org-canon"] === true;
   if ((team !== undefined || orgCanon) && a.flags["--canon"] !== true) fail(ctx, "socrates-flag-required", `${team !== undefined ? "--team" : "--org-canon"} reads a Canon: pass --canon with it`, usage);
   if (team !== undefined && project !== undefined) fail(ctx, "socrates-flag-required", "pass --project or --team, not both: a project's team Canon follows its Linear team", usage);
-  if (orgCanon && (team !== undefined || project !== undefined)) fail(ctx, "socrates-flag-required", "--org-canon reads the org Canon alone: drop --project and --team", usage);
+  if (issue !== undefined && project !== undefined) fail(ctx, "socrates-flag-required", "pass --project or --issue, not both", usage);
+  if (issue !== undefined && team !== undefined) fail(ctx, "socrates-flag-required", "pass --issue or --team, not both: an issue's team Canon follows its Linear project", usage);
+  if (orgCanon && (team !== undefined || project !== undefined || issue !== undefined)) fail(ctx, "socrates-flag-required", "--org-canon reads the org Canon alone: drop --project, --team and --issue", usage);
   const docs: readonly DocKind[] = chosen[0] === undefined ? BRIEF_DOCS : DOCS_BY_FLAG[chosen[0]];
   const brief = docs.length > 1;
 
-  const requests = docs.map((doc) => {
-    // Canon alone names its tier: --org-canon the org's, --project or --team the team's then the org's. With neither, the field stays unsent and the endpoint answers the org Canon as before.
-    const tiered = doc === "canon" ? (orgCanon ? { scope: "org" } : project !== undefined || team !== undefined ? { scope: "effective" } : {}) : {};
-    const parsed = decode(SocratesConsultRequest, {
-      doc,
-      ...(typeof project === "string" && !orgCanon ? { project } : {}),
-      ...(typeof team === "string" ? { team } : {}),
-      ...tiered,
-    });
-    if (!parsed.ok) fail(ctx, "socrates-flag-required", `not a project or team name: ${printable(parsed.issues.map((i) => i.message).join(", "))}`, usage);
-    return parsed.value;
+  const leakedArgs = scanStrings({
+    ...(project === undefined ? {} : { project }),
+    ...(team === undefined ? {} : { team }),
+    ...(issue === undefined ? {} : { issue }),
+    refs,
+    sections,
+    ...(query === undefined ? {} : { query }),
   });
-  const leaked = scanStrings({ request: requests[0], refs, sections, ...(query === undefined ? {} : { query }) });
-  if (leaked.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leaked.map((h) => h.rule).join(", ")}); nothing was sent`, "remove the secret from the arguments; this check cannot be overridden");
+  if (leakedArgs.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the arguments (${leakedArgs.map((h) => h.rule).join(", ")}); nothing was sent`, "remove the secret from the arguments; this check cannot be overridden");
+
+  let issueKey: string | undefined;
+  if (issue !== undefined) {
+    const normalized = normalizeIssueKey(issue);
+    if (normalized === null) fail(ctx, "socrates-flag-required", `not a Linear issue key: ${printable(issue)}`, usage);
+    issueKey = normalized;
+  }
+
+  // Validate explicit --project / --team before resolving credentials or sending anything.
+  let requests = issueKey === undefined ? buildRequests(docs, project, team, orgCanon, ctx, usage) : undefined;
 
   const endpoint: SocratesEndpoint = await socratesEndpoint(ctx, deps);
+  let projectLabel = project;
+  let resolvedFromIssue: { issueKey: string; label: string } | undefined;
+  if (issueKey !== undefined) {
+    const resolved = await resolveIssueProject(ctx, deps, endpoint, issueKey);
+    const leakedResolved = scanStrings({ project: resolved.id });
+    if (leakedResolved.length > 0) fail(ctx, "socrates-secret-detected", `a secret was found in the resolved project id (${leakedResolved.map((h) => h.rule).join(", ")}); nothing was sent`, "pass --project <name> instead");
+    projectLabel = resolved.label;
+    resolvedFromIssue = { issueKey, label: resolved.label };
+    requests = buildRequests(docs, resolved.id, undefined, false, ctx, usage);
+  }
+  const refusalFix = makeRefusalFix(resolvedFromIssue);
   const read: SocratesConsultResult[] = [];
   const skipped: { doc: DocKind; problem: Parameters<typeof refuse>[1]; call: SocratesCall<SocratesConsultResult> }[] = [];
-  for (const request of requests) {
+  for (const request of requests!) {
     const call: SocratesCall<SocratesConsultResult> = {
       method: "GET",
       path: SOCRATES_ROUTES.consult.path,
@@ -196,10 +326,10 @@ export async function runConsult(args: string[], ctx: VerbContext, deps: Socrate
   }
 
   for (const result of read) {
-    const request = requests.find((r) => r.doc === result.doc);
+    const request = requests!.find((r) => r.doc === result.doc);
     if (result.doc !== "canon" || request?.scope !== "effective" || result.sources === undefined) continue;
     const tiers = new Set(result.sources.map((src) => src.tier));
-    const subject = request.team !== undefined ? `team ${request.team}` : `project ${request.project ?? "(the enrolled project)"}`;
+    const subject = request.team !== undefined ? `team ${request.team}` : `project ${printable(projectLabel ?? request.project ?? "(the enrolled project)")}`;
     for (const [tier, label] of [["team", `the Canon for ${subject}'s team`], ["org", "the org Canon"]] as const) {
       if (!tiers.has(tier)) ctx.stderr.write(renderWarnLines(`${label} is not chosen: printing the ${tier === "team" ? "org" : "team"} Canon alone`, "socrates-canon-leg-unset"));
     }

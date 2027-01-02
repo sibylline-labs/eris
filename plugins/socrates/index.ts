@@ -193,12 +193,13 @@ export default definePlugin({
     "socrates consult": {
       summary: "Print a living doc, or a brief of several, from the Socrates endpoint",
       json: true,
-      usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]",
+      usage: "[--canon | --practices | --brief] [--project <name> | --team <key|id> | --issue <key>] [--org-canon] [--index | --raw] [--get <ref>...] [--query <text>] [--section <name>...]",
       flags: [
-        { name: "--canon", takesValue: false, summary: "Print the Canon: the team's and the org's with --project or --team, else the org's" },
+        { name: "--canon", takesValue: false, summary: "Print the Canon: the team's and the org's with --project, --team or --issue, else the org's" },
         { name: "--practices", takesValue: false, summary: "Print the project's Practices doc" },
         { name: "--brief", takesValue: false, summary: "Print Canon and the project's docs together (the default)" },
         { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
+        { name: "--issue", takesValue: true, valueName: "key", summary: "Resolve --project from this Linear issue's project (e.g. ABC-123)" },
         { name: "--team", takesValue: true, valueName: "key|id", summary: "With --canon: that Linear team's Canon, then the org's" },
         { name: "--org-canon", takesValue: false, summary: "With --canon: the org's Canon only" },
         { name: "--index", takesValue: false, summary: "Print a one-line index of active entries (plus 1-Pager intact)" },
