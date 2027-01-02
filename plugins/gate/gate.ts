@@ -174,8 +174,11 @@ the receipt; no flag takes comment text.
   --actor        Who ran the gate (default: the Claude Code or OpenCode
                  session, else git's user.email; refused with --review-report
                  and whenever it differs from an active runtime session)
+  --no-comment   Store the receipt without posting a Linear receipt comment
+                 (sends no_comment: true on POST /v1/gates/receipts). 'eris
+                 gate check' reads the stored receipt and still passes
 
-stdout: the new comment's id.
+stdout: the new comment's id (or stored receipt id with --no-comment).
 `;
 
 const skipUsage = (rows: GateRows) => `Usage: ${line(rows, "gate skip")}
@@ -612,6 +615,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     actor: who.actor,
     actorInfo: who.actorInfo,
     receiptLink: link,
+    ...(fl["--no-comment"] === true ? { noComment: true } : {}),
     ...(presented?.mode === "acceptance" ? { mandate: presented.mandate, mandateVerb: presented.verb } : {}),
     ...(presented?.mode === "explicit"
       ? {
@@ -640,8 +644,12 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
   if (addedReplaces.length > 0) {
     ctx.stderr.write(`WARN gate record: appended ${addedReplaces.join(", ")} (parity receipt now owed)\n`);
   }
+  if (fl["--no-comment"] === true && res.commentPosted !== false) {
+    ctx.stderr.write("WARN gate record: --no-comment requested, but the gateway did not confirm comment_posted: false (a Linear comment may have been posted)\n");
+  }
   const stampNote = res.mandateStamped === true ? `, mandate stamped, record ${res.recordSha256?.slice(0, 12)}` : storedNote(res.recordSha256);
-  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} ${res.receipt.verdict} on ${res.receipt.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${stampNote}${linkNote(link, res)})\n`);
+  const noCommentNote = res.commentPosted === false ? ", no Linear comment posted" : "";
+  ctx.stderr.write(`INFO ✓ recorded ${res.receipt.gate} ${res.receipt.verdict} on ${res.receipt.issue} (artifact sha256 ${res.receipt.artifact.sha256.slice(0, 12)}${stampNote}${noCommentNote}${linkNote(link, res)})\n`);
   return 0;
 }
 

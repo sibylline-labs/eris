@@ -1171,9 +1171,13 @@ declare const DEFAULT_ROWS: {
             readonly name: "--actor";
             readonly takesValue: true;
             readonly summary: string;
+        }, {
+            readonly name: "--no-comment";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>] [--no-comment]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -2088,9 +2092,13 @@ export declare function gatePlugin(defaults?: GateDefaults): import("../../src/s
             readonly name: "--actor";
             readonly takesValue: true;
             readonly summary: string;
+        }, {
+            readonly name: "--no-comment";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>] [--no-comment]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";
@@ -2987,9 +2995,13 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly name: "--actor";
             readonly takesValue: true;
             readonly summary: string;
+        }, {
+            readonly name: "--no-comment";
+            readonly takesValue: false;
+            readonly summary: string;
         }];
         readonly pos: readonly ["gate?"];
-        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]";
+        readonly usage: "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>] [--no-comment]";
     };
     readonly "gate skip": {
         readonly summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it";

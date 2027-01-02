@@ -276,6 +276,34 @@ describe("appendReceipt", () => {
     expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ comment_id: "key-1", issue: "ABC-1", receipt: receiptV2(), prose: "+++ Gate receipt" });
   });
 
+  // admits: boundary-io: appendReceipt must send no_comment: true only when requested (omitting it for false/undefined for backwards compatibility), decode optional comment_posted from RecordReply, and fail closed with gate-contract-mismatch on non-boolean comment_posted, observed over loopback HTTP.
+  it("sends no_comment only when true, decodes comment_posted, and rejects non-boolean comment_posted", async () => {
+    const recordSha = sha256Hex("record-nc");
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json(
+        { comment_id: "c-nc", issue: "ABC-1", gate: "plan-review", created_at: "2026-11-17T10:00:01.000Z", record_sha256: recordSha, comment_posted: false, contract_version: "gates-contract/v1" },
+        { status: 201 },
+      );
+    const withNoComment = await appendReceipt(endpoint(), { commentId: "key-nc", issue: "ABC-1", receipt: receiptV2(), prose: "", noComment: true });
+    expect(withNoComment).toEqual({ ok: true, value: { id: "c-nc", createdAt: "2026-11-17T10:00:01.000Z", recordSha256: recordSha, commentPosted: false } });
+    expect(JSON.parse(new TextDecoder().decode(seen[0]!.body))).toEqual({ comment_id: "key-nc", issue: "ABC-1", receipt: receiptV2(), prose: "", no_comment: true });
+
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json({ comment_id: "c-false", issue: "ABC-1", gate: "plan-review", created_at: "2026-11-17T10:00:01.000Z", record_sha256: recordSha, contract_version: "gates-contract/v1" }, { status: 201 });
+    const withFalse = await appendReceipt(endpoint(), { commentId: "key-false", issue: "ABC-1", receipt: receiptV2(), prose: "", noComment: false });
+    expect(withFalse).toEqual({ ok: true, value: { id: "c-false", createdAt: "2026-11-17T10:00:01.000Z", recordSha256: recordSha } });
+    const falseBody = JSON.parse(new TextDecoder().decode(seen[1]!.body)) as Record<string, unknown>;
+    expect(Object.hasOwn(falseBody, "no_comment")).toBe(false);
+
+    routes["POST /v1/gates/receipts"] = () =>
+      Response.json(
+        { comment_id: "c-bad", issue: "ABC-1", gate: "plan-review", created_at: "2026-11-17T10:00:01.000Z", record_sha256: recordSha, comment_posted: "false", contract_version: "gates-contract/v1" },
+        { status: 201 },
+      );
+    const bad = await appendReceipt(endpoint(), { commentId: "key-bad", issue: "ABC-1", receipt: receiptV2(), prose: "", noComment: true });
+    expect(bad.ok ? null : bad.failure.slug).toBe("gate-contract-mismatch");
+  });
+
   // admits: boundary-io: a hard-stale org refuses the write with 409 doctrine_out_of_date; reading it as a contract bug hides the 'pull first' fix, observed at the slug.
   it("maps a hard-stale refusal to doctrine-out-of-date", async () => {
     routes["POST /v1/gates/receipts"] = () => problem(409, "doctrine_out_of_date");

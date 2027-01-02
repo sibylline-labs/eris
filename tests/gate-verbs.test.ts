@@ -574,6 +574,58 @@ describe("record and check round trip", () => {
     expect(recordHelp.out).toContain("Required unless --review-report is passed (defaults to the first report).");
     expect(recordHelp.out).not.toContain("[--artifact <path>]");
   });
+
+  // admits: boundary-io: eris gate record --no-comment must send no_comment: true on POST /v1/gates/receipts (omitted by default), keep stdout as the stored receipt id, confirm no Linear comment was posted iff comment_posted === false (warning when unconfirmed), and keep eris gate check passing on the stored receipt; observed over loopback HTTP.
+  it("records with --no-comment, notes no Linear comment posted when comment_posted is false, warns when unconfirmed, and passes check", async () => {
+    const dir = checkout("acme/widgets", { "plan.md": "plan\n" });
+    const defaultRec = await gate(["record", "plan-review", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--actor", "a@example.com"], { cwd: dir });
+    expect(defaultRec.code).toBe(0);
+    const defaultBody = posts()[0] as Record<string, unknown>;
+    expect(Object.hasOwn(defaultBody, "no_comment")).toBe(false);
+    expect(defaultRec.err).not.toContain("no Linear comment posted");
+
+    override["POST /v1/gates/receipts"] = (s) => {
+      const body = JSON.parse(s.body) as { comment_id: string; issue: string; receipt: { gate: string }; no_comment?: boolean };
+      const row = { comment_id: body.comment_id, created_at: at(), marker_version: "v2" as const, payload: body.receipt };
+      (store[body.issue] ??= []).push(row);
+      return Response.json(
+        {
+          comment_id: body.comment_id,
+          issue: body.issue,
+          gate: body.receipt.gate,
+          created_at: row.created_at,
+          record_sha256: sha256Hex(JSON.stringify(body.receipt)),
+          ...(body.no_comment === true ? { comment_posted: false } : {}),
+          contract_version: "gates-contract/v1",
+        },
+        { status: 201 },
+      );
+    };
+
+    const rec = await gate(["record", "premise-gate", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--actor", "a@example.com", "--no-comment"], { cwd: dir });
+    expect(rec.code).toBe(0);
+    const ncBody = posts()[1] as Record<string, unknown>;
+    expect(ncBody.no_comment).toBe(true);
+    expect(Object.hasOwn(ncBody.receipt as object, "no_comment")).toBe(false);
+    expect(rec.out.trim()).toBe(String(ncBody.comment_id));
+    expect(rec.err).toContain("no Linear comment posted");
+    expect(rec.err).not.toContain("WARN gate record: --no-comment");
+
+    const checked = await gate(["check", "--issue", ISSUE, "--gates", "premise-gate", "--expect", rec.out.trim()], { cwd: dir });
+    expect(checked.code).toBe(0);
+    expect(checked.out).toContain("premise-gate\tpass\tPASS");
+
+    // Simulate an older gateway that omits comment_posted even when no_comment: true is sent.
+    delete override["POST /v1/gates/receipts"];
+    const legacy = await gate(["record", "sdk-check", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--actor", "a@example.com", "--no-comment"], { cwd: dir });
+    expect(legacy.code).toBe(0);
+    expect(legacy.err).not.toContain("no Linear comment posted");
+    expect(legacy.err).toContain("WARN gate record: --no-comment requested, but the gateway did not confirm comment_posted: false");
+
+    const recordHelp = await gate(["record", "--help"]);
+    expect(recordHelp.code).toBe(0);
+    expect(recordHelp.out).toContain("--no-comment");
+  });
 });
 
 describe("check statuses", () => {

@@ -596,6 +596,8 @@ export interface RecordInput {
   readonly receiptLink?: ReceiptLink | null | undefined;
   /** Internal only: permits recording `unlocked-<action>` announcements from the unlock engine. */
   readonly allowReservedGate?: boolean | undefined;
+  /** When true, request that the store record the receipt without posting a Linear receipt comment. */
+  readonly noComment?: boolean | undefined;
 }
 
 export interface Recorded {
@@ -604,6 +606,8 @@ export interface Recorded {
   readonly recordSha256?: string | undefined;
   /** True when the receipt was sent with a mandate handle and stamped by the store as v3. */
   readonly mandateStamped?: true | undefined;
+  /** Whether the store posted a Linear receipt comment, when the gateway reply reports it. */
+  readonly commentPosted?: boolean | undefined;
   readonly copied: CopyOutcome;
   readonly secretRules: ReadonlyArray<string>;
   /** Artifact-derived evidence kinds owed by a passing receipt that are absent from `receipt.evidence`. */
@@ -1033,9 +1037,17 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   const sha = sha256Hex(JSON.stringify(receipt));
   const commentId = input.commentId ?? randomUUID();
   const comment = unwrap(
-    await timedStep(run, "the gateway to store the receipt and post its Linear comment", () =>
+    await timedStep(run, input.noComment === true ? "the gateway to store the receipt" : "the gateway to store the receipt and post its Linear comment", () =>
       retryRateLimited(
-        () => appendReceipt(run.ep, { commentId, issue: input.issue, receipt, prose: NO_PROSE, ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}) }),
+        () =>
+          appendReceipt(run.ep, {
+            commentId,
+            issue: input.issue,
+            receipt,
+            prose: NO_PROSE,
+            ...(activeMandate !== undefined ? { mandateHandle: activeMandate } : {}),
+            ...(input.noComment === true ? { noComment: true } : {}),
+          }),
         run.retry,
       ),
     ),
@@ -1055,6 +1067,7 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
     commentId: comment.id,
     recordSha256: comment.recordSha256,
     ...(activeMandate !== undefined ? { mandateStamped: true as const } : {}),
+    ...(comment.commentPosted !== undefined ? { commentPosted: comment.commentPosted } : {}),
     copied,
     secretRules,
     ...(owedLacking.length > 0 ? { owedLacking } : {}),
