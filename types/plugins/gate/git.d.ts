@@ -35,6 +35,8 @@ export declare const ok: (r: RunResult) => boolean;
 export declare function run(g: Git, dir: string, args: readonly string[]): Promise<RunResult>;
 /** The enclosing checkout's physical toplevel, or null. */
 export declare function repoRoot(g: Git, dir?: string): Promise<string | null>;
+/** The lowercased 12-hex HEAD SHA when HEAD in `dir`'s checkout is a merge commit (2+ parents), else null. */
+export declare function mergeCommitHead(g: Git, dir: string): Promise<string | null>;
 /** The full sha of `rev`, or null when it does not resolve. */
 export declare function revParse(g: Git, rev: string, dir?: string): Promise<string | null>;
 /** Where two commits left each other, or why no one commit says: `why` completes "<base> ...", and `bases` holds every merge-base there is. */

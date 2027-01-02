@@ -37,10 +37,9 @@ import { assertValidListing, precondition, stop, unwrap } from "./failure";
 import { commitBoundToHead, type Git, revParse } from "./git";
 import type { ReceiptLink } from "./index";
 import { type NoticeSink, raiseOnce } from "./notice";
-import { recordGate } from "./record";
+import { recordGate, SURFACE_LOCK_GATE } from "./record";
 
-/** The gate a lock or its lift is recorded under, on the surface's ledger. */
-export const SURFACE_LOCK_GATE = "surface-lock";
+export { SURFACE_LOCK_GATE };
 
 export type UnlockAction = (typeof UNLOCK_ACTIONS)[number];
 
