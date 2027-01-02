@@ -2715,6 +2715,75 @@ describe("channel bindings and the Claude wake bridge", () => {
     expect(new Set(sent()).size).toBe(MANY.length);
   });
 
+  // admits: integration: a retry wave after bad_frame could receive a roster for an already-listed session and blast 16-frame batches into a full hub, and bus.hub_error carried only code; only the daemon wave, backoff timer, roster handler and log sink show the unlisted single probe and diagnostic fields
+  it("probes one unlisted session after bad_frame before resuming batches and logs attach context on hub_error", async () => {
+    const bus = await startConnected({ claudeRunner: claudeFake().runner, attachBackoffMs: 250 });
+    await bindMany(bus);
+    const mark = hub.memberFrames.length;
+    const sent = () => hub.memberFrames.slice(mark).filter((f) => f.t === "session_attach").map((f) => f.session as string);
+    hub.drop();
+    await logs.until("bus.connected", 2);
+    await hub.until(() => sent().length === 1, "the first attach alone");
+    const [first] = sent();
+    hub.sendRaw(JSON.stringify({ t: "error", code: "bad_frame" }));
+    await logs.until("bus.attach_backoff");
+    expect(logs.lines("bus.hub_error").at(-1)).toMatchObject({
+      code: "bad_frame",
+      last_attach_session: first,
+      last_attach_runtime: "claude-code",
+      last_attach_listed: false,
+      roster_count: null,
+      wave_remaining: MANY.length - 1,
+      attach_holds: 0,
+    });
+    hub.sendRaw(rosterOf([first as string]));
+    await hub.until(() => sent().length === 2, "the retry's single unlisted probe");
+    const probe = sent()[1] as string;
+    expect(probe).not.toBe(first);
+    hub.sendRaw(rosterOf([first as string]));
+    await Bun.sleep(150);
+    expect(sent()).toEqual([first as string, probe]);
+    hub.sendRaw(rosterOf([first as string, probe]));
+    await hub.until(() => sent().length === MANY.length, "batching resumed once probe is listed");
+    expect(new Set(sent()).size).toBe(MANY.length);
+  });
+
+  // admits: integration: opencode sessions share a long-lived server PID so pruneIdle skipped disconnected idle rows for 24 h; only the sweep, live push socket map, PID liveness and hub detach show only push=off unregistered rows are freed
+  it("detaches an idle push=off opencode binding with a live PID while keeping push=live and registered ones", async () => {
+    let clockMs = 1_700_000_000_000;
+    const livePid = process.pid;
+    const bus = await startConnected({
+      now: () => new Date(clockMs),
+      claudeRunner: claudeFake().runner,
+      oneOffIdleMs: IDLE,
+      identifiedIdleMs: IDLE * 4,
+      channelSweepIntervalMs: 20,
+      isAlive: (pid) => pid === livePid,
+    });
+    const connectPush = async (session: string, extra: Partial<Extract<LocalRequest, { op: "channel_bind" }>> = {}) => {
+      const sock = await Bun.connect({ unix: bus.socketPath, socket: { data: () => {} } });
+      sock.write(`${JSON.stringify({ op: "attach", pid: livePid, session_key: session })}\n`);
+      return { sock, bind: () => bind(bus, { session, runtime: "opencode", ancestry: [livePid], session_key: session, ...extra }) };
+    };
+    const live = await connectPush("ses_oc_live", { repo: "acme/app" });
+    await logs.until("bus.session_attached", 1);
+    await live.bind();
+    const agent = await connectPush("ses_oc_agent", { agent: "tpm", repo: "acme/app" });
+    await logs.until("bus.session_attached", 2);
+    await agent.bind();
+    const idle = await connectPush("ses_oc_idle", { repo: "acme/app" });
+    await logs.until("bus.session_attached", 3);
+    await idle.bind();
+    agent.sock.end();
+    idle.sock.end();
+    await logs.until("bus.session_detached", 2);
+    clockMs += IDLE * 4 + 1;
+    await hub.until(() => hub.memberFrames.some((f) => f.t === "session_detach" && f.session === "ses_oc_idle"), "detach of idle push=off opencode binding");
+    expect(logs.lines("bus.channel_pruned").map((l) => [l.session, l.pid, l.reason])).toEqual([["ses_oc_idle", livePid, "idle_identified"]]);
+    expect(hub.memberFrames.some((f) => f.t === "session_detach" && (f.session === "ses_oc_live" || f.session === "ses_oc_agent"))).toBe(false);
+    live.sock.end();
+  });
+
   // admits: integration: a parked session that subscribed must stay attached and still be woken by resume, which is why hook binds are exempt from the PID sweep; the idle prune must tell it from a one-off, and only the daemon's sweep plus the waker show both
   it("keeps a parked session that holds a subscription attached and wakeable while a one-off beside it is detached", async () => {
     let clockMs = 1_700_000_000_000;
