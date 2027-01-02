@@ -420,6 +420,32 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: "Remove the choice";
         }];
     };
+    readonly "socrates settings doc": {
+        readonly summary: "Show or bind a project's living-doc slot to an existing Linear document, with an optional entry-ID prefix (binding is an org admin's)";
+        readonly json: true;
+        readonly pos: readonly ["slot?"];
+        readonly usage: "[<slot> --doc <id> [--prefix <KEY>] | <slot> --clear] [--project <name>]";
+        readonly flags: readonly [{
+            readonly name: "--doc";
+            readonly takesValue: true;
+            readonly valueName: "id";
+            readonly summary: "The Linear document id to bind the slot to";
+        }, {
+            readonly name: "--prefix";
+            readonly takesValue: true;
+            readonly valueName: "KEY";
+            readonly summary: "The entry-ID key new entries carry, such as PLAT; the project's initials when omitted";
+        }, {
+            readonly name: "--clear";
+            readonly takesValue: false;
+            readonly summary: "Remove the binding";
+        }, {
+            readonly name: "--project";
+            readonly takesValue: true;
+            readonly valueName: "name";
+            readonly summary: "The enrolled project; required when the org enrols several";
+        }];
+    };
     readonly "socrates discover": {
         readonly summary: "List the commits in this repo since the processed-source cursor";
         readonly json: true;

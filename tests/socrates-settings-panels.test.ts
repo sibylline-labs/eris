@@ -42,7 +42,7 @@ const problem = (status: number, code: string, detail: string) =>
   Response.json({ type: `urn:hera:error:${code}`, title: code, status, detail, code }, { status, headers: { "content-type": "application/problem+json" } });
 
 /** The read model the endpoint holds now, built from the stored policy, hash and Canon choice. */
-const view = () => ({ ...state.served, policy: { ...state.served.policy, version: state.version, policy_hash: state.hash, policy: state.policy }, canon: { ...state.served.canon, doc_id: state.canon } });
+const view = () => ({ ...state.served, policy: { ...state.served.policy, version: state.version, policy_hash: state.hash, policy: state.policy }, canon: { ...state.served.canon, doc_id: state.canon }, docs: state.docs });
 
 beforeAll(() => {
   server = Bun.serve({
@@ -62,6 +62,11 @@ beforeAll(() => {
         state.version += 1;
         state.hash = HASH_B;
         return Response.json(receipt());
+      }
+      if (req.method === "PUT" && url.pathname === "/v1/socrates/settings/doc") {
+        const binding = body.doc_id === null ? null : { project: ENROLLED_ID, slot: body.slot, doc_id: body.doc_id, entry_prefix: body.entry_prefix ?? null };
+        state.docs = binding === null ? [] : [binding];
+        return Response.json({ project: ENROLLED_ID, slot: body.slot, binding, contract_version: "1.0.0" });
       }
       if (req.method === "PUT" && url.pathname === "/v1/socrates/settings/canon") {
         if (body.team !== undefined && teamWrite !== undefined) return Response.json({ ...receipt(), ...teamWrite(body) });
@@ -97,7 +102,7 @@ beforeEach(() => {
   answer = undefined;
   projectsBody = undefined;
   detail = { open_epics: 3, labels: { state: "provisioned", missing: [] }, projects: [{ id: ENROLLED_ID, override: { id: "team_2" } }, { id: "proj_2", override: null }], unreadable_projects: [], policy_reset: null };
-  state = { served: structuredClone(SERVED), version: 3, hash: HASH_A, policy: structuredClone(SERVED.policy.policy), canon: null };
+  state = { served: structuredClone(SERVED), version: 3, hash: HASH_A, policy: structuredClone(SERVED.policy.policy), canon: null, docs: [] };
 });
 
 async function drive(args: string[], opts: { format?: "text" | "json" } = {}) {
@@ -265,6 +270,41 @@ describe("settings policy", () => {
     expect(puts()).toHaveLength(1);
     refuse = { method: "PUT", path: "/v1/socrates/settings/policy", status: 403, code: "admin_required" };
     const denied = await drive(["settings", "policy", "--threshold", "4"]);
+    expect(denied.stderr).toContain("ask an org admin to run this command");
+  });
+});
+
+describe("settings doc", () => {
+  it("binds a slot with a prefix, lists it, and clearing sends a null doc", async () => {
+    /** When the write goes to the wrong route, drops the prefix or the slot, or the list ignores the server's docs, the binding never reaches the service or cannot be seen; observed in the PUT body and the listing. */
+    const set = await drive(["settings", "doc", "lbd", "--doc", "doc_01HZ", "--prefix", "M", "--project", "Platform"]);
+    expect(set.rc).toBe(0);
+    expect(set.stdout).toContain("lbd: doc_01HZ (prefix M)");
+    expect(puts()[0]!.path).toBe("/v1/socrates/settings/doc");
+    expect(puts()[0]!.body).toEqual({ schema_version: "1.0.0", project: "Platform", slot: "lbd", doc_id: "doc_01HZ", entry_prefix: "M" });
+    expect((await drive(["settings", "doc"])).stdout).toContain("lbd: doc_01HZ (prefix M)");
+    expect(JSON.parse((await drive(["settings", "doc"], { format: "json" })).stdout).docs).toHaveLength(1);
+    const cleared = await drive(["settings", "doc", "lbd", "--clear"]);
+    expect(cleared.stdout).toContain("lbd binding cleared");
+    expect(puts()[1]!.body.doc_id).toBeNull();
+    expect((await drive(["settings", "doc"])).stdout).toContain("no living-doc slot is bound");
+  });
+
+  it("refuses conflicting or incomplete flags and a lowercase prefix before anything is sent", async () => {
+    /** When a flag combination or a bad prefix is accepted, the server is asked to guess or gets a body it refuses; observed as the slug and an empty PUT log. */
+    for (const args of [["lbd"], ["lbd", "--doc", "x", "--clear"], ["--doc", "x"], ["lbd", "--clear", "--prefix", "M"], ["lbd", "--doc", "x", "--prefix", "m-d"]]) {
+      expect((await drive(["settings", "doc", ...args])).slug).toBe("socrates-flag-required");
+    }
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("refuses a secret in the document id before anything leaves the machine, and points a 403 at an admin", async () => {
+    /** When the id is not scanned, a pasted token travels in the PUT body; when a 403 names no fix, a member cannot tell why the write failed; observed as the slug, an empty PUT log and the stderr. */
+    expect((await drive(["settings", "doc", "lbd", "--doc", GITHUB_TOKEN])).slug).toBe("socrates-secret-detected");
+    expect(puts()).toHaveLength(0);
+    refuse = { method: "PUT", path: "/v1/socrates/settings/doc", status: 403, code: "admin_required" };
+    const denied = await drive(["settings", "doc", "lbd", "--doc", "doc_01HZ"]);
+    expect(denied.rc).toBe(1);
     expect(denied.stderr).toContain("ask an org admin to run this command");
   });
 });

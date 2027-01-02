@@ -213,23 +213,23 @@ const READ_ROUTE_MISSING = `this endpoint does not serve ${SOCRATES_ROUTES.setti
 const readFix = (status: number): string | undefined => (status === 404 ? "this org has no Socrates settings yet: enrol a project first" : undefined);
 const badReadFix = (status: number): string | undefined => (status === 404 || status === 405 ? READ_ROUTE_MISSING : undefined);
 
-const writeFix = (status: number): string | undefined => {
+export const writeFix = (status: number): string | undefined => {
   if (status === 403) return "ask an org admin to run this command";
   if (status === 409) return "the settings changed since they were read: run the command again";
   if (status === 422) return "fix the value the detail names, then run the command again";
   return undefined;
 };
-const badWriteFix = (path: string) => (status: number): string | undefined => (status === 404 || status === 405 ? `this endpoint does not serve ${path}: update the server, or check the url points at a Socrates endpoint` : undefined);
+export const badWriteFix = (path: string) => (status: number): string | undefined => (status === 404 || status === 405 ? `this endpoint does not serve ${path}: update the server, or check the url points at a Socrates endpoint` : undefined);
 
 /** The read model, with a refusal printed as a failure block. */
-async function readSettings(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint): Promise<SocratesSettingsResult> {
+export async function readSettings(ctx: VerbContext, deps: SocratesDeps, endpoint: SocratesEndpoint): Promise<SocratesSettingsResult> {
   return postSocrates(ctx, deps, endpoint, { method: "GET", path: SOCRATES_ROUTES.settings.path, query: {}, decoder: SocratesSettingsResponse, subject: "the settings read", refusalFix: readFix, badResponseFix: badReadFix });
 }
 
 const when = (iso: string | null): string => (iso === null ? "never" : printable(iso));
 const onOff = (b: boolean): string => (b ? "on" : "off");
 const pct = (r: number | null): string => (r === null ? "-" : `${Math.round(r * 1000) / 10}%`);
-const json = (ctx: VerbContext, value: unknown): number => (ctx.stdout.write(`${JSON.stringify(value)}\n`), 0);
+export const json = (ctx: VerbContext, value: unknown): number => (ctx.stdout.write(`${JSON.stringify(value)}\n`), 0);
 
 const enrolFix = (status: number, problem: SocratesProblem): string | undefined => {
   if (status === 403) return "ask an org admin to run this command";
