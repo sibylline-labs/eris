@@ -1,0 +1,74 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-429",
+  "verdict": "PASS",
+  "user_impact": "U0",
+  "actor": "audit-surfaces:pr-429",
+  "recorded_at": "2027-01-02T05:22:01.840Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-429.md",
+   "sha256": "822c70952e53cf5e9189680f7a11384efe2f88d12ea3b37a49588752d3ef6e8f",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAAAE31VwW7bSAy9+ysI5CIDkh0lth277QLe1EkDJElhu+j2sAhGM5Q1yIgjDEd23dN+xH7hfslmJKdwnKIXHUgO+fj4SJ3ArFbaJ8va5UIiwwI3GrdT+LxIBmcTiETtC+DWG8PsS5rMvlx0O50EltJWOAUcTXAwmeSng1SlkyyfXEzGo3MxHg5OB6cpDsSpOB2rwbDXUylmOBrJbCyzgVLpME0xG4/Ohun5UGR5en6RpmMcDToJXGmDPIXK1GtN3F8Lj/219j3P8ZHx+fPW6lBap97aNSn83piVldy/nq3mvVLF4JF9G5K0T5NtsesFaxN84N6gy/jF0+mcnLxQAjNmZC6RfCcJRohyoU1iK6TuFD7Plkv4759/oUS3xktbltp/QqFAkAJbeW1JGNgWuymI2ttEU44OSSKELBCygCWzA2/BltqDINCUW1eKw7dGE76Dymnr7rC0oBkcCpU0T0Mpwg06KGsvPKp95AIl6spzEyCMCQiKvkKpWVsCWaB8CnlKoamBk0hjGVvsribIMLcOWwQ/gfcaGs4gWjtBng85IAuNsU0N1oHmT3Up6Lq1NhiMRxcgOsxrxiVKh/7KiDWDUIohCSMCYSytWSuEJAmordM/9sCSxKFgSy2Oc4gKFKqvdJ5DpklpWh9CeuNsm2vEgCoRfgrsna6q4KrJ21oWAV3bMx/NItDd1h1AFERXIalAymFJ12waur7DEpUW3ro+krKO0cHho3Yu0lv3MoufANoiQ4gy4cDYLbqjvoLdIVtTB2gxOFxr9m7XbIB3mjAGZ2uvaR03dfarDiztca8sSHv9A78Wu5YMbtQSNAceXakp9MAtphFExsqnflarNfr+anV7CCu4lkGDMbQBS2N9MNQcN7PghzwG780dt7C8LpG9KCuQtqyE02zpDQ9jiEpL1lt6RbQ0glnnu7u9L4b51dXDYrWMwQkvC2y3PJR5ed7zb5JfQFQIFwRv8JWag3VRG4zh42w1e/w4X64WD99u7q9jSBIv3Bp9vFck5jlKnzxpUofpmzOilN6r57IZcriwjeiBpSAKs3jeNQZLkFlfgBNb0FTVvhcWIXqzJt12nPuZKcDvldFS+6/F7jZMLOImNiDnG+q+258GlIVFhtYJG2FqbCZ6ack7a/qz++VNP9NKv6RuNA8bdDrXqGCjxaFQwtObgBIyW5PiKdzc397czx/vZn89/vltNV8CUm6dRBU6OwL5DvhJV9fCI+B3aWqFvL+RpBoXH13LlsurdoUZImEMkKUkC4ILFD7vSLeT9uDWbiH69T9jmg4H3Sk8LC8hc4JkATaHr5++PYbWHxfzZh4cDjGSSmyehF2gdYBf0/4yzpeX8DdoAqUdSg9GZ064XXPauNc5+z2A0ekwGaVn3V+Q1RyAcOFyj+7VRj5LuUAHvhDhT/FaHr3O+e8rTtJRd3rEJSiLDGT9C/dh2+12gYxug6qZyocPH8C7GtvmjQ3YkvdCBk38AYLI1iSxRPLc63Q26JSWvt2dzv+MXQWUewgAAA==",
+    "bytes": 2171
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: d1ebe66cb7cb4dd1511eb7625135abf138117e64",
+    "sha256": "00481e66a57d437d06c59ec85ca875682fa711ec45c0ab5fc59c3604f0e09a85"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff; 0 blocking, 0 major; 3 low open)",
+    "sha256": "8348bfe4079bfb3e1897b670b2f2b9463f406ebb4d8423086e77fbb448375992"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-429",
+  "verdict": "PASS",
+  "user_impact": "U0",
+  "actor": "adversarial-review:pr-429",
+  "recorded_at": "2027-01-02T05:22:01.840Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-429.md",
+   "sha256": "08229e4892f39742f1f6cb9d4e7aa59f817a3f4879009d5694e31de0e6eeb0c9",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAAAE11U0XLbNhB851dskhd5QpCmJEmRnGSqKEqiaeJ6LE/bPHlA4EQiJgEOcJStfH1LSnInfcHgABxub2/vXmGp9+SD9EZW+JO82Rkl2TiLW2qc5wVubsV4OI8iga1yDS1A0zmN5/Pd5TjT2Tzfzd/MZ9ORnE3Gl+PLjMbyUl7O9HiSJDqjnKZTlc9UPtY6m2QZ5bPpcJKNJjLfZaM3WTaj6TiKXr3CqpKm/gVClCVYPzWVUYYhxGN5gGwasjogSGvY/CSNYGxRkaiMJbx8LA8LvPUkg7PvX4LpiUF7o8kqwqPhErVkVRpbIJRyOJkucLPcbjForWG8xurrBpVzTS7VA77c3d3gNZbX2026uk2/fkpZ5qlylr2r0txokxq7N8HkFaHxLqdwkUTDBOu64UOMx9IwhUYqEs5Whxhn12ev07nrKtAnM3iPzfXXzfX6/tvy7/sP3+/W24sY0moEUp5Y5CR9h/7IhqcfpJg0cto5T2ibykkd0sYF7l51GbuWQap0nX38JByTTqJRgj9qw90HJ3ZbdsLYHflw4rKWxoqafEEYvM2GoqSn9xcvYXY77Mlroxgv3r3D9vfNzc36YwzroGRVkUfv3lUlxpf18iNKGTB8jUZ6shyOSZkQWupvGm+chydFpmHsnEeQNaGQTFf4Sd6BnthLfF7fwVlYd0J1hcJwWpljvjtpqtZT6DdwDdlnChpngrPdoz7UN6rdmYZx0scRp+i/7YfpfoSgSqplOJL/YJrPkukMMKC1qpS2IH0F7VRIPy/v1kmtYzRVWxgb0kIypcZqeko4/O+4W5IzB3xoKKRHXZ7VSLVh0V9ACFWSesBoPkHbgB20ZIrRSPUgC0qYAiccMEtnF0k0SbBlyUb1GR3Bl4fCkKUFOKgYMrAoPDUIStq088ZgOE+H84sYjZdFLbuide0W2BvFz6c9jBihpKo675Vv8xM+IUoT2PlDDPLe+SC0UzECS89tI/JWF8Qxgmu9ImGC6HtTVhVURdJe4ZY+uu2pjfAWl8moDkk/GK4dU1f03DupySO0hikS6MAfGRWBZB2eufi3tavKPQpVOUv9s14QAd0gYNMJ9NB92Fp2rSpJ9zLH4DzYLo5xPxmrjS1CJJBXTj0YWyw65XWxa/nD+f8sYzvrlyJ7Us7rhMMim4wx+OvL9/vl9XZzf7tGRXJPAaX0dUWhF79l2U2R5Xa12YB79VqMRH5ggiqlD8TQFExhJTuP9XaFAT7AebwRuWGsMqy2m6ueUApKNnQeVMgPvRI8oato05Du8jt171Fx0T9bjrABBwYAAA==",
+    "bytes": 1543
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "head: d1ebe66cb7cb4dd1511eb7625135abf138117e64",
+    "sha256": "00481e66a57d437d06c59ec85ca875682fa711ec45c0ab5fc59c3604f0e09a85"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent adversarial review; 0 blocking, 0 major; 1 minor open)",
+    "sha256": "63a4bad83cd1bceb2bb804494d32a886ddea9123f252d19eb51d2034c060fd25"
+   }
+  ]
+ }
+]
