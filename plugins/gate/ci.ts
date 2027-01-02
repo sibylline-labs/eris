@@ -51,6 +51,7 @@ export const PullRequestEvent = Schema.Struct({
     head: Schema.Struct({ ref: Schema.String, sha: Sha }),
     base: Schema.Struct({ sha: Sha, repo: Schema.optionalKey(Schema.Struct({ full_name: Schema.String })) }),
     user: Schema.Struct({ login: Schema.String }),
+    labels: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String }))),
   }),
 });
 export type PullRequestEvent = typeof PullRequestEvent.Type;

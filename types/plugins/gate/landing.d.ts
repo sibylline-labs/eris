@@ -18,7 +18,7 @@
  *
  * The target's steps run to its tip, not to what the branch merged: CI judges the merge into that tip.
  */
-import { type GateReceipt, type SurfacesFile } from "../../packages/gates-contract/src/index";
+import { type GateReceipt, type GatesPolicyFile, type SurfacesFile } from "../../packages/gates-contract/src/index";
 import { type CommitBound, type Git } from "./git";
 /** The branch a verified pull request lands on: its tip's full sha, and the registry path the bar is read from. */
 export interface Landing {
@@ -39,6 +39,8 @@ export declare const MERGE_CARRIED_GATES: ReadonlySet<string>;
 export declare function registryAt(g: Git, top: string, rev: string, path: string): Promise<SurfacesFile | null>;
 /** Each external door a registry links (`entrypoints:`), to the surface that links it. */
 export declare function linkedDoors(registry: SurfacesFile | null): Map<string, string>;
+/** Those of `changed` that are `gates.yaml` or a `class_taxonomy` declared in any of `policies`. */
+export declare function gatesPolicyGovernancePaths(policies: ReadonlyArray<GatesPolicyFile | null>, changed: readonly string[]): string[];
 /**
  * The changed paths that set the bar rather than cross it: the registry, a vocabulary a surface points
  * at, or a registered review skill's directory or a file under it, on either registry side. Spellings

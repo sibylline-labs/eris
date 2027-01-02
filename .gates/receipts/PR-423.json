@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-423",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-423",
+  "recorded_at": "2027-01-02T01:02:35.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-423.md",
+   "sha256": "2529a00b73b78d35ddf51b0825b9cb2348b32b35df095d9b5b541706dc040f42",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAKtMOGsC/51VwW7jNhC9+yumCFDEhmXZsmQ7zaXetNktChTGGu01pKiRxTVFqiSVXe9p/6H9wv2SDkUFyRa5tAeDpmf4+ObN4/gK9n0lPRx7W3OBDr5++RsO7+Eqz9aTSQKz2Tvk1Q+zGbBdntX1ZlmJmw0XRSXyJa+X223G10WxQ76t1ssyQyzZcGwEHE7y3jcMrlllhEsrfEzdeFsaIou2YnNwDc+KDd1SIuf1bidwhRne7MrteplvdnV2s8o3Od8VyzXm2U1d5LtsW2zrZZEJUa2LzWqZF0WFbDpcf6e4c1QOPnLVc4+xhP3vK7qKliwu67jkcSnisonLNi67WM4faCspfECZzQ7745G+XK/Bml5X7haWUCojzlKf5vS95R+MBdOhvoUMWqlpp41OnnLAo/OJMI9o+QlBemwdeMvFGStw2HFLjNVlOplcXcFRENDknQkgFjuTWGM8sBOluMWFtyooO+ySzigpLj9mbEqZAmXnwfaKVJAaGFrpIOSBaFCcIUl6HfhAi/aEAaQjAsTHpRFNGB04+dRZkb68YOFd0KZT/UnqmJ1GrNciQiZUZ/laqOW6ojWEpouh2HupKxLIwZ0yjsTYC2ucg/eDzLD6+uWvdXQX1dBy+B5OypRAgkl/+Y8VTEMv73ulno5/lL4ZdU3okDQ6iEIYtTwF6tyHtvEQePC2dz78OOr80HGy+PPeLWa0w7YjXDb0gKUU+7OXlqS2+AGHC+agpEZu4bf7fSxl9CvFIh9jK7QkBPtO44lHUqQa4CeiGDwjVTAUS2czRtYhRb0UDkhxWUs6x6OA9DxS+kAl65rwKIkrqPvPn0Hw8EwCZEG86NfgsW/tVUviTw0Kwr8NptVcCyTxWzKlN1qKUf3XDTEIvdcXwDBo/L/AydUcKhSKD2WK8G4fPP9E0O2FSvL84qDpqbDEyZOmnF5TTwiKtOBKXW6Bedkdhr4y8PxM5XShDRUGloFvQFEIrKRax8TbkJPUxp5p2lH9FkFjSG2lGziM8jniptAPGr+gHcXYk47B3GEyJK4xXRfySJdeUWAccjQNvGhC4Pp/PJlBvDfB/sCOv/5yOPz8EwPURFxgS32kow13YUYPSW/GCcOoPOOjyZ48ECbQM0ZLwlRQWmplg25OZqCX8C1x9rFBvRh37IU154Nf4tlU8RJVYrS6jMNmmGuETTeXNKlI3qjWEYVF78A9/zPchcdlW0oOIzU6fkl+G4fASJy6PA7axeQfmu929rAGAAA=",
+    "bytes": 1712
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 842ff60dc96ac5dc40af0772a3558ea7d30b2eeb",
+    "sha256": "a1706e4a660bbebbea3668a8e8c4dcda1886dfa7b2b4d465a133bf71d1577d2d"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff, 3 rounds; 0 blocking, 0 major open; 2 minor open)",
+    "sha256": "5bd7035d8fa2a5392edaa1399dcd18a83353443aaac5f7e63ddc3d6fb6b61b94"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-423",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-423",
+  "recorded_at": "2027-01-02T01:02:35.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-423.md",
+   "sha256": "a31d744944dd0428fb135a0fdec3d9f9f70b6d12ab0012702bc3815f364e6f78",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAKtMOGsC/41Ty27bQAy8+ysI+BK7li2vHpbbk4EWTdEYCGKgZ1G7lLyNtCvsrpwmp/xD+4X5klJWe+itB4GUyCE5M9AcDupCzqPT2MIDXTQ9wdvrL7h/gHkqktksguXyllC9Xy6hLFJR13ms5D5HmSmZxljHu53AJMsKwp1K4koQVeUVdhpcjZKuSBzCuYSbUlnpN4ouGz8V/WasrDtVrsCfUWQ5b6kIsS4KSVsStC+qXRKneVGL/TbNUyyyOKFU7OssLcQu29VxJqRUSZZv4zTLFJWL6/qjVdRelzfWNi1tGuq00VEaGbKGj6kd+TNIawL9CCtIwNnBKD+hv5FTWoYRv1zeH04nTm5iqForH7VpVhBDh9+tA9uT+QACeDa/GWuivz2gA3UegkP5SAo89egwUPu8mM3mc+ANutYSg7YGTkPXoXvm1YeWjRgPibaARv3JBdTaKB7q4XLF8UDZWs/hSYcztPpC0DtbkV8BK7HhB17I2UjpuoamtRWMGTkyYfS6Hl5exhuxQW18YJH4NB+hHM9hM8bVzYBOQTeE642e7Ttu91wrj2I7BTGFZApZ+fb6k+O+BGQWX7/c3X36uFgzqTJ4OfawAyEKzz15iCJ5JvnIPiT7lNm15BfcgT5EjaN+7O4dNh0yNxNgzQAfHFsyVrx0QzUNWAfPXwK6hgKrMdIAZhLAD6w/qyFt1/N0BZU2LDFY9qOlieFnHW6HCg5yIlhKXcI7KP/phBuF7kmbCF2Xp4uJW4/eA/v2/7/EevYbRH93iW0DAAA=",
+    "bytes": 877
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 842ff60dc96ac5dc40af0772a3558ea7d30b2eeb",
+    "sha256": "a1706e4a660bbebbea3668a8e8c4dcda1886dfa7b2b4d465a133bf71d1577d2d"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff, 3 rounds; 0 blocking, 0 major open; 2 minor open)",
+    "sha256": "c7c644d837b4a0884b48b01ef2bbedc3b3c8eb6e29e3b6e2d57c46c97cbb6da3"
+   }
+  ]
+ }
+]
