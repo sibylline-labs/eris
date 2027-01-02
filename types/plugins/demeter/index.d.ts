@@ -1,7 +1,7 @@
 declare const _default: import("../../src/sdk").ErisPlugin<{
     readonly demeter: {
         readonly impl: "ts";
-        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, run, runs, get, cancel, attach)";
+        readonly summary: "Operate Demeter cloud agent runs (connect-github, templates, triggers, connectors, settings, run, runs, get, cancel, attach)";
     };
     readonly "demeter connect-github": {
         readonly summary: "Bind Demeter GitHub App installations and choose allowed repos";
@@ -96,6 +96,25 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
         readonly pos: readonly ["repo"];
         readonly usage: "<owner/repo> [--output json]";
     };
+    readonly "demeter settings": {
+        readonly summary: "Read and change the org's Demeter settings";
+    };
+    readonly "demeter settings get": {
+        readonly summary: "Show whether Linear session runs attest their checks";
+        readonly json: true;
+        readonly usage: "[--output json]";
+    };
+    readonly "demeter settings set": {
+        readonly summary: "Turn attesting on or off for Linear session runs";
+        readonly json: true;
+        readonly flags: readonly [{
+            readonly valueName?: string | undefined;
+            readonly name: "--attest-linear-sessions";
+            readonly takesValue: true;
+            readonly summary: string;
+        }];
+        readonly usage: "--attest-linear-sessions on|off [--output json]";
+    };
     readonly "demeter triggers": {
         readonly summary: "Manage the bus triggers that start runs";
     };
@@ -174,11 +193,16 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly repeatable: true;
             readonly summary: string;
         }, {
+            readonly valueName?: string | undefined;
+            readonly name: "--attest-on-complete";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
             readonly name: "--disabled";
             readonly takesValue: false;
             readonly summary: string;
         }];
-        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--disabled] [--output json]";
+        readonly usage: "--repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--project-slug <slug>] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear labels-none|actions]... [--attest-on-complete on|off] [--disabled] [--output json]";
     };
     readonly "demeter triggers update": {
         readonly summary: "Change the fields you name on a trigger; the change is printed before it is sent";
@@ -241,6 +265,11 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly summary: string;
         }, {
             readonly valueName?: string | undefined;
+            readonly name: "--attest-on-complete";
+            readonly takesValue: true;
+            readonly summary: string;
+        }, {
+            readonly valueName?: string | undefined;
             readonly name: "--clear";
             readonly takesValue: true;
             readonly repeatable: true;
@@ -250,7 +279,7 @@ declare const _default: import("../../src/sdk").ErisPlugin<{
             readonly takesValue: false;
             readonly summary: "Print the change and send nothing";
         }];
-        readonly usage: "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]";
+        readonly usage: "<triggerId> [--name <name>] [--repo <owner/repo>] [--preset yak-backlog-pickup|logfire-alert-triage] [--event-type linear.issue|logfire.alert]... [--subject <glob>]... [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]... [--action <name>]... [--cooldown-seconds <60-86400>] [--attest-on-complete on|off] [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]";
     };
     readonly "demeter triggers enable": {
         readonly summary: "Turn a trigger on";

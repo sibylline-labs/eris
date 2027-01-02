@@ -156,6 +156,11 @@ export declare const DemeterTemplateList: Schema.$Array<Schema.Struct<{
     /** Whether a newer base image is out; absent when the server could not tell. */
     readonly stale: Schema.optionalKey<Schema.Boolean>;
 }>>;
+/** `GET` and `PUT /settings`: whether the org's Linear session runs attest their checks. */
+export declare const DemeterSettings: Schema.Struct<{
+    readonly attest_linear_sessions: Schema.Boolean;
+}>;
+export type DemeterSettings = typeof DemeterSettings.Type;
 export declare const DemeterGithubInstallation: Schema.Struct<{
     readonly installation_id: Schema.Number;
     readonly account: Schema.String;

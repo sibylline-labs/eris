@@ -23,6 +23,7 @@ export declare const UpdateTriggerArgs: Schema.Struct<{
     readonly team: Schema.optionalKey<Schema.String>;
     readonly actions: Schema.$Array<Schema.String>;
     readonly cooldown: Schema.optionalKey<Schema.String>;
+    readonly attest: Schema.optionalKey<Schema.Literals<readonly ["on", "off"]>>;
     readonly clear: Schema.$Array<Schema.Literals<readonly ["subjects", "labels", "labels-none", "actions"]>>;
     readonly dryRun: Schema.Boolean;
 }>;
@@ -40,6 +41,7 @@ export declare const updateTrigger: (api: DemeterAdapterShape, a: {
     readonly preset?: "yak-backlog-pickup" | "logfire-alert-triage" | undefined;
     readonly team?: string | undefined;
     readonly cooldown?: string | undefined;
+    readonly attest?: "on" | "off" | undefined;
 }, note: (line: string) => void) => Effect.Effect<{
     readonly trigger_id: string;
     readonly trigger: {

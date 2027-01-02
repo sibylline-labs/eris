@@ -30,6 +30,7 @@ import {
   type DemeterAdapterShape,
   type DemeterGithubView,
   type DemeterRun,
+  type DemeterSettings,
   type DemeterTemplate,
   type DemeterTriggerRecord,
   PRESET_DEFAULTS,
@@ -40,7 +41,7 @@ import {
   liveOpencode,
 } from "./adapter";
 import { parseSubjectPattern } from "eris/bus-contract";
-import { call, type DemeterDeps, IntText, layerOf, present, Repeated, Repo, rows, Text, Ulid, usageError } from "./call";
+import { call, type DemeterDeps, IntText, layerOf, OnOff, present, Repeated, Repo, rows, Text, Ulid, usageError } from "./call";
 import { runConnectors } from "./connectors";
 import { changeRow, type DryRun } from "./edit";
 import { BUDGET_EXPECTED, budgetMicroUsd, START_CAPS, startTooLarge } from "./run-start";
@@ -63,6 +64,8 @@ const usage = () =>
     "demeter templates list",
     "demeter templates warm",
     "demeter templates refresh",
+    "demeter settings get",
+    "demeter settings set",
     "demeter triggers list",
     "demeter triggers create",
     "demeter triggers update",
@@ -223,6 +226,26 @@ async function runTemplates(sub: SubOf<"demeter templates">, rest: string[], ctx
   });
 }
 
+// --- settings -------------------------------------------------------------------------------------
+
+const settingsText = (s: DemeterSettings): string => rows([["attest_linear_sessions", s.attest_linear_sessions ? "on" : "off"]]);
+
+async function runSettings(sub: SubOf<"demeter settings">, rest: string[], ctx: VerbContext, deps: DemeterDeps): Promise<number> {
+  if (sub === "get") {
+    if (readVerbArgs("demeter settings get", rest, ctx) === null) return 0;
+    return call(ctx, deps, { path: "demeter settings get", args: NoArgs, raw: {}, send: (api) => api.getSettings(), text: settingsText });
+  }
+  const a = readVerbArgs("demeter settings set", rest, ctx);
+  if (a === null) return 0;
+  return call(ctx, deps, {
+    path: "demeter settings set",
+    args: Schema.Struct({ attest: OnOff }),
+    raw: { attest: a.flags["--attest-linear-sessions"] },
+    send: (api, p) => api.putSettings({ attest_linear_sessions: p.attest === "on" }),
+    text: settingsText,
+  });
+}
+
 // --- triggers -------------------------------------------------------------------------------------
 
 const CREATE_CLEARABLE = ["labels-none", "actions"] as const;
@@ -246,6 +269,7 @@ const CreateTriggerArgs = Schema.Struct({
   actions: Repeated(Text("--action", 32), "--action", DEMETER_ACTIONS_MAX),
   cooldown: Schema.optionalKey(IntText("--cooldown-seconds", DEMETER_COOLDOWN_MIN_S, DEMETER_COOLDOWN_MAX_S)),
   clear: Repeated(Schema.Literals(CREATE_CLEARABLE), "--clear", CREATE_CLEARABLE.length),
+  attest: Schema.optionalKey(OnOff),
   disabled: Schema.Boolean,
 }).check(
   Schema.makeFilter((a) => a.projectSlug === undefined || (a.preset === "logfire-alert-triage" && a.subjects.length < DEMETER_SUBJECTS_MAX), {
@@ -295,6 +319,7 @@ const createTrigger = (api: DemeterAdapterShape, p: typeof CreateTriggerArgs.Typ
       actions: p.actions.length > 0 ? p.actions : p.clear.includes("actions") ? [] : preset.actions,
       cooldown_seconds: p.cooldown === undefined ? DEMETER_COOLDOWN_DEFAULT_S : Number(p.cooldown),
       enabled: !p.disabled,
+      ...(p.attest === undefined ? {} : { attest_on_complete: p.attest === "on" }),
     });
   })();
 
@@ -330,6 +355,7 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           actions: a.flags["--action"],
           cooldown: a.flags["--cooldown-seconds"],
           clear: a.flags["--clear"],
+          attest: a.flags["--attest-on-complete"],
           disabled: a.flags["--disabled"],
         },
         send: (api, p) => Effect.provideService(createTrigger(api, p, resolved), DemeterAdapter, api),
@@ -358,6 +384,7 @@ async function runTriggers(sub: SubOf<"demeter triggers">, rest: string[], ctx: 
           team: f["--team"],
           actions: f["--action"],
           cooldown: f["--cooldown-seconds"],
+          attest: f["--attest-on-complete"],
           clear: f["--clear"],
           dryRun: f["--dry-run"],
         },
@@ -543,7 +570,7 @@ async function runAttach(args: string[], ctx: VerbContext, deps: DemeterDeps): P
 
 // --- dispatch ----------------------------------------------------------------------------------------
 
-type NestedGroup = "demeter connect-github" | "demeter templates" | "demeter triggers" | "demeter connectors";
+type NestedGroup = "demeter connect-github" | "demeter settings" | "demeter templates" | "demeter triggers" | "demeter connectors";
 
 const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
   "demeter connect-github": [
@@ -553,6 +580,7 @@ const NESTED_VERBS: Readonly<Record<NestedGroup, ReadonlyArray<VerbPath>>> = {
     "demeter connect-github repos",
     "demeter connect-github unbind",
   ],
+  "demeter settings": ["demeter settings get", "demeter settings set"],
   "demeter templates": ["demeter templates list", "demeter templates warm", "demeter templates refresh"],
   "demeter triggers": ["demeter triggers list", "demeter triggers create", "demeter triggers update", "demeter triggers enable", "demeter triggers disable", "demeter triggers delete"],
   "demeter connectors": [
@@ -599,6 +627,10 @@ export async function runDemeter(args: string[], ctx: VerbContext, deps: Demeter
     case "connect-github": {
       const n = nested("demeter connect-github", g.rest, ctx);
       return typeof n === "number" ? n : runConnectGithub(n.sub, n.rest, ctx, deps);
+    }
+    case "settings": {
+      const n = nested("demeter settings", g.rest, ctx);
+      return typeof n === "number" ? n : runSettings(n.sub, n.rest, ctx, deps);
     }
     case "templates": {
       const n = nested("demeter templates", g.rest, ctx);

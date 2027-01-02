@@ -67,6 +67,7 @@ function replyFor({ method, path }: Seen): unknown {
   if (p.startsWith("/templates")) return method === "GET" ? [template] : template;
   if (p === "/triggers") return method === "GET" ? [trigger] : trigger;
   if (p.startsWith("/triggers/")) return method === "DELETE" ? { deleted: true } : { ...trigger, trigger: { ...spec, enabled: false } };
+  if (p === "/settings") return { attest_linear_sessions: true };
   if (p === "/runs") return method === "GET" ? { runs: [run], next_cursor: "c2" } : run;
   if (p.endsWith("/attach")) return attachReply;
   return { ...run, status: "cancelled" };
@@ -129,6 +130,15 @@ const WIRE: Wire[] = [
     { repo: "acme/app", prompt: "Linear issue: ABC-1\nProfile: deep\n\nfix it", budget_micro_usd: 2_500_000, idempotency_key: "k1" },
   ],
   [["run", "--repo", "acme/app", "--issue", "ABC-1"], "POST", "/runs", { repo: "acme/app", prompt: "Linear issue: ABC-1\n\nWork Linear issue ABC-1." }],
+  [["settings", "get"], "GET", "/settings", undefined],
+  [["settings", "set", "--attest-linear-sessions", "on"], "PUT", "/settings", { attest_linear_sessions: true }],
+  [["settings", "set", "--attest-linear-sessions", "off"], "PUT", "/settings", { attest_linear_sessions: false }],
+  [
+    ["triggers", "create", "--repo", "acme/app", "--preset", "logfire-alert-triage", "--subject", "logfire:alert:*", "--attest-on-complete", "on"],
+    "POST",
+    "/triggers",
+    { name: "Logfire alert triage", repo: "acme/app", preset: "logfire-alert-triage", event_types: ["logfire.alert"], subjects: ["logfire:alert:*"], labels_any: [], actions: ["fired"], cooldown_seconds: 900, enabled: true, attest_on_complete: true },
+  ],
   [["runs"], "GET", "/runs", undefined],
   [["runs", "--status", "running", "--limit", "5", "--cursor", "a b"], "GET", "/runs?status=running&limit=5&cursor=a+b", undefined],
   [["get", RUN], "GET", `/runs/${RUN}`, undefined],
@@ -373,6 +383,42 @@ describe("eris demeter triggers update", () => {
     expect(seen.map((s) => s.method)).toEqual(["POST"]);
     expect(seen[0]!.body).toMatchObject({ labels_any: [YAK], actions: [] });
     expect(seen[0]!.body).not.toHaveProperty("labels_none");
+  });
+});
+
+describe("eris demeter attest opt-in", () => {
+  const opted = { ...spec, subjects: [], labels_any: ["7a7f8cb3-a638-433d-b0a4-1585e4250eb6"], actions: ["create"], cooldown_seconds: 900, attest_on_complete: true };
+  const holds = () => {
+    answer = (req) => Response.json(req.method === "GET" ? [{ ...trigger, trigger: opted }] : { ...trigger, trigger: req.body });
+  };
+  const sent = () => seen.filter((s) => s.method === "PUT").map((s) => s.body);
+
+  // admits: boundary-io: a trigger edit replaces the whole spec, so an edit that does not name the opt-in must not turn it off
+  test.each([
+    [["update", TRIGGER, "--cooldown-seconds", "60"], { ...opted, cooldown_seconds: 60 }],
+    [["disable", TRIGGER], { ...opted, enabled: false }],
+  ])("triggers %j keeps attest_on_complete", async (argv, body) => {
+    holds();
+    expect((await eris(["triggers", ...argv])).code).toBe(0);
+    expect(sent()).toEqual([body]);
+  });
+
+  // admits: boundary-io: turning the opt-in off must reach the gateway as false, not as an omitted field
+  test("triggers update --attest-on-complete off sends false", async () => {
+    holds();
+    const r = await eris(["triggers", "update", TRIGGER, "--attest-on-complete", "off"]);
+    expect({ code: r.code, sent: sent() }).toEqual({ code: 0, sent: [{ ...opted, attest_on_complete: false }] });
+  });
+
+  // admits: boundary-io: a value other than on|off, or none, must send nothing rather than write a default
+  test.each([[["settings", "set"]], [["settings", "set", "--attest-linear-sessions", "yes"]], [["triggers", "update", TRIGGER, "--attest-on-complete", "true"]]])("%j is usage and sends nothing", async (argv) => {
+    const r = await eris(argv);
+    expect({ code: r.code, sent: seen.length }).toEqual({ code: 2, sent: 0 });
+  });
+
+  // admits: algorithmic: the text reading answers in the words the set flag takes
+  test("settings get prints on or off", async () => {
+    expect(await eris(["settings", "get"])).toMatchObject({ code: 0, out: "attest_linear_sessions\ton\n" });
   });
 });
 

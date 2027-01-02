@@ -12,6 +12,7 @@ import type {
   DemeterInstallStart,
   DemeterRun,
   DemeterRunPage,
+  DemeterSettings,
   DemeterTemplate,
   DemeterTriggerDeleted,
   DemeterTriggerRecord,
@@ -59,6 +60,8 @@ export interface DemeterAttach {
 type Call<A> = Effect.Effect<A, ErisError>;
 
 export interface DemeterAdapterShape {
+  readonly getSettings: () => Call<DemeterSettings>;
+  readonly putSettings: (settings: DemeterSettings) => Call<DemeterSettings>;
   readonly github: () => Call<DemeterGithubView>;
   readonly githubInstallStart: (mode?: "install" | "authorize") => Call<typeof DemeterInstallStart.Type>;
   readonly githubInstallExchange: (body: DemeterExchangeBody) => Call<DemeterGithubView>;

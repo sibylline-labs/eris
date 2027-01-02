@@ -26,7 +26,7 @@ import {
   type ResolvedLabel,
   resolveLabels,
 } from "./adapter";
-import { IntText, Repeated, Repo, Text, Ulid, usageError } from "./call";
+import { IntText, OnOff, Repeated, Repo, Text, Ulid, usageError } from "./call";
 import { changeLine, changesOf, type DryRun, NO_CHANGE } from "./edit";
 
 /** A Linear label id as the trigger contract takes it: a lowercase UUID. */
@@ -46,6 +46,7 @@ export const UpdateTriggerArgs = Schema.Struct({
   team: Schema.optionalKey(Text("--team", 80)),
   actions: Repeated(Text("--action", 32), "--action", DEMETER_ACTIONS_MAX),
   cooldown: Schema.optionalKey(IntText("--cooldown-seconds", DEMETER_COOLDOWN_MIN_S, DEMETER_COOLDOWN_MAX_S)),
+  attest: Schema.optionalKey(OnOff),
   clear: Repeated(Schema.Literals(CLEARABLE), "--clear", CLEARABLE.length),
   dryRun: Schema.Boolean,
 }).check(
@@ -85,6 +86,7 @@ function nextSpec(held: DemeterTriggerSpec, a: Update, labels: { readonly any: R
     // The one list the contract lets a spec leave out.
     ...(labels.none.length > 0 ? { labels_none: labels.none } : labels_none === undefined || a.clear.includes("labels-none") ? {} : { labels_none }),
     ...(a.cooldown === undefined ? {} : { cooldown_seconds: Number(a.cooldown) }),
+    ...(a.attest === undefined ? {} : { attest_on_complete: a.attest === "on" }),
   };
 }
 
