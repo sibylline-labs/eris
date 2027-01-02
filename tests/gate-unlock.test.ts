@@ -2718,4 +2718,168 @@ describe("gate check --unlock", () => {
     expect(mono.out).toContain(`@door\tone-way\trung ${rZero} (U2:auth)\n`);
     expect(mono.out).not.toContain("@unlock\tnot-needed");
   });
+
+  // admits: integration: earlier-commit file-backed understand-scope receipts must NOT lower U2/U3 or unguarded U1 across later code edits (strict commitBoundToHead required to lower), SKIPPED file-backed understand-scope receipts must fail closed rather than skip artifact byte verification via PR-range routing, and earlier-commit git-backed understand-scope receipts must remain strictly head-bound.
+  it("prevents earlier-commit file-backed lowering, excludes SKIPPED from PR-range routing, and keeps git-backed understand-scope strictly head-bound", async () => {
+    /** When classedOf collapses PR-range validity into the lowering gate, an earlier-commit file-backed receipt lowers U2/U1 across unreviewed auth edits; when SKIPPED is routed through understandScopeBound, a skipped receipt with drifted bytes unlocks merge; when _tag === "file" is dropped, an earlier git-backed receipt bypasses head binding — all observed on gate check --unlock merge output and exit code. */
+    const f = makeRepoWithSurface("scope-user-impact-strict-lowering");
+    const runErisCli = async (args: string[], cwd: string) => {
+      const head = git(cwd, ["rev-parse", "HEAD"]);
+      gh.list([[1, head, [head]]]);
+      const proc = Bun.spawn([ERIS, ...args], {
+        cwd,
+        env: {
+          PATH: gh.path,
+          HOME: home,
+          GIT_CEILING_DIRECTORIES: sandbox,
+          NO_COLOR: "1",
+          ...oracleEnv(),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, out, err };
+    };
+    const textEv = (content: string) => ({ kind: "text", content, sha256: sha256Hex(content) });
+    const earlierPrSha = f.headSha;
+    const scopeFile = join(f.repo, ".git", "eris", "scope-strict.md");
+    mkdirSync(join(f.repo, ".git", "eris"), { recursive: true });
+    const scopeBody = "# Scope\n\n- profile: spine\n- trigger: none\n- impact: U1\n";
+    writeFileSync(scopeFile, scopeBody);
+    const scopeFileArt = { _tag: "file" as const, path: realpathSync(scopeFile), sha256: sha256Hex(scopeBody) };
+
+    // Record a real SKIPPED file-backed understand-scope receipt at earlierPrSha BEFORE committing C2.
+    store[ISSUE] = [];
+    const recSkip = await runErisCli(
+      [
+        "gate",
+        "skip",
+        "understand-scope",
+        "--issue",
+        ISSUE,
+        "--artifact",
+        scopeFile,
+        "--impact",
+        "U1",
+        "--reason",
+        "scope skipped before later edit",
+        "--authorized",
+        "Ada asked: skip scope",
+        "--actor",
+        "op@example.com",
+      ],
+      f.repo,
+    );
+    expect(recSkip.code).toBe(0);
+    const skippedReceipts = [...store[ISSUE]];
+
+    // Commit a second auth change (C2) so earlierPrSha is in fork..head but NOT head-bound.
+    writeFileSync(join(f.repo, "src", "auth", "login.ts"), "export const v = 3;\n");
+    git(f.repo, ["add", "src/auth/login.ts"]);
+    git(f.repo, ["commit", "-m", "second auth change"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    const headSha = git(f.repo, ["rev-parse", "HEAD"]);
+    const dfArt = { ...f.loginArtifact, commit: headSha, sha256: sha256Hex("export const v = 3;\n") };
+    const earlierGitArt = { ...f.loginArtifact, commit: earlierPrSha, sha256: sha256Hex("export const v = 2;\n") };
+    const rZero = ["R", "0"].join("");
+
+    // 1. SKIPPED file-backed understand-scope at earlierPrSha with drifted scope bytes must fail closed.
+    writeFileSync(scopeFile, "# Scope\n\n- profile: spine\n- trigger: one-way-door\n");
+    store[ISSUE] = [...skippedReceipts];
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const skipRes = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], f.repo);
+    expect(skipRes.code).toBe(3);
+    expect(skipRes.out).toContain("@door\tone-way\tuser-impact stale-head\n");
+    expect(skipRes.out).not.toContain("@unlock\tnot-needed");
+    writeFileSync(scopeFile, scopeBody);
+
+    // 2. Earlier-commit file-backed understand-scope MUST NOT lower guarded U2 across later auth edit C2.
+    const u2CappedDoctrine = join(sandbox, "scope-strict-u2-capped-doctrine.md");
+    writeFileSync(
+      u2CappedDoctrine,
+      `active: auto\n\n## auto\nAuto unlock with U2 capped.\n\`\`\`yaml\npolicy:\n  signoff:\n    unlock: on\n  ceilings:\n    U2: ${rZero}\n\`\`\`\n`,
+    );
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U2",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      authorized: "Ada asked: lower to U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const staleLowerU2 = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", u2CappedDoctrine], f.repo);
+    expect(staleLowerU2.code).toBe(3);
+    expect(staleLowerU2.out).toContain(`@door\tone-way\trung ${rZero} (U2:auth)\n`);
+    expect(staleLowerU2.out).not.toContain("@unlock\tnot-needed");
+
+    // Positive control: identical file-backed lowering recorded at headSha lowers U2 -> U1.
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U2",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      authorized: "Ada asked: lower to U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${headSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const headLowerU2 = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", u2CappedDoctrine], f.repo);
+    expect(headLowerU2.code, `${headLowerU2.out}\n${headLowerU2.err}`).toBe(0);
+    expect(headLowerU2.out).toContain("@door\ttwo-way\t");
+    expect(headLowerU2.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 3. Earlier-commit file-backed understand-scope MUST NOT lower unguarded U1 -> U0 under ceilings.U1 at rung zero across C2.
+    const u1CappedDoctrine = join(sandbox, "scope-strict-u1-capped-doctrine.md");
+    writeFileSync(
+      u1CappedDoctrine,
+      `active: auto\n\n## auto\nAuto unlock with U1 capped.\n\`\`\`yaml\npolicy:\n  signoff:\n    unlock: on\n  ceilings:\n    U1: ${rZero}\n\`\`\`\n`,
+    );
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U0",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const staleLowerU1 = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", u1CappedDoctrine], f.repo);
+    expect(staleLowerU1.code).toBe(3);
+    expect(staleLowerU1.out).toContain(`@door\tone-way\trung ${rZero} (U1:auth)\n`);
+    expect(staleLowerU1.out).not.toContain("@unlock\tnot-needed");
+
+    // Positive control: identical U0 receipt recorded at headSha lowers U1 -> U0.
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U0",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${headSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const headLowerU1 = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", u1CappedDoctrine], f.repo);
+    expect(headLowerU1.code).toBe(0);
+    expect(headLowerU1.out).toContain("@door\ttwo-way\t");
+    expect(headLowerU1.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 4. Git-backed understand-scope at earlierPrSha carrying recorded-at MUST stay strictly head-bound (pins _tag === "file").
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", earlierGitArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const gitEarlier = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], f.repo);
+    expect(gitEarlier.code).toBe(3);
+    expect(gitEarlier.out).toContain("@door\tone-way\tuser-impact stale-head\n");
+    expect(gitEarlier.out).not.toContain("@unlock\tnot-needed");
+  });
 });
