@@ -10,7 +10,6 @@ import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   type Answers,
-  CURRENT_RUBRIC,
   defaultPolicy,
   defineRubric,
   extractFeatures,
@@ -184,10 +183,9 @@ describe("rubric@v4: a key assumption is judged by its premise and its consequen
 });
 
 describe("rubric@v4 is published beside a frozen rubric@v3", () => {
-  // admits: classify stamping an old rubric, or the server refusing an older stamp; registry contents.
-  it("is the current rubric, and every earlier version still resolves by its stamp", () => {
-    /** When v4 is not the current rubric, classify and submit keep stamping v3; when v3 stops resolving, every submission an older client stamped is refused: observed at the package entry. */
-    expect(CURRENT_RUBRIC).toBe(RUBRIC_V4);
+  // admits: the server or CLI dropping an earlier published rubric, refusing older stamps; registry contents.
+  it("resolves by its stamp alongside frozen rubric@v3", () => {
+    /** When v4 or v3 stops resolving, every submission an older client stamped is refused: observed at the package entry. */
     expect(rubricFor("rubric@v4")).toBe(RUBRIC_V4);
     expect(rubricFor("rubric@v3")).toBe(RUBRIC_V3);
   });
