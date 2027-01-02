@@ -158,7 +158,34 @@ const INLINE_TRIGGER_KEY = /(^|[^a-z0-9_-])[*_]{0,3}triggers?[*_]{0,3}[ \t]*:[ \
 const FIELD_SEPARATOR_BEFORE = /(?:[,;|—–(]|\s+--?)[ \t*_]*$/;
 const LINE_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const NEGATION_WORDS = new Set(["no", "none", "not", "never", "without", "neither", "nor", "false", "isn't", "doesn't", "don't", "won't", "aren't", "wasn't"]);
+const NEGATION_LEAD_WORDS = new Set(["no", "not"]);
+const METADATA_KEYS = new Set([
+  "note",
+  "notes",
+  "reason",
+  "rationale",
+  "why",
+  "comment",
+  "comments",
+  "context",
+  "surface",
+  "surfaces",
+  "profile",
+  "scope",
+  "impact",
+  "user_impact",
+  "user-impact",
+  "door",
+  "pr",
+  "issue",
+  "commit",
+  "head",
+  "branch",
+  "recorded-at",
+  "actor",
+  "verdict",
+]);
+const METADATA_CLAUSE = /^[*_]{0,3}([a-z][a-z0-9_-]*)[*_]{0,3}[ \t]*:[*_]{0,3}[ \t]+/i;
 const TRIGGER_CONNECTORS = new Set(["and"]);
 const SEMI_DELIMS = new Set([";"]);
 const LIST_DELIMS = new Set([",", "+", "&", "|", "/"]);
@@ -190,28 +217,50 @@ function normalizeTriggerLine(line: string): string {
   return cur;
 }
 
-/** Drop unmatched trailing `)` characters and any trailing unclosed `(...` fragment left by an inline split. */
+/** Replace unmatched `(` and `)` characters with spaces in O(n) so an unclosed outer `(` cannot hide later list items or balanced inner pairs. */
 function cleanUnbalancedParens(s: string): string {
-  let depth = 0;
-  let out = "";
-  for (const ch of s) {
+  const drop = new Uint8Array(s.length);
+  const stack: number[] = [];
+  let hasUnmatched = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
     if (ch === "(") {
-      depth++;
-      out += ch;
+      stack.push(i);
     } else if (ch === ")") {
-      if (depth > 0) {
-        depth--;
-        out += ch;
+      if (stack.length > 0) stack.pop();
+      else {
+        drop[i] = 1;
+        hasUnmatched = true;
       }
-    } else {
-      out += ch;
     }
   }
-  if (depth > 0) {
-    const openIdx = out.lastIndexOf("(");
-    if (openIdx !== -1) out = out.slice(0, openIdx);
+  if (stack.length === 0 && !hasUnmatched) return s;
+  for (const idx of stack) drop[idx] = 1;
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    out += drop[i] === 1 ? " " : s[i]!;
   }
   return out;
+}
+
+/** Return the prefix of `s` before the first top-level dash separator (`—`, `–`, or whitespace-framed `-`/`--`). */
+function beforeTopLevelDash(s: string): string {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (depth === 0) {
+      if (ch === "—" || ch === "–") return s.slice(0, i);
+      if (ch === "-" && i > 0 && /\s/.test(s[i - 1]!)) {
+        const dashEnd = s[i + 1] === "-" ? i + 2 : i + 1;
+        if (dashEnd < s.length && /\s/.test(s[dashEnd]!)) return s.slice(0, i);
+      }
+    }
+  }
+  return s;
 }
 
 /** Unwrap matching outer `(...)` in O(n) when the whole string is enclosed in balanced outer pairs. */
@@ -290,28 +339,38 @@ function parseTriggerValue(raw: string): string[] {
   for (let ci = 0; ci < semiClauses.length; ci++) {
     const clause = semiClauses[ci]!.trim();
     if (clause === "") continue;
-    // A subsequent `;`-separated clause starting with another `<key>:` (e.g. `; note: ...`, `; surfaces: auth`) starts a new metadata field.
-    if (ci > 0 && KEY_VALUE_LINE.test(clause)) break;
+    // Skip subsequent `;`-separated clauses that open a known non-trigger metadata field (e.g. `; note: ...`, `; surfaces: auth`),
+    // while keeping colon-bearing triggers (e.g. `; U2:auth`, `; held: one-way-door`, `; cross-repo-seam: eris`).
+    if (ci > 0) {
+      const meta = METADATA_CLAUSE.exec(clause);
+      if (meta !== null && METADATA_KEYS.has(meta[1]!.toLowerCase())) continue;
+    }
     for (const rawPart of splitTopLevel(clause, LIST_DELIMS)) {
-      const partUnwrapped = unwrapOuterParens(rawPart.trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, ""));
-      const withoutParens = stripParentheticals(partUnwrapped);
-      const beforeDash = withoutParens.split(/—|–|\s+--?\s+/)[0] ?? "";
-      const head = (beforeDash.split(/\.(?:\s|$)/)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
-      if (head === "") continue;
-      const colonIdx = head.indexOf(":");
-      const pieces = colonIdx === -1 ? [head] : [head.slice(0, colonIdx), head.slice(colonIdx + 1)];
-      for (let pi = 0; pi < pieces.length; pi++) {
-        const words = segmentWords(pieces[pi]!);
-        if (words.length === 0) continue;
-        if (pi === 0 && !sawAny && (words[0] === "none" || words[0] === "no")) return [];
-        if (words.some((w) => NEGATION_WORDS.has(w))) {
+      const beforeDash = beforeTopLevelDash(rawPart).trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+      const partUnwrapped = unwrapOuterParens(beforeDash);
+      const subParts = partUnwrapped !== beforeDash ? splitTopLevel(partUnwrapped, LIST_DELIMS) : [partUnwrapped];
+      for (const subPart of subParts) {
+        const withoutParens = stripParentheticals(subPart);
+        const head = (withoutParens.split(/\.(?:\s|$)/)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+        if (head === "") continue;
+        const colonIdx = head.indexOf(":");
+        const pieces = colonIdx === -1 ? [head] : [head.slice(0, colonIdx), head.slice(colonIdx + 1)];
+        for (let pi = 0; pi < pieces.length; pi++) {
+          const words = segmentWords(pieces[pi]!);
+          if (words.length === 0) continue;
+          if (pi === 0 && words[0] === "none") {
+            if (!sawAny) return [];
+            continue;
+          }
+          if (NEGATION_LEAD_WORDS.has(words[0]!)) {
+            sawAny = true;
+            continue;
+          }
           sawAny = true;
-          continue;
-        }
-        sawAny = true;
-        for (const w of words) {
-          if (TRIGGER_CONNECTORS.has(w)) continue;
-          if (KEBAB_NAME.test(w)) out.push(w);
+          for (const w of words) {
+            if (TRIGGER_CONNECTORS.has(w)) continue;
+            if (KEBAB_NAME.test(w)) out.push(w);
+          }
         }
       }
     }

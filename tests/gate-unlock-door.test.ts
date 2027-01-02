@@ -3863,6 +3863,26 @@ ${REVIEW_SKILLS}`;
 
     expect((await understandScopeBound(errGit, "/tmp", { artifact: art, evidence: [] }, h, f, "acme/shop", "feat")).bound).toBe(false);
     expect((await understandScopeBound(spawnErrGit, "/tmp", { artifact: art, evidence: [] }, h, f, "acme/shop", "feat")).bound).toBe(false);
+    // Isolate inFork git errors (skipping inHead via lc === lh, and passing inHead with exit 0) so fork-ancestry failures stay fail-closed.
+    const inForkErr = await understandScopeBound(errGit, "/tmp", { artifact: { ...art, commit: h }, evidence: [] }, h, f, "acme/shop", "feat");
+    expect(inForkErr.bound).toBe(false);
+    expect(inForkErr.bound ? "" : inForkErr.why).toContain("git could not check");
+    const inForkSpawnErr = await understandScopeBound(spawnErrGit, "/tmp", { artifact: { ...art, commit: h }, evidence: [] }, h, f, "acme/shop", "feat");
+    expect(inForkSpawnErr.bound).toBe(false);
+    expect(inForkSpawnErr.bound ? "" : inForkSpawnErr.why).toContain("git could not check");
+    let scopeCalls = 0;
+    const inHeadOkInForkErrGit = {
+      env: {},
+      run: async () => {
+        scopeCalls++;
+        return scopeCalls === 1
+          ? { kind: "ok" as const, code: 0 as const, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
+          : { kind: "exit" as const, code: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: bad object") };
+      },
+    };
+    const inForkErrAfterHead = await understandScopeBound(inHeadOkInForkErrGit, "/tmp", { artifact: art, evidence: [] }, h, f, "acme/shop", "feat");
+    expect(inForkErrAfterHead.bound).toBe(false);
+    expect(inForkErrAfterHead.bound ? "" : inForkErrAfterHead.why).toContain("git could not check");
     expect((await understandScopeBound(okRangeGit, "/tmp", { artifact: fileArt, evidence: [] }, h, f, "acme/shop", "feat")).bound).toBe(false);
     expect((await understandScopeBound(okRangeGit, "/tmp", { artifact: fileArt, evidence: [line(`recorded-at: repo=acme/shop head=${h}`)] }, h, f, "acme/shop")).bound).toBe(true);
     expect((await understandScopeBound(okRangeGit, "/tmp", { artifact: art, evidence: [] }, h, f, "acme/shop", "feat")).bound).toBe(true);
@@ -4088,6 +4108,26 @@ ${REVIEW_SKILLS}`;
       // (6) Unicode U+2028 / U+2029 line/paragraph separators
       "notes: ok\u2028trigger: one-way-door",
       "notes: ok\u2029trigger: one-way-door",
+      // (7) trigger followed by negation prose
+      "trigger: one-way-door — is not reversible",
+      "trigger: one-way-door is not reversible",
+      "trigger: one-way-door without rollback",
+      "trigger: one-way-door with no undo",
+      "trigger: one-way-door because org deletion is not reversible",
+      "trigger: one-way-door isn't reversible",
+      "trigger: one-way-door doesn't allow rollback",
+      // (8) semicolon colon-bearing triggers (and continuing past metadata clauses)
+      "trigger: cross-repo-seam; U2:auth, one-way-door",
+      "trigger: loop-pin; held: one-way-door",
+      "trigger: loop-pin; cross-repo-seam: eris; one-way-door",
+      "trigger: loop-pin; note: planning; one-way-door",
+      // (9) leading `no` before comma / semicolon
+      "trigger: no rollback, one-way-door",
+      "trigger: no rollback; one-way-door",
+      // (10) parenthesized trigger + trailing dash and nested unclosed parens
+      "trigger: (one-way-door) — org deletion",
+      "trigger: (cross-repo-seam, one-way-door) — org deletion",
+      "trigger: foo (a (b), one-way-door",
     ];
     for (const raw of mustHitCases) {
       expect(parseTriggerLines(evidenceLines([raw])), raw).toContain("one-way-door");
@@ -4104,6 +4144,7 @@ ${REVIEW_SKILLS}`;
       "trigger: cross-repo-seam, not one-way-door",
       "trigger: cross-repo-seam: not a one-way-door",
       "trigger: loop-pin; note: discussed one-way-door in planning",
+      "trigger: loop-pin; **note:** discussed one-way-door in planning",
       "trigger: loop-pin — one-way-door does not apply",
       "trigger: loop-pin (one-way-door not held)",
       "trigger: cross-repo-seam (not a one-way-door)",
@@ -4125,6 +4166,15 @@ ${REVIEW_SKILLS}`;
       "profile: deep; trigger: none; trigger: one-way-door",
       "surfaces: auth; trigger: one-way-door",
       "notes: ok\u2028trigger: one-way-door",
+      "trigger: one-way-door is not reversible",
+      "trigger: one-way-door without rollback",
+      "trigger: one-way-door with no undo",
+      "trigger: cross-repo-seam; U2:auth, one-way-door",
+      "trigger: loop-pin; held: one-way-door",
+      "trigger: loop-pin; cross-repo-seam: eris; one-way-door",
+      "trigger: no rollback, one-way-door",
+      "trigger: (one-way-door) — org deletion",
+      "trigger: foo (a (b), one-way-door",
     ]) {
       const sc = bound("understand-scope", head, ISSUE, { user_impact: "U1", evidence: [line(ev)] });
       const res = await unlock(d, { issue: [sc, dfHead], headSha: head });
