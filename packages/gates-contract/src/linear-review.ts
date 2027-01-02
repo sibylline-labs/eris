@@ -290,7 +290,7 @@ export function linearReviewHead(receipt: Pick<GateReceipt, "evidence">): { read
   const found = new Map<string, { pr: number; headSha: string }>();
   for (const e of receipt.evidence) {
     if (e.kind !== "text" || !("content" in e) || typeof e.content !== "string") continue;
-    for (const line of e.content.split("\n")) {
+    for (const line of e.content.split(/\r\n|\r|\n/)) {
       const m = HEAD_LINE.exec(line.trim());
       if (m !== null) found.set(`${m[1]}@${m[2]}`, { pr: Number(m[1]), headSha: m[2]! });
     }

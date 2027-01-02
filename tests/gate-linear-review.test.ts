@@ -250,6 +250,17 @@ describe("linearReviewHead", () => {
     if (s.state !== "completed") throw new Error(s.state);
     expect(linearReviewEvidence(7, s)).toEqual([`pr: 7 @ ${HEAD}`, `review: ${URL}`, "findings: 1 open", "finding: medium f1 Bad | thing"]);
   });
+
+  // admits: boundary-io: splitting only on "\n" or /\r\n|\n/ lets a conflicting pr: line hide behind a bare "\r" (especially after a non-"pr:" prefix), so the unlock check would bind the first head instead of failing closed; red on both split("\n") and split(/\r\n|\n/).
+  it("splits CRLF and bare CR cleanly and returns null when a conflicting pr line hides behind a bare CR prefix", () => {
+    const t = (content: string) => ({ kind: "text" as const, content, sha256: "0".repeat(64) });
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}\r\nfindings: 0 open`)] })).toEqual({ pr: 7, headSha: HEAD });
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}\rfindings: 0 open`)] })).toEqual({ pr: 7, headSha: HEAD });
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}\r\npr: 8 @ ${OLD}`)] })).toBeNull();
+    expect(linearReviewHead({ evidence: [t(`pr: 7 @ ${HEAD}\rpr: 8 @ ${OLD}`)] })).toBeNull();
+    expect(linearReviewHead({ evidence: [t(`pr: 441 @ ${HEAD}\nfoo\rpr: 442 @ ${OLD}`)] })).toBeNull();
+    expect(linearReviewHead({ evidence: [t(`pr: 441 @ ${HEAD}\nfoo\rpr: 441 @ ${OLD}`)] })).toBeNull();
+  });
 });
 
 /** A fake PR: its head, its comments, and every gh call and record made against it. */

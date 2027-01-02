@@ -65,6 +65,30 @@ rules:
         - packages/gates-contract/src/ratchet.ts
         # Receipt schemas, v3 mandate stamp verifiers, cutover check, and listed-row decoder
         - packages/gates-contract/src/receipt.ts
+        # Mandate, grant, impact, door ladder, actor independence, and Linear Review evaluators
+        - plugins/gate/floor.ts
+        - plugins/gate/impact.ts
+        - plugins/gate/record.ts
+        - plugins/gate/surface-verb.ts
+        - plugins/gate/actor.ts
+        - plugins/gate/ladder.ts
+        - packages/gates-contract/src/ladder.ts
+        - packages/gates-contract/src/linear-review.ts
+        - plugins/gate/linear-review.ts
+        # Core contract/policy decoders and gate guards imported by auth modules
+        - packages/gates-contract/src/doctrine.ts
+        - packages/gates-contract/src/policy.ts
+        - packages/gates-contract/src/mandated.ts
+        - packages/gates-contract/src/profile.ts
+        - packages/gates-contract/src/routing-schema.ts
+        - packages/gates-contract/src/decode.ts
+        - packages/gates-contract/src/bundle.ts
+        - packages/gates-contract/src/file.ts
+        - plugins/gate/burden.ts
+        - plugins/gate/frontend.ts
+        - plugins/gate/shape.ts
+        - plugins/gate/slice.ts
+        - plugins/gate/subcommands.ts
         # The one place a mandate handle is unwrapped and sent, with the receipt or policy it signs
         - packages/gates-contract/src/client.ts
         # Mandate handles, and the passkey approval a policy push waits for
