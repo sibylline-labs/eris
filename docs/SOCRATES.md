@@ -250,6 +250,7 @@ eris socrates settings usage
 eris socrates settings detail
 eris socrates settings teams <project-id>
 eris socrates settings canon [--team <key|id>] [--doc <id> | --clear]
+eris socrates settings doc [<slot> --doc <id> [--prefix <KEY>] | <slot> --clear] [--project <name>]
 eris socrates settings team <team> [--project <name>]
 eris socrates settings team --clear [--project <name>]
 ```
@@ -267,6 +268,7 @@ eris socrates settings team --clear [--project <name>]
 | `settings detail` | any member | Prints the open review Epic count, the label state, each project whose review Epics file on a chosen team, the enrolled projects the Linear app cannot read, and whether the stored policy was reset to defaults |
 | `settings teams <project-id>` | any member | Lists the Linear teams an enrolled project's review Epics can file on and marks the one they file on now. Takes the project's Linear id (`eris --output json socrates settings enrolment` lists each id with its name) |
 | `settings canon [--team <key\|id>] [--doc <id> \| --clear]` | read: any; write: org admin | Shows, sets, or clears the Linear document id used as org Canon, or with `--team` as that team's Canon (`consult --canon --project` reads the team's, then the org's). A bare `settings canon` lists the org's Canon and every team's, marking a Canon whose Team Home pin did not land. The document must belong to a Linear team or project, not the workspace |
+| `settings doc [<slot> --doc <id> [--prefix <KEY>] \| <slot> --clear] [--project <name>]` | read: any; write: org admin | Binds an enrolled project's living-doc slot (`one_pager`, `lbd`, `ka`, `retro`, `practices`) to an existing Linear document, or clears the binding; a bare `settings doc` lists the bindings. `consult` reads the bound document, and a resolved entry is appended under its `## Current` with the next free number. `--prefix <KEY>` sets the entry-ID key (for example `PLAT`); without it the project's initials are used. The document must be readable in the workspace and not already bound to Canon or another slot |
 | `settings team <team> \| --clear [--project <name>]` | org admin | Sets or clears the Linear team an enrolled project's review Epics file on (takes effect from the next review Epic) |
 
 ## `settings assets` and `scope`

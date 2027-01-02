@@ -67,6 +67,10 @@ export declare const SOCRATES_ROUTES: {
         readonly method: "PUT";
         readonly path: "/v1/socrates/settings/canon";
     };
+    readonly settings_doc: {
+        readonly method: "PUT";
+        readonly path: "/v1/socrates/settings/doc";
+    };
     readonly settings_enrolment: {
         readonly method: "PUT";
         readonly path: "/v1/socrates/settings/enrolment";
@@ -663,6 +667,74 @@ export declare const SocratesSettingsCanonRequest: Schema.Struct<{
     readonly team: Schema.optional<Schema.String>;
 }>;
 export type SocratesSettingsCanonRequest = typeof SocratesSettingsCanonRequest.Type;
+/** The per-project living-doc slots an admin can bind; Canon is the org's, bound by `settings canon`. */
+export declare const SOCRATES_DOC_SLOTS: readonly ["one_pager", "lbd", "ka", "retro", "practices"];
+export declare const SocratesDocSlot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+export type SocratesDocSlot = typeof SocratesDocSlot.Type;
+/** The `<KEY>` half of an entry ID, such as `PLAT`: upper-case letters and digits, at most 12, starting with a letter. */
+export declare const SocratesEntryPrefix: Schema.String;
+/** `doc_id` is a Linear document id; `null` clears the slot's binding. `project` is a project id or name, as `settings team` takes it. */
+export declare const SocratesSettingsDocRequest: Schema.Struct<{
+    readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+    readonly project: Schema.optional<Schema.String>;
+    readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+    readonly doc_id: Schema.NullOr<Schema.String>;
+    readonly entry_prefix: Schema.optional<Schema.NullOr<Schema.String>>;
+}>;
+export type SocratesSettingsDocRequest = typeof SocratesSettingsDocRequest.Type;
+/** One project's living-doc binding as the server stores it. */
+export declare const SocratesDocBinding: Schema.Struct<{
+    readonly project: Schema.String;
+    readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+    readonly doc_id: Schema.String;
+    readonly entry_prefix: Schema.NullOr<Schema.String>;
+}>;
+export declare const SocratesSettingsDocReceipt: Schema.Struct<{
+    readonly project: Schema.String;
+    readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+    readonly binding: Schema.NullOr<Schema.Struct<{
+        readonly project: Schema.String;
+        readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+        readonly doc_id: Schema.String;
+        readonly entry_prefix: Schema.NullOr<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>;
+export type SocratesSettingsDocReceipt = typeof SocratesSettingsDocReceipt.Type;
+export declare const SocratesSettingsDocResponse: Schema.Union<readonly [Schema.Struct<{
+    readonly project: Schema.String;
+    readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+    readonly binding: Schema.NullOr<Schema.Struct<{
+        readonly project: Schema.String;
+        readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+        readonly doc_id: Schema.String;
+        readonly entry_prefix: Schema.NullOr<Schema.String>;
+    }>>;
+    readonly contract_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
+}>, Schema.Struct<{
+    readonly type: Schema.String;
+    readonly title: Schema.String;
+    readonly status: Schema.Int;
+    readonly detail: Schema.String;
+    readonly code: Schema.String;
+    readonly request_id: Schema.optional<Schema.String>;
+    readonly retry_after: Schema.optional<Schema.Number>;
+    readonly kind: Schema.optional<Schema.String>;
+    readonly candidates: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.String;
+    }>>>;
+    readonly _links: Schema.optional<Schema.Struct<{
+        readonly subscribe: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+        readonly settings: Schema.optional<Schema.Struct<{
+            readonly href: Schema.String;
+            readonly title: Schema.optional<Schema.String>;
+        }>>;
+    }>>;
+}>]>;
 /** `project` is a Linear project id or name, sent as typed and resolved by the server; `enrolled: false` removes it. */
 export declare const SocratesSettingsEnrolmentRequest: Schema.Struct<{
     readonly schema_version: Schema.Literals<readonly ["1.0.0", "1.1.0"]>;
@@ -1414,6 +1486,13 @@ export declare const SocratesSettingsResult: Schema.Struct<{
             readonly url: Schema.NullOr<Schema.String>;
         }>>;
     }>;
+    /** Every project living-doc binding an admin set; absent from a server that predates them. */
+    readonly docs: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly project: Schema.String;
+        readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+        readonly doc_id: Schema.String;
+        readonly entry_prefix: Schema.NullOr<Schema.String>;
+    }>>>;
     readonly health: Schema.Struct<{
         readonly install: Schema.Struct<{
             readonly state: Schema.NullOr<Schema.Literals<readonly ["installed", "provisioned", "needs_labels", "uninstalled"]>>;
@@ -1509,6 +1588,13 @@ export declare const SocratesSettingsResponse: Schema.Union<readonly [Schema.Str
             readonly url: Schema.NullOr<Schema.String>;
         }>>;
     }>;
+    /** Every project living-doc binding an admin set; absent from a server that predates them. */
+    readonly docs: Schema.optional<Schema.$Array<Schema.Struct<{
+        readonly project: Schema.String;
+        readonly slot: Schema.Literals<readonly ["one_pager", "lbd", "ka", "retro", "practices"]>;
+        readonly doc_id: Schema.String;
+        readonly entry_prefix: Schema.NullOr<Schema.String>;
+    }>>>;
     readonly health: Schema.Struct<{
         readonly install: Schema.Struct<{
             readonly state: Schema.NullOr<Schema.Literals<readonly ["installed", "provisioned", "needs_labels", "uninstalled"]>>;

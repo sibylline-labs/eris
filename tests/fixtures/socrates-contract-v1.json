@@ -473,6 +473,32 @@
         ]
       }
     },
+    "settings_doc": {
+      "request": {
+        "accept": [
+          {"schema_version": "1.0.0", "slot": "lbd", "doc_id": "doc_1"},
+          {"schema_version": "1.0.0", "project": "Platform Migration", "slot": "lbd", "doc_id": "doc_1", "entry_prefix": "M"},
+          {"schema_version": "1.0.0", "slot": "ka", "doc_id": null, "entry_prefix": null}
+        ],
+        "reject": [
+          {"schema_version": "1.0.0", "slot": "canon", "doc_id": "doc_1"},
+          {"schema_version": "1.0.0", "slot": "lbd", "doc_id": "doc_1", "entry_prefix": "m"},
+          {"schema_version": "1.0.0", "slot": "lbd", "doc_id": "doc_1", "entry_prefix": "M-D"},
+          {"schema_version": "1.0.0", "slot": "lbd", "doc_id": "doc_1", "entry_prefix": "ABCDEFGHIJKLM"},
+          {"schema_version": "1.0.0", "slot": "lbd"},
+          {"slot": "lbd", "doc_id": "doc_1"}
+        ]
+      },
+      "response": {
+        "accept": [
+          {"project": "project_1", "slot": "lbd", "binding": {"project": "project_1", "slot": "lbd", "doc_id": "doc_1", "entry_prefix": "M"}, "contract_version": "1.0.0"},
+          {"project": "project_1", "slot": "lbd", "binding": null, "contract_version": "1.0.0"}
+        ],
+        "reject": [
+          {"project": "project_1", "slot": "lbd", "contract_version": "1.0.0"}
+        ]
+      }
+    },
     "settings_enrolment": {
       "request": {
         "accept": [
