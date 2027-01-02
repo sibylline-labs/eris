@@ -299,6 +299,7 @@ describe("record and check round trip", () => {
     ["record", "--evidence", (x: string) => `ran it with ${x}`],
     ["record", "--log", (x: string) => `ran it with ${x}`],
     ["record", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
+    ["record", "--why", (x: string) => `ran it with ${x}`],
     ["record", "--actor", (x: string) => `${x}@example.com`],
     ["skip", "--authorized", (x: string) => `Pat asked: run it with ${x}`],
     ["skip", "--reason", (x: string) => `the store refused ${x}`],

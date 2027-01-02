@@ -162,6 +162,8 @@ export interface Recorded {
     readonly linkUrl?: string | undefined;
     readonly linkMismatch?: true | undefined;
 }
+/** The gate a lock or its lift is recorded under, on the surface's ledger. */
+export declare const SURFACE_LOCK_GATE = "surface-lock";
 /** Hash, snapshot, upload, and append one receipt. */
 export declare function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded>;
 export interface SkipInput {

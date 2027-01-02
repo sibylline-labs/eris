@@ -82,11 +82,16 @@ export async function repoRoot(g: Git, dir = "."): Promise<string | null> {
 export async function mergeCommitHead(g: Git, dir: string): Promise<string | null> {
   const root = await repoRoot(g, dir);
   if (root === null) return null;
-  const r = await run(g, root, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  const r = await run(g, root, ["cat-file", "-p", "HEAD"]);
   if (!ok(r)) return null;
-  const parts = r.stdout.toString("utf8").trim().split(/\s+/).filter((p) => p !== "");
-  if (parts.length < 3 || !FULL_SHA.test(parts[0]!)) return null;
-  return parts[0]!.slice(0, 12).toLowerCase();
+  const text = r.stdout.toString("utf8");
+  const headerEnd = text.indexOf("\n\n");
+  const header = headerEnd === -1 ? text : text.slice(0, headerEnd);
+  const parents = header.split("\n").filter((line) => line.startsWith("parent ") && FULL_SHA.test(line.slice("parent ".length)));
+  if (parents.length < 2) return null;
+  const head = await revParse(g, "HEAD", root);
+  if (head === null || !FULL_SHA.test(head)) return null;
+  return head.slice(0, 12).toLowerCase();
 }
 
 /** The full sha of `rev`, or null when it does not resolve. */

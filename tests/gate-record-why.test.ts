@@ -18,7 +18,7 @@ import { type GateReceipt, gatesEndpoint, INLINE_MAX_BYTES, sha256Hex } from "er
 import { gateHandler } from "../plugins/gate/gate";
 import { GateFailure } from "../plugins/gate/failure";
 import { liveGit, mergeCommitHead } from "../plugins/gate/git";
-import { recordGate, sanitizeWhy, skipGate } from "../plugins/gate/record";
+import { recordGate, sanitizeWhy, skipGate, SURFACE_LOCK_GATE } from "../plugins/gate/record";
 import { CliExit } from "../src/cli/ts-verb";
 
 setDefaultTimeout(60_000);
@@ -233,6 +233,24 @@ describe("mergeCommitHead", () => {
     const gIsolated = liveGit({ PATH: process.env.PATH, HOME: home, GIT_CEILING_DIRECTORIES: sandbox });
     expect(await mergeCommitHead(gIsolated, nonGit)).toBeNull();
   });
+
+  // admits: git rev-list --parents obeys shallow-clone grafts and drops merge parents under --depth=1; git cat-file -p HEAD must read raw commit headers without mistaking body lines for parents.
+  it("detects merge commits in a --depth=1 shallow clone and ignores 'parent ' lines in commit bodies", async () => {
+    const g = liveGit({ PATH: process.env.PATH, HOME: home });
+    const dir = makeRepo();
+    const mergeHead = makeMergeCommit(dir);
+    const shallow = realpathSync(mkdtempSync(join(sandbox, "shallow-")));
+    git(sandbox, "clone", "-q", "--depth=1", `file://${dir}`, shallow);
+    expect(await mergeCommitHead(g, shallow)).toBe(mergeHead.slice(0, 12).toLowerCase());
+
+    const bodyDir = makeRepo();
+    const fakeParentA = "a".repeat(40);
+    const fakeParentB = "b".repeat(40);
+    writeFileSync(join(bodyDir, "one.txt"), "one\n");
+    git(bodyDir, "add", "one.txt");
+    git(bodyDir, "commit", "-q", "-m", `not a merge\n\nparent ${fakeParentA}\nparent ${fakeParentB}`);
+    expect(await mergeCommitHead(g, bodyDir)).toBeNull();
+  });
 });
 
 function findTextEntry(receipt: GateReceipt, content: string) {
@@ -285,13 +303,85 @@ describe("eris gate record --why", () => {
     expect(store[ISSUE] ?? []).toHaveLength(0);
   });
 
-  // admits: oversized --why bypasses INLINE_MAX_BYTES; runtime byte-length check before posting.
-  it("rejects --why exceeding INLINE_MAX_BYTES with gate-evidence-too-large", async () => {
+  // admits: ANSI/OSC-split credentials evade raw scan and reassemble in sanitizeWhy, OSC-hidden credentials evade post-sanitization scan after stripping, and mnd_ handles or split extra rules bypass either scan layer.
+  it("rejects ANSI-split, OSC-split, OSC-hidden, mnd_ handle, and ANSI-split extra-rule secrets in --why", async () => {
+    const dir = makeRepo();
+    const ansiSplit = `rotate ${FAKE_GH_SECRET.slice(0, 3)}\x1b[31m${FAKE_GH_SECRET.slice(3)}`;
+    const oscSplit = `rotate ${FAKE_GH_SECRET.slice(0, 3)}\x1b]0;title\x07${FAKE_GH_SECRET.slice(3)}`;
+    const oscHidden = `\x1b]0;${FAKE_GH_SECRET}\x07remediation round 2`;
+    const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    for (const [label, value, rule] of [
+      ["ansi-split", ansiSplit, "github-pat"],
+      ["osc-split", oscSplit, "github-pat"],
+      ["osc-hidden", oscHidden, "github-pat"],
+      ["mandate-handle", `re-run after ${handle}`, "mandate-handle"],
+    ] as const) {
+      seen = [];
+      const res = await runCli(["record", "posture-check", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "note.md", "--why", value], dir);
+      expect({ label, code: res.code, sent: seen.length }).toEqual({ label, code: 2, sent: 0 });
+      expect(res.stderr).toContain("gate-secret-detected");
+      expect(res.stderr).toContain(`--why holds a secret (${rule})`);
+      expect(res.stderr).not.toContain(FAKE_GH_SECRET);
+      expect(res.stderr).not.toContain(handle);
+    }
+
+    // Extra rules must also run post-sanitization so an ANSI-split custom token cannot slip through.
+    const g = liveGit({ PATH: process.env.PATH, HOME: home });
+    const runWithExtra = {
+      ep: makeEndpoint(),
+      g,
+      cwd: dir,
+      now: new Date("2026-11-17T12:00:00Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      extraSecretRules: (text: string) => (text.includes("xyzzy-1234") ? ["xyzzy"] : []),
+    };
+    seen = [];
+    let caught: unknown;
+    try {
+      await recordGate(runWithExtra, { gate: "posture-check", issue: ISSUE, verdict: "PASS", artifact: "note.md", why: "xyz\x1b[31mzy-1234", evidence: [], actor: "t@example.com" });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(GateFailure);
+    expect((caught as GateFailure).failure.slug).toBe("gate-secret-detected");
+    expect((caught as GateFailure).failure.what).toContain("xyzzy");
+    expect(seen).toHaveLength(0);
+    expect(store[ISSUE] ?? []).toHaveLength(0);
+  });
+
+  // admits: oversized --why bypasses INLINE_MAX_BYTES; runtime byte-length check before secret scan and sanitizeWhy.
+  it("rejects --why exceeding INLINE_MAX_BYTES with gate-evidence-too-large before scanning or sanitizing", async () => {
     const dir = makeRepo();
     const tooLong = "x".repeat(INLINE_MAX_BYTES);
     const res = await runCli(["record", "posture-check", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "note.md", "--why", tooLong], dir);
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("gate-evidence-too-large");
+    expect(store[ISSUE] ?? []).toHaveLength(0);
+
+    // Raw bytes padded with stripped whitespace/ANSI must be rejected before refuseSecretFlags/sanitizeWhy.
+    const g = liveGit({ PATH: process.env.PATH, HOME: home });
+    const throwingRun = {
+      ep: makeEndpoint(),
+      g,
+      cwd: dir,
+      now: new Date("2026-11-17T12:00:00Z"),
+      retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 },
+      extraSecretRules: (text: string) => {
+        if (text.includes("sentinel")) throw new Error("should not scan oversized raw --why");
+        return [];
+      },
+    };
+    seen = [];
+    let caught: unknown;
+    try {
+      await recordGate(throwingRun, { gate: "posture-check", issue: ISSUE, verdict: "PASS", artifact: "note.md", why: `${" ".repeat(INLINE_MAX_BYTES)}sentinel`, evidence: [], actor: "t@example.com" });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(GateFailure);
+    expect((caught as GateFailure).failure.slug).toBe("gate-evidence-too-large");
+    expect((caught as GateFailure).failure.exit).toBe(2);
+    expect(seen).toHaveLength(0);
     expect(store[ISSUE] ?? []).toHaveLength(0);
   });
 
@@ -371,14 +461,46 @@ describe("eris gate record --why", () => {
     expect(whyEntries(store[ISSUE]![1]!.payload)).toEqual([]);
   });
 
-  // admits: throwing rev-list probe blocks recordGate on a git repo instead of failing open.
+  // admits: shared surface-ledger writes (unlocked-*, surface-lock) and reason-bearing records inherit false why: main-merge lines and extra GET /v1/gates/receipts calls on merge-commit HEADs.
+  it("does not auto-infer why: or list receipts for allowReservedGate, surface-lock, or records carrying reason", async () => {
+    const dir = makeRepo();
+    const mergeHead = makeMergeCommit(dir);
+    const g = liveGit({ PATH: process.env.PATH, HOME: home });
+    const run = { ep: makeEndpoint(), g, cwd: dir, now: new Date("2026-11-17T12:00:00Z"), retry: { delaysMs: [], maxWaitMs: 0, sleep: async () => {}, jitter: () => 0 } };
+
+    // Seed prior receipts for each gate so auto-inference would fire if unguarded.
+    await recordGate(run, { gate: "unlocked-merge", issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com", allowReservedGate: true });
+    await recordGate(run, { gate: SURFACE_LOCK_GATE, issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com" });
+    await recordGate(run, { gate: "posture-check", issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com" });
+
+    seen = [];
+    const unlocked = await recordGate(run, { gate: "unlocked-merge", issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com", allowReservedGate: true });
+    expect(whyEntries(unlocked.receipt)).toEqual([]);
+    expect(seen.some((s) => s.method === "GET" && s.path === "/v1/gates/receipts")).toBe(false);
+
+    seen = [];
+    const lock = await recordGate(run, { gate: SURFACE_LOCK_GATE, issue: ISSUE, verdict: "AMENDED", artifact: "note.md", evidence: [], actor: "t@example.com" });
+    expect(whyEntries(lock.receipt)).toEqual([]);
+    expect(seen.some((s) => s.method === "GET" && s.path === "/v1/gates/receipts")).toBe(false);
+
+    seen = [];
+    const reasoned = await recordGate(run, { gate: "posture-check", issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com", reason: "explicit reason" });
+    expect(whyEntries(reasoned.receipt)).toEqual([]);
+    expect(seen.some((s) => s.method === "GET" && s.path === "/v1/gates/receipts")).toBe(false);
+
+    // PAIRED: a normal gate on the same merge commit still infers why: main-merge (<12-hex>).
+    const normal = await recordGate(run, { gate: "posture-check", issue: ISSUE, verdict: "PASS", artifact: "note.md", evidence: [], actor: "t@example.com" });
+    expect(whyEntries(normal.receipt)).toEqual([`why: main-merge (${mergeHead.slice(0, 12).toLowerCase()})`]);
+  });
+
+  // admits: throwing cat-file probe blocks recordGate on a git repo instead of failing open.
   it("fails open when git cannot determine merge status on a file artifact", async () => {
     const dir = makeRepo();
     const baseGit = liveGit({ PATH: process.env.PATH, HOME: home });
     const g = {
       env: baseGit.env,
       run: async (argv: readonly string[], opts?: { readonly env?: Record<string, string | undefined>; readonly timeoutMs?: number }) => {
-        if (argv.includes("rev-list")) throw new Error("git unavailable");
+        if (argv.includes("cat-file")) throw new Error("git unavailable");
         return baseGit.run(argv, opts);
       },
     };

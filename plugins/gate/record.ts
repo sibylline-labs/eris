@@ -535,6 +535,8 @@ export interface Recorded {
 
 /** The `unlocked-<action>` announcements are written by the unlock decision only, never by hand. */
 const RESERVED_GATE = /^unlocked-/;
+/** The gate a lock or its lift is recorded under, on the surface's ledger. */
+export const SURFACE_LOCK_GATE = "surface-lock";
 
 const PENDING_MANDATE_ULID = "00000000000000000000000000";
 
@@ -602,6 +604,10 @@ async function supersededReplaces(gate: string, texts: ReadonlyArray<string>, lo
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor, run.extraSecretRules);
+  if (input.why !== undefined) {
+    const rawWhyBytes = Buffer.byteLength(input.why);
+    if (rawWhyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", rawWhyBytes);
+  }
   refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason, "--why": input.why }, run.extraSecretRules);
   let explicitWhyLine: string | undefined;
   if (input.why !== undefined) {
@@ -913,7 +919,13 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });
   if (explicitWhyLine !== undefined) {
     evidence.push({ kind: "text", content: explicitWhyLine, sha256: sha256Hex(explicitWhyLine) });
-  } else if (verdict !== "SKIPPED" && !evidenceLines(textsOf(read)).some((l) => /^why:\s*\S/i.test(l))) {
+  } else if (
+    verdict !== "SKIPPED" &&
+    input.allowReservedGate !== true &&
+    input.gate !== SURFACE_LOCK_GATE &&
+    input.reason === undefined &&
+    !evidenceLines(textsOf(read)).some((l) => /^why:\s*\S/i.test(l))
+  ) {
     // Auto-infer `why: main-merge (<12-hex>)` only when HEAD is a merge commit (2+ parents) AND
     // the issue already has an earlier receipt for this gate. Check git first so non-merge commits
     // make no extra receipt listing call; fail open if either check cannot determine it.

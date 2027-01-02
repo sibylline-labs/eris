@@ -16,8 +16,8 @@ import { type GateActor, type GateReceipt, type GatesEndpoint, type ListedReceip
 import { type Git } from "./git";
 import type { ReceiptLink } from "./index";
 import { type NoticeSink } from "./notice";
-/** The gate a lock or its lift is recorded under, on the surface's ledger. */
-export declare const SURFACE_LOCK_GATE = "surface-lock";
+import { SURFACE_LOCK_GATE } from "./record";
+export { SURFACE_LOCK_GATE };
 export type UnlockAction = (typeof UNLOCK_ACTIONS)[number];
 /** The receipts an unlocked action records on the ledger; each one spends the change budget. */
 export declare const UNLOCKED_GATES: Readonly<Record<UnlockAction, string>>;

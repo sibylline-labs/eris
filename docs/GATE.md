@@ -62,7 +62,7 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   frontmatter with no `verdict` key plus prose body, strictly validated before anything is sent,
   stored with its canonical sha256, and rendered with a findings summary and prose preview),
   `--screenshot`, `--video` (up to 25 MiB, uploaded; `check` re-reads the stored asset's digest).
-  Everything carried inline, `--authorized` and `--reason` pass the secret scan first: a match refuses the record
+  Everything carried inline, `--authorized`, `--reason` and `--why` pass the secret scan first: a match refuses the record
   ([`gate-secret-detected`](ERRORS.md#gate-secret-detected), exit 2) and names the rule, never the text.
 - A passing `understand-scope` may cross at most 3 surfaces registered in `.claude/surfaces.yml`. `record`
   counts those the branch changes since `--base` (default `origin/main`; the registry is read at the fork, the base's
