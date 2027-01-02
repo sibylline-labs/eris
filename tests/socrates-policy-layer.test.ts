@@ -38,7 +38,7 @@ const PASSING: Record<string, string> = {
 const answers = (over: Record<string, string> = {}) => Object.entries({ ...PASSING, ...over }).flatMap(([q, v]) => ["--answer", `${q}=${v}`]);
 
 const policyResult = (hash: string, policy: object, rubric_version: string = CURRENT_RUBRIC.version) => ({ rubric_version, policy_hash: hash, policy, contract_version: "1.0.0" });
-const DEFAULT_V4_HASH = "26b86960199f3c260510ecb9fd8bfc67959b66bae2c98e916af83cc4314357c9";
+const DEFAULT_V5_HASH = "e8a42dad5604dda72a001ae6a01f5262c5ab29171f78f261e143db813322bf2a";
 const ORG_POLICY = { ...defaultPolicy(CURRENT_RUBRIC), threshold: 5 };
 
 let home: string;
@@ -101,7 +101,7 @@ describe("eris socrates classify under the repo layer and the cached org policy"
     expect(r).toMatchObject({ rc: 0, stderr: "" });
     expect(JSON.parse(r.stdout)).toMatchObject({ verdict: "not-load-bearing", score: 3, threshold: 99, policy_hash: null, repo_policy: { threshold: 99 } });
     expect((await drive(["classify", ...CANDIDATE, ...answers()])).stdout).toBe(
-      "not-load-bearing: score 3 of 99 (rubric@v4)\n  policy: rubric defaults + repo layer\n  next: not filed: submit it only if your user asked for it to be logged\n",
+      "not-load-bearing: score 3 of 99 (rubric@v5)\n  policy: rubric defaults + repo layer\n  next: not filed: submit it only if your user asked for it to be logged\n",
     );
     expect(calls).toEqual([]);
   });
@@ -176,7 +176,7 @@ describe("eris socrates submit --unfit under a cache for another rubric", () => 
     const r = await drive(["submit", ...CANDIDATE, "--unfit", "--hypothesis", "A retry-budget invariant."]);
     expect(r.rc).toBe(0);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /v1/socrates/submit"]);
-    expect((calls[0]!.body as { unfit: unknown }).unfit).toMatchObject({ rubric_version: "rubric@v4", policy_hash: DEFAULT_V4_HASH });
+    expect((calls[0]!.body as { unfit: unknown }).unfit).toMatchObject({ rubric_version: "rubric@v5", policy_hash: DEFAULT_V5_HASH });
   });
 });
 
@@ -184,17 +184,17 @@ describe("eris socrates submit --answer", () => {
   // admits: a stamped submit sent without a cached policy carries no hash the server can compare, or a corrupt cache crashes the verb; observed at the requests in order and the body sent.
   it("fetches the org policy first when the cache is absent or corrupt, then sends the stamp", async () => {
     erisYaml("socrates:\n  policy:\n    threshold: 9\n");
-    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: false } };
-    for (const cache of [undefined, "{not json", JSON.stringify({ rubric_version: "rubric@v4" })]) {
+    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v5", policy_hash: H1, reclassified: false } };
+    for (const cache of [undefined, "{not json", JSON.stringify({ rubric_version: "rubric@v5" })]) {
       calls = [];
       rmSync(cacheFile(), { force: true });
       if (cache !== undefined) writeFileSync(cacheFile(), cache);
       const r = await drive(["submit", ...CANDIDATE, ...answers()]);
-      expect({ cache, ...r }).toMatchObject({ cache, rc: 0, stderr: "", stdout: `submitted: cand_1\n  verdict: pass (rubric@v4, policy ${H1.slice(0, 12)})\n` });
+      expect({ cache, ...r }).toMatchObject({ cache, rc: 0, stderr: "", stdout: `submitted: cand_1\n  verdict: pass (rubric@v5, policy ${H1.slice(0, 12)})\n` });
       expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/socrates/policy", "POST /v1/socrates/submit"]);
       expect(calls[0]!.body).toBeUndefined();
-      expect((calls[1]!.body as { classification: unknown }).classification).toEqual({ rubric_version: "rubric@v4", policy_hash: H1, answers: PASSING, repo_policy: { threshold: 9 } });
-      expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v4", policy_hash: H1, policy: ORG_POLICY });
+      expect((calls[1]!.body as { classification: unknown }).classification).toEqual({ rubric_version: "rubric@v5", policy_hash: H1, answers: PASSING, repo_policy: { threshold: 9 } });
+      expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v5", policy_hash: H1, policy: ORG_POLICY });
     }
     calls = [];
     expect((await drive(["submit", ...CANDIDATE, ...answers()])).rc).toBe(0);
@@ -205,7 +205,7 @@ describe("eris socrates submit --answer", () => {
   it("warns on a reclassified receipt and refreshes the cache", async () => {
     writeCache(policyResult(H1, ORG_POLICY));
     serverPolicy = policyResult(H2, { ...ORG_POLICY, threshold: 7 });
-    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "fail", rubric_version: "rubric@v4", policy_hash: H2, reclassified: true, stamped_policy_hash: H1 } };
+    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "fail", rubric_version: "rubric@v5", policy_hash: H2, reclassified: true, stamped_policy_hash: H1 } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()], { format: "json" });
     expect(r.rc).toBe(0);
     expect(r.stderr).toContain(`reclassified under ${H2.slice(0, 12)} (was ${H1.slice(0, 12)}): fail`);
@@ -219,13 +219,13 @@ describe("eris socrates submit --answer", () => {
   // admits: a cache holding a newer rubric's policy has its hash stamped onto this rubric, so the server reclassifies and a refetch follows every submit; observed at the stamped hash and at the requests sent.
   it("stamps this rubric's default hash and skips the refresh when the cache is for another rubric", async () => {
     writeCache(policyResult(H2, ORG_POLICY, "rubric@v6"));
-    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V4_HASH } };
+    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v5", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V5_HASH } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()]);
     expect(r.rc).toBe(0);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /v1/socrates/submit"]);
-    expect((calls[0]!.body as { classification: { rubric_version: string; policy_hash: string } }).classification).toMatchObject({ rubric_version: "rubric@v4", policy_hash: DEFAULT_V4_HASH });
+    expect((calls[0]!.body as { classification: { rubric_version: string; policy_hash: string } }).classification).toMatchObject({ rubric_version: "rubric@v5", policy_hash: DEFAULT_V5_HASH });
     expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v6", policy_hash: H2 });
-    expect(r.stderr).toContain(`reclassified under ${H1.slice(0, 12)} (was ${DEFAULT_V4_HASH.slice(0, 12)}): pass`);
+    expect(r.stderr).toContain(`reclassified under ${H1.slice(0, 12)} (was ${DEFAULT_V5_HASH.slice(0, 12)}): pass`);
     expect(r.stderr).toContain("the cached policy is for rubric@v6, which this build does not know, and was left as is");
     expect(r.stderr).not.toContain("is refreshed");
   });
@@ -234,12 +234,12 @@ describe("eris socrates submit --answer", () => {
   it("refreshes a cache held for an older known rubric, stamping this rubric's default hash meanwhile", async () => {
     writeCache(policyResult(H2, ORG_POLICY, "rubric@v2"));
     serverPolicy = policyResult(H1, ORG_POLICY);
-    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V4_HASH } };
+    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v5", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V5_HASH } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()]);
     expect(r.rc).toBe(0);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /v1/socrates/submit", "GET /v1/socrates/policy"]);
-    expect((calls[0]!.body as { classification: { policy_hash: string } }).classification.policy_hash).toBe(DEFAULT_V4_HASH);
-    expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v4", policy_hash: H1 });
+    expect((calls[0]!.body as { classification: { policy_hash: string } }).classification.policy_hash).toBe(DEFAULT_V5_HASH);
+    expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v5", policy_hash: H1 });
     expect(r.stderr).toContain("the cached policy is refreshed");
   });
 
@@ -247,7 +247,7 @@ describe("eris socrates submit --answer", () => {
   it("reads the cache the stamp used, not the disk again, when deciding to refresh", async () => {
     chmodSync(join(home, ".eris"), 0o500);
     serverPolicy = policyResult(H2, ORG_POLICY, "rubric@v6");
-    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V4_HASH } };
+    receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v5", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V5_HASH } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()]);
     expect(r.rc).toBe(0);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/socrates/policy", "POST /v1/socrates/submit"]);

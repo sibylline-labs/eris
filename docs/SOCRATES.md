@@ -1,7 +1,7 @@
 # `eris socrates` — living docs, decision capture and Canon
 
 `eris socrates` reads your organisation's living documentation and Canon, scores decision candidates
-locally against `rubric@v4`, submits candidates for review, manages settings, enrolled Linear
+locally against `rubric@v5`, submits candidates for review, manages settings, enrolled Linear
 projects and what each one owns, compiles decisions into PR review criteria, and resolves closed
 review Epics.
 
@@ -83,19 +83,17 @@ eris socrates classify --title <text> --statement <text> --source <url> \
 eris socrates classify --request <json> [--override <gate>=<reason>]... [--output json]
 ```
 
-Scores one candidate locally under `rubric@v4` with no network call and prints the deterministic
+Scores one candidate locally under `rubric@v5` with no network call and prints the deterministic
 verdict (`load-bearing`, `not-load-bearing`, `rejected`, `rerouted`, `practice`, `prd`, or
 `conflict`) plus a `next:` line saying what to do with it. `--request <json>` passes
 `{candidate, answers, overrides?, rubric_version?}` in place of individual flags.
 
-`rubric@v5` is published but is not yet what `classify` and `submit` stamp: pass
-`"rubric_version": "rubric@v5"` in `--request` to score with it. It adds one answer to `end_condition`,
-`formal-acceptance`, which passes: a risk formally accepted, a waiver granted or a use ruled out, with
-the outside event that reopens it named. A shortcut that waits on a code change is still
-`has-end-condition`. That scores only: `submit` stamps `rubric@v4`, which refuses the new answer
-whatever the `next:` line says.
+`rubric@v5` adds one passing answer to `end_condition`, `formal-acceptance`, for a risk formally
+accepted, a waiver granted or a use ruled out, with the outside event that reopens it named. A
+shortcut that waits on a code change is still `has-end-condition` (and temporary wording still
+rejects whatever the answer).
 
-`--answer <question>=<answer>` (repeatable) answers the seven `rubric@v4` questions from direct
+`--answer <question>=<answer>` (repeatable) answers the seven `rubric@v5` questions from direct
 observation: `already_recorded`, `end_condition`, `owning_layer`, `practice`, `reversibility`,
 `premise_basis`, and `consequence` (`eris socrates classify --help` prints each question's allowed
 enum values). `--override <gate>=<reason>` bypasses a rejecting gate with a one-line reason (at most

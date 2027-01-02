@@ -87,10 +87,11 @@ describe("rubric@v5: sign-off and ownership wording", () => {
 });
 
 describe("rubric@v5 is published beside a frozen rubric@v4", () => {
-  it("resolves by its stamp, while clients still stamp v4 and a policy stored for v4 still fits", () => {
-    /** When a client stamps a version its server does not score, every submit is refused; when v5 renames a question, an org's stored gates fall back to defaults: observed at the package entry. */
+  it("is the current rubric, resolves by its stamp alongside frozen v4, and keeps v4's question keys", () => {
+    /** When v5 is not the current rubric, classify and submit keep stamping v4; when v4 stops resolving or v5 renames a question, older stamps fail or stored org gates fall back to defaults: observed at the package entry. */
+    expect(CURRENT_RUBRIC).toBe(RUBRIC_V5);
     expect(rubricFor("rubric@v5")).toBe(RUBRIC_V5);
-    expect(CURRENT_RUBRIC).toBe(RUBRIC_V4);
+    expect(rubricFor("rubric@v4")).toBe(RUBRIC_V4);
     expect(Object.keys(RUBRIC_V5.questions)).toEqual(Object.keys(RUBRIC_V4.questions));
   });
 

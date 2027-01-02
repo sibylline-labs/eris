@@ -90,7 +90,7 @@ describe("eris socrates classify", () => {
     expect(second.stdout).toBe(first.stdout);
     expect(JSON.parse(first.stdout)).toEqual({
       verdict: "load-bearing",
-      rubric_version: "rubric@v4",
+      rubric_version: "rubric@v5",
       score: 3,
       threshold: 3,
       breakdown: { consequence: 3 },
@@ -101,21 +101,32 @@ describe("eris socrates classify", () => {
       meta: { _links: {} },
     });
     expect((await drive([...CANDIDATE, ...answers()])).stdout).toBe(
-      "load-bearing: score 3 of 3 (rubric@v4)\n  policy: rubric defaults\n  next: submit it: eris socrates submit with the same flags and answers\n",
+      "load-bearing: score 3 of 3 (rubric@v5)\n  policy: rubric defaults\n  next: submit it: eris socrates submit with the same flags and answers\n",
     );
+    expect(fetches).toEqual([]);
+  });
+
+  it("scores end_condition=formal-acceptance under rubric@v5 without --request", async () => {
+    /** When classify does not default to rubric@v5, a formal risk acceptance passed via flags is refused as an unknown answer or stamped v4; observed at the JSON and text verdicts. */
+    const waiver = ["--title", "Accept legacy bucket until cutover", "--statement", "The unencrypted legacy bucket is accepted until the AWS cutover.", "--source", "https://example.com/pr/14"];
+    const r = await json([...waiver, ...answers({ end_condition: "formal-acceptance" })]);
+    expect(r).toMatchObject({ verdict: "load-bearing", rubric_version: "rubric@v5", score: 3, threshold: 3 });
+    expect((await drive([...waiver, ...answers({ end_condition: "formal-acceptance" })])).stdout).toContain("load-bearing: score 3 of 3 (rubric@v5)\n");
+    const shortcut = await json(["--title", "Shortcut", "--statement", "Use an in-memory map for now until we refactor.", "--source", "https://example.com/pr/14", ...answers({ end_condition: "formal-acceptance" })]);
+    expect(shortcut).toMatchObject({ verdict: "rejected", rubric_version: "rubric@v5", gate: "end_condition", feature: "end_condition_wording" });
     expect(fetches).toEqual([]);
   });
 
   it("says which gate rejected the candidate and why, with a typed override link for that gate", async () => {
     /** When a rejection omits the gate, the reason or the link, the agent cannot tell what failed or how to override it. */
     const r = await json([...CANDIDATE, ...answers({ end_condition: "has-end-condition" })]);
-    expect(r).toMatchObject({ verdict: "rejected", rubric_version: "rubric@v4", gate: "end_condition", answer: "has-end-condition" });
+    expect(r).toMatchObject({ verdict: "rejected", rubric_version: "rubric@v5", gate: "end_condition", answer: "has-end-condition" });
     expect(r.reason).toContain("end condition");
     expect(r.meta).toEqual({
       _links: { override: [{ href: `${ENDPOINT}/v1/socrates/classify`, method: "POST", gate: "end_condition", title: "eris socrates classify … --override end_condition=<one-line reason>" }] },
     });
     const text = await drive([...CANDIDATE, ...answers({ end_condition: "has-end-condition" })]);
-    expect(text.stdout).toContain("rejected: end_condition (rubric@v4)\n");
+    expect(text.stdout).toContain("rejected: end_condition (rubric@v5)\n");
     expect(text.stdout).toContain("--override end_condition=<one-line reason>");
   });
 
@@ -189,7 +200,7 @@ describe("eris socrates classify", () => {
     const prd = ["--kind", "prd", "--title", "PRD — Acme Billing", "--source", "https://docs.example.com/acme/document/billing", "--statement", "Decisions: `ACME-K1`–`ACME-K57`\nConfirmed by: dana"];
     expect(await json(prd)).toEqual({
       verdict: "prd",
-      rubric_version: "rubric@v4",
+      rubric_version: "rubric@v5",
       route: "review-issue",
       reason: "files as one review issue: PRD authored: PRD — Acme Billing",
       overrides: [],
@@ -197,7 +208,7 @@ describe("eris socrates classify", () => {
       meta: { _links: {} },
     });
     const conflict = ["--kind", "conflict", "--title", "Two sources disagree", "--source", "https://example.com/pr/14", "--statement", "S.\n\nAuthoritative sites:\n- `ACME-K11` in [Doc](https://docs.example.com/a)\n- [Code](https://code.example.com/b)"];
-    expect((await drive(conflict)).stdout).toBe("conflict: one review issue (rubric@v4) -> review-issue\n  why: files as one review issue: Two sources disagree\n  next: submit it: eris socrates submit --kind conflict with the same flags\n");
+    expect((await drive(conflict)).stdout).toBe("conflict: one review issue (rubric@v5) -> review-issue\n  why: files as one review issue: Two sources disagree\n  next: submit it: eris socrates submit --kind conflict with the same flags\n");
     expect(await drive([...conflict.slice(0, -1), "S. with no sites"])).toMatchObject({ rc: 1, stdout: "", slug: "socrates-candidate-invalid" });
     expect(await drive([...prd, ...answers()])).toMatchObject({ rc: 1, slug: "socrates-answers-invalid" });
     expect(await drive([...prd, "--override", "end_condition=a"])).toMatchObject({ rc: 1, slug: "socrates-override-invalid" });
@@ -215,7 +226,7 @@ describe("eris socrates classify steers the agent", () => {
     expect(missing).toEqual([]);
   });
 
-  // admits: boundary-io: classify --help is the CLI surface clarifying owning_layer=owned-elsewhere without mutating frozen rubric@v4; no type or lint inspects help-text semantics.
+  // admits: boundary-io: classify --help is the CLI surface clarifying owning_layer=owned-elsewhere without mutating a frozen rubric; no type or lint inspects help-text semantics.
   it("clarifies owning_layer ownership and statement vs evidence in --help", async () => {
     /** When --help omits the distinction between pre-existing external owners and a PR's own code/tests/docs/new primitives or PRD refinements, capture agents misclassify PR decisions as owned-elsewhere; observed in stdout of `classify --help`. */
     const r = await drive(["--help"]);

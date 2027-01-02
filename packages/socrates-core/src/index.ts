@@ -59,7 +59,7 @@ export const RUBRICS = { [RUBRIC_V1.version]: RUBRIC_V1, [RUBRIC_V2.version]: RU
  * The rubric a new classification is stamped with. A version is published in `RUBRICS` first: a server
  * refuses a stamp whose version it does not know, so this moves only to a version the server scores.
  */
-export const CURRENT_RUBRIC = RUBRIC_V4;
+export const CURRENT_RUBRIC = RUBRIC_V5;
 
 export type PublishedRubricVersion = keyof typeof RUBRICS;
 

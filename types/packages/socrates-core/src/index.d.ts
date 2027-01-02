@@ -534,7 +534,7 @@ export declare const RUBRICS: {
  * refuses a stamp whose version it does not know, so this moves only to a version the server scores.
  */
 export declare const CURRENT_RUBRIC: {
-    readonly version: "rubric@v4";
+    readonly version: "rubric@v5";
     readonly threshold: number;
     readonly questions: {
         readonly already_recorded: {
@@ -547,9 +547,9 @@ export declare const CURRENT_RUBRIC: {
         };
         readonly end_condition: {
             readonly kind: "gate";
-            readonly prompt: "Does the decision carry an end condition (temporary, until X, right now)?";
-            readonly answers: readonly ["none", "has-end-condition"];
-            readonly passes: readonly ["none"];
+            readonly prompt: "Does the decision carry an end condition (temporary, until X, right now)? Answer formal-acceptance only when it formally accepts a risk, grants a waiver or rules something out and names the outside event that reopens it (a cutover, an audit, a legal ruling); a shortcut that waits on a code change (a merge, a ticket, a refactor) is has-end-condition.";
+            readonly answers: readonly ["none", "has-end-condition", "formal-acceptance"];
+            readonly passes: readonly ["none", "formal-acceptance"];
             readonly route: "reject";
             readonly firedBy: readonly ["end_condition_wording"];
         };
@@ -617,12 +617,12 @@ export declare const CURRENT_RUBRIC: {
             readonly detect: (s: string) => boolean;
         };
         readonly owned_elsewhere_wording: {
-            readonly description: "The statement names what already holds it: a lint or ast-grep rule id, @ts-expect-error or a type test, a test that asserts it, a layer that already owns or provides it, a Canon NFR row, reuse rather than redeclaring, or a gate, kit or types that own, hold, pin or enforce it.";
+            readonly description: "The statement names what already holds it: a lint or ast-grep rule id, @ts-expect-error or a type test, a test that asserts it, a layer that already owns or provides it, a Canon NFR row, reuse rather than redeclaring, or a gate, kit, types, lockfile or schema that own, hold, pin or enforce it.";
             readonly points: 0;
             readonly detect: (s: string) => boolean;
         };
         readonly practice_wording: {
-            readonly description: "The statement describes a step people take: a sign-off, something done before code or a merge, its own commit, development work.";
+            readonly description: "The statement describes a step people take: a sign-off a person gives (not one a gate asks for), something done before code or a merge, its own commit, development work.";
             readonly points: 0;
             readonly detect: (s: string) => boolean;
         };
