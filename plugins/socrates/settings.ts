@@ -39,6 +39,7 @@ Commands:
   usage      Print the no-credit usage figures
   detail     Print the open review Epics, label state, filing-team overrides and unreadable projects
   canon      Show or choose the org's Canon doc (an org admin's)
+  doc        Show or bind a project's living-doc slot to an existing Linear document (binding is an org admin's)
   team       Set or clear the Linear team a project's review Epics file on (an org admin's)
   teams      List the Linear teams a project's review Epics can file on
 
@@ -91,7 +92,7 @@ export async function runSettings(args: string[], ctx: VerbContext, deps: Socrat
     ctx.stdout.write(SETTINGS_USAGE);
     return 0;
   }
-  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates settings command '${g.sub}'`, "use: policy, harmonize, enrolment, projects, assets, health, usage, detail, canon, team, teams\nrun 'eris socrates settings --help' for the command list");
+  if (g.kind === "unknown") fail(ctx, "socrates-unknown-verb", `unknown socrates settings command '${g.sub}'`, "use: policy, harmonize, enrolment, projects, assets, health, usage, detail, canon, doc, team, teams\nrun 'eris socrates settings --help' for the command list");
   if (g.sub === "policy") return (await import("./settings-panels")).runPolicy(g.rest, ctx, deps);
   if (g.sub === "harmonize") return (await import("./harmonize")).runSettingsHarmonize(g.rest, ctx, deps);
   if (g.sub === "projects") return (await import("./settings-panels")).runProjects(g.rest, ctx, deps);
@@ -102,6 +103,7 @@ export async function runSettings(args: string[], ctx: VerbContext, deps: Socrat
   if (g.sub === "detail") return (await import("./settings-panels")).runDetail(g.rest, ctx, deps);
   if (g.sub === "teams") return (await import("./settings-panels")).runTeams(g.rest, ctx, deps);
   if (g.sub === "canon") return (await import("./settings-panels")).runCanon(g.rest, ctx, deps);
+  if (g.sub === "doc") return (await import("./settings-doc")).runDoc(g.rest, ctx, deps);
   return runTeam(g.rest, ctx, deps);
 }
 

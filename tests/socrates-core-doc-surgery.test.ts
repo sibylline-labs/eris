@@ -26,6 +26,7 @@ import {
   parseTitle,
   renderDecision,
   renderPractice,
+  type RenderedEntry,
   writeDoc,
   type DocParent,
   type DocTitle,
@@ -105,6 +106,18 @@ function fakePort(docs: Record<string, string>, opts: { onFetch?: (n: number, id
   };
   return { port, writes, docs };
 }
+
+/** A hand-built entry body: these tests feed the splicer bodies no renderer would produce. */
+const fixture = (md: string): RenderedEntry => md as RenderedEntry;
+
+describe("entry body brand", () => {
+  it("a raw string is not an entry body; only a rendered one is", () => {
+    /** When `entryMd` is a plain string again, an unrendered body type-checks into `append_entry`; observed by `tsc` rejecting the raw string. */
+    // @ts-expect-error a raw string is not a RenderedEntry
+    const raw: SurgeryOp = { op: "append_entry", section: null, entryMd: "- ABC-1 Raw\n  - body" };
+    expect(raw.op).toBe("append_entry");
+  });
+});
 
 describe("applyOps no-shrink", () => {
   it("aborts a splice that would drop an existing entry, before any write", async () => {
@@ -193,8 +206,8 @@ describe("applyOps no-shrink", () => {
 describe("frozen docs", () => {
   // Typed so that adding an op kind fails tsc until this list covers it.
   const EVERY_OP = {
-    append_entry: { op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" },
-    supersede_entry: { op: "supersede_entry", targetId: "ABC-1", newEntryMd: "- ABC-3 Third\n  - three" },
+    append_entry: { op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") },
+    supersede_entry: { op: "supersede_entry", targetId: "ABC-1", newEntryMd: fixture("- ABC-3 Third\n  - three") },
     replace_section: { op: "replace_section", section: "## Open conflicts", bodyMd: "- a conflict" },
     replace_register_row: { op: "replace_register_row", decisionId: "ABC-101", rowMd: "| `ABC-101` | x |" },
     patch_prose: { op: "patch_prose", oldString: "statement one", newString: "statement uno" },
@@ -257,7 +270,7 @@ describe("fetch → write → verify", () => {
     /** When a person edits the doc after Socrates fetched it, a full-body write built on the stale fetch silently discards their edit; observed as `changed-before-write` and zero writes. */
     const docs: Record<string, string> = { doc: LBD };
     const { port, writes } = fakePort(docs, { onFetch: (n) => { if (n === 2) docs.doc = LBD.replace("statement one", "statement one, edited by a person"); } });
-    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity);
+    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity);
     expect(result).toMatchObject({ ok: false, written: false, refusal: { kind: "changed-before-write" } });
     expect(writes).toHaveLength(0);
   });
@@ -265,7 +278,7 @@ describe("fetch → write → verify", () => {
   it("fails verify when the stored body lost an entry after the write", async () => {
     /** When the stored doc does not hold what was written (a concurrent writer, a server-side truncation), the pipe reports success over missing data; observed as `verify-failed` naming the missing ID. */
     const { port } = fakePort({ doc: LBD }, { storeRewrite: (b) => b.replace(/- ABC-1 First decision\n {2}- statement one\n {2}- scope: project\n/, "") });
-    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity);
+    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity);
     expect(result).toMatchObject({ ok: false, written: true, refusal: { kind: "verify-failed", missingIds: ["ABC-1"] } });
   });
 
@@ -274,7 +287,7 @@ describe("fetch → write → verify", () => {
     const linearSave = (b: string) =>
       b.replace(/^(\s*)- /gm, "$1* ").replace(/\bABC-9\b/g, '<issue id="x" href="https://example.com/issue/ABC-9">ABC-9</issue>').replace(/\[cycle (\d+)\]/g, "\\[cycle $1\\]");
     const { port, docs } = fakePort({ doc: linearSave(LBD) }, { storeRewrite: linearSave });
-    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third [cycle 4], see ABC-9\n  - three" }], identity);
+    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third [cycle 4], see ABC-9\n  - three") }], identity);
     expect(result).toMatchObject({ ok: true, status: "written", canonicalMatch: true });
     expect(canonicalizeLinear(docs.doc)).toContain("- ABC-3 Third [cycle 4], see ABC-9");
   });
@@ -282,7 +295,7 @@ describe("fetch → write → verify", () => {
   it("writes nothing when every op is already applied", async () => {
     /** When a retried append re-sends an entry the doc already holds and the pipe writes anyway, the entry is duplicated; observed as `unchanged` and zero writes. */
     const { port, writes } = fakePort({ doc: LBD });
-    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-1 First decision\n  - statement one" }], identity);
+    const result = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-1 First decision\n  - statement one") }], identity);
     expect(result).toMatchObject({ ok: true, status: "unchanged", skipped: [{ op: "append_entry", id: "ABC-1", reason: "seen-already" }] });
     expect(writes).toHaveLength(0);
   });
@@ -315,7 +328,7 @@ describe("fetch → write → verify", () => {
     const result = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }],
       identity,
       { knownEntryIds: ["ABC-1", "ABC-2"] },
     );
@@ -334,13 +347,13 @@ describe("fetch → write → verify", () => {
     const { port, writes, docs } = fakePort({ doc: trailingWithMention });
     const opts = { knownEntryIds: ["ABC-2", "ABC-9", "ABC-2"] };
 
-    const appended = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, opts);
+    const appended = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, opts);
     expect(appended).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
 
-    const noop = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-1 First decision\n  - statement one" }], identity, opts);
+    const noop = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-1 First decision\n  - statement one") }], identity, opts);
     expect(noop).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
 
-    const superseded = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-2", newEntryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] });
+    const superseded = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-2", newEntryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-2"] });
     expect(superseded).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2"] } });
 
     expect(writes).toHaveLength(0);
@@ -352,14 +365,14 @@ describe("fetch → write → verify", () => {
     /** When `stale-base` runs before `unwritable`, a frozen doc or a truncated fetch missing a known entry reports retryable `stale-base` instead of `frozen` or `truncated`; observed as the refusal kind and zero writes. */
     const frozenPort = fakePort({ doc: FROZEN });
     expect(
-      await writeDoc(frozenPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-9"] }),
+      await writeDoc(frozenPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-9"] }),
     ).toMatchObject({ ok: false, written: false, refusal: { kind: "frozen" } });
     expect(frozenPort.writes).toHaveLength(0);
 
     const truncatedDoc = `${LBD.replace(/- ABC-2 Second decision\n {2}- statement two\n {2}- scope: project\n/, "")}\n[...]\n`;
     const truncatedPort = fakePort({ doc: truncatedDoc });
     expect(
-      await writeDoc(truncatedPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] }),
+      await writeDoc(truncatedPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-2"] }),
     ).toMatchObject({ ok: false, written: false, refusal: { kind: "truncated" } });
     expect(truncatedPort.writes).toHaveLength(0);
   });
@@ -375,7 +388,7 @@ describe("fetch → write → verify", () => {
     const written = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }],
       identity,
       { knownEntryIds: ["ABC-1", "ABC-2"] },
     );
@@ -385,7 +398,7 @@ describe("fetch → write → verify", () => {
     const withEmpty = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-4 Fourth\n  - four" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-4 Fourth\n  - four") }],
       identity,
       { knownEntryIds: [] },
     );
@@ -445,10 +458,10 @@ describe("splices", () => {
   ])("refuses an entry whose body lines carry U+2028 or U+2029 (%j) before writing", async (entryMd) => {
     /** When `checkEntry` splits only on `\r`/`\n`, a nested line carrying U+2028 or U+2029 passes `blocks()` and splices unindented text or a `> **Frozen:` stamp into the doc; observed as `bad-entry` and zero writes across append and supersede. */
     const { port, writes } = fakePort({ doc: LBD });
-    expect(await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd }], identity)).toMatchObject({ ok: false, written: false, refusal: { kind: "bad-entry" } });
-    expect(await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: entryMd }], identity)).toMatchObject({ ok: false, written: false, refusal: { kind: "bad-entry" } });
+    expect(await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture(entryMd) }], identity)).toMatchObject({ ok: false, written: false, refusal: { kind: "bad-entry" } });
+    expect(await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: fixture(entryMd) }], identity)).toMatchObject({ ok: false, written: false, refusal: { kind: "bad-entry" } });
     expect(
-      await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: "- ABC-3 Third\n  - three", supersededEntryMd: entryMd.replace("ABC-3", "ABC-1") }], identity),
+      await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: fixture("- ABC-3 Third\n  - three"), supersededEntryMd: fixture(entryMd.replace("ABC-3", "ABC-1")) }], identity),
     ).toMatchObject({ ok: false, written: false, refusal: { kind: "bad-entry" } });
     expect(writes).toHaveLength(0);
   });
@@ -462,7 +475,7 @@ describe("splices", () => {
 
   it("appends newest-at-top in its section and drops the placeholder", () => {
     /** When an append lands below older entries or beside a `(none)` placeholder, the doc's newest-first reading order breaks; observed in the spliced body. */
-    const result = applyOps(LBD, [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: "- ABC-3 Replaces the first\n  - three" }], identity);
+    const result = applyOps(LBD, [{ op: "supersede_entry", targetId: "ABC-1", newEntryMd: fixture("- ABC-3 Replaces the first\n  - three") }], identity);
     if (!result.ok) throw new Error(result.refusal.kind);
     const current = result.body.slice(result.body.indexOf("## Current"), result.body.indexOf("## Superseded"));
     const superseded = result.body.slice(result.body.indexOf("## Superseded"), result.body.indexOf("## Open conflicts"));
@@ -532,7 +545,7 @@ describe("splices", () => {
     expect(patchedEntry.body).not.toContain("\r");
     expect(patchedEntry.body).toContain("one\ntwo\n- First decision");
     expect(
-      applyOps(patchedEntry.body, [{ op: "supersede_entry", targetId: hash, newEntryMd: `- Second decision\n  - statement two\n  - hash: ${nextHash}` }], hashId),
+      applyOps(patchedEntry.body, [{ op: "supersede_entry", targetId: hash, newEntryMd: fixture(`- Second decision\n  - statement two\n  - hash: ${nextHash}`) }], hashId),
     ).toMatchObject({ ok: true });
 
     const patchedRow = applyOps(REGISTER, [{ op: "patch_prose", oldString: "| `ABC-102` |", newString: "one\r\ntwo\r| `ABC-102` |" }], identity);
@@ -547,7 +560,7 @@ describe("splices", () => {
 
   it("refuses an entry it cannot identify", () => {
     /** When an entry without an ID is written, no later no-shrink or verify can see it, so its loss would pass every check. */
-    expect(applyOps(LBD, [{ op: "append_entry", section: "## Current", entryMd: "- An untagged decision" }], identity)).toMatchObject({ ok: false, refusal: { kind: "unidentified-entry" } });
+    expect(applyOps(LBD, [{ op: "append_entry", section: "## Current", entryMd: fixture("- An untagged decision") }], identity)).toMatchObject({ ok: false, refusal: { kind: "unidentified-entry" } });
   });
 
   it("refuses a truncated fetch as a write base", () => {
@@ -585,7 +598,7 @@ describe("titles", () => {
 
   it("refuses an appended entry whose title bullet breaks the title rules", () => {
     /** When the title guard covers doc creation but not entries, an entry title Linear autolinks is written and never verifies. */
-    const result = applyOps(LBD, [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 See docs.example.com\n  - three" }], identity);
+    const result = applyOps(LBD, [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 See docs.example.com\n  - three") }], identity);
     expect(result).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason: "autolinkable" } });
   });
 
@@ -604,7 +617,7 @@ describe("titles", () => {
     };
     const { port, writes } = fakePort({ doc: LBD });
     expect(parseEntryTitleLine(entryMd.split("\n")[0]!.slice(2))).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason: "multi-line" } });
-    expect(await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd }], anyId)).toMatchObject({
+    expect(await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture(entryMd) }], anyId)).toMatchObject({
       ok: false,
       written: false,
       refusal: { kind: "bad-title", reason: "multi-line" },
@@ -727,7 +740,7 @@ describe("an entry render accepts is an entry applyOps accepts", () => {
           renderDecision({ handle, title, statement: "s", scope: "org", source, date }),
           renderPractice({ handle, title, statement: "s", source, date }),
         ]) {
-          const result = applyOps(doc, [{ op: "append_entry", section: "## Current", entryMd: md }], rendered);
+          const result = applyOps(doc, [{ op: "append_entry", section: "## Current", entryMd: fixture(md) }], rendered);
           expect(result).toMatchObject({ ok: true });
           if (!result.ok) return;
           expect(result.body).toContain(md.split("\n")[0]!);
@@ -749,7 +762,7 @@ describe("an entry render accepts is an entry applyOps accepts", () => {
   it("still refuses an 81-char title behind a handle", () => {
     /** When stripping the handle also loosened the limit, an over-long hand-written entry reaches the doc. */
     const md = `- \`ACME-K10\` ${"x".repeat(ENTRY_TITLE_MAX_LENGTH + 1)}\n  - statement: s`;
-    expect(applyOps(doc, [{ op: "append_entry", section: "## Current", entryMd: md }], rendered)).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason: "too-long" } });
+    expect(applyOps(doc, [{ op: "append_entry", section: "## Current", entryMd: fixture(md) }], rendered)).toMatchObject({ ok: false, refusal: { kind: "bad-title", reason: "too-long" } });
   });
 
   it("parses the handle off a title line and leaves other code spans in the title", () => {
@@ -860,7 +873,7 @@ describe("entries under named sections", () => {
   // admits: algorithmic: where a replacement lands is a runtime choice between the target's section and the named one.
   it("puts a replacement in the target's own section, or the one named", () => {
     /** When the replacement always goes to `## Current`, a sectioned doc refuses every supersede or files the rule under the wrong domain. */
-    const op = { op: "supersede_entry", targetId: hash, newEntryMd: "* ABC-3: deploys run from CI only\n  * Only CI deploys.", supersededBy: "ABC-3" } as const;
+    const op = { op: "supersede_entry", targetId: hash, newEntryMd: fixture("* ABC-3: deploys run from CI only\n  * Only CI deploys."), supersededBy: "ABC-3" } as const;
     expect(sectionOf(apply(DOC, op).body, "## Product Architecture")).toContain("ABC-3");
     const moved = apply(DOC, { ...op, section: "## Access" }).body;
     expect(sectionOf(moved, "## Access")).toContain("ABC-3");
@@ -901,7 +914,7 @@ describe("entries under named sections", () => {
     /** When a fold does not say what it absorbed, a reader of the crisp entry cannot find the original ruling. */
     const chipped = "* ABC-1: roles\n  * Derive.\n  * Resolved on <issue id=\"x\">ABC-42</issue>: a\n  * Resolved on ABC-43: b: c";
     const md = renderDecision({ handle: { id: "ACME-K5" }, title: "Roles are derived", statement: "s", scope: "org", source: { label: "PR", url: "https://docs.example.com/pr" }, date: { date: "2026-11-02" } });
-    expect(foldedEntryMd(md, { id: "ABC-1", md: chipped })).toBe(`${md}\n  - folds: \`ABC-1\`, with the amendments resolved on ABC-42, ABC-43`);
-    expect(foldedEntryMd(md, { id: hash, md: "* T\n  * S" })).toEndWith(`\n  - folds: \`${hash}\``);
+    expect<string>(foldedEntryMd(fixture(md), { id: "ABC-1", md: chipped })).toBe(`${md}\n  - folds: \`ABC-1\`, with the amendments resolved on ABC-42, ABC-43`);
+    expect(foldedEntryMd(fixture(md), { id: hash, md: "* T\n  * S" })).toEndWith(`\n  - folds: \`${hash}\``);
   });
 });

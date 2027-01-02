@@ -352,7 +352,7 @@ export declare const isMandateStoreCode: (code: string) => code is MandateStoreC
 export declare function mandateRefusalSlug(code: MandateStoreCode): (typeof MANDATE_STORE_CODES)[MandateStoreCode]["slug"];
 /** A refused mandate use on a receipt write (exit 3): nothing was stored. */
 export declare function mandateRefused(code: MandateStoreCode): ContractFailure;
-/** What `appendReceipt` sends: the caller's comment id (the gateway dedupes a retried write on it), the receipt, its prose, and an optional redacted mandate handle. */
+/** What `appendReceipt` sends: the caller's comment id (the gateway dedupes a retried write on it), the receipt, its prose, an optional redacted mandate handle, and whether to skip posting a Linear comment. */
 export interface ReceiptAppend {
     readonly commentId: string;
     readonly issue: string;
@@ -360,12 +360,16 @@ export interface ReceiptAppend {
     readonly prose: string;
     /** A validated `mnd_` handle for the store to spend one use of and stamp the record `gate-receipt@v3` with; unwrapped only here into the JSON request body. */
     readonly mandateHandle?: Redacted.Redacted<MandateHandle> | undefined;
+    /** When true, request that the store record the receipt without posting a Linear comment (omitted from the wire body when false or undefined). */
+    readonly noComment?: boolean | undefined;
 }
 export interface AppendedReceipt {
     readonly id: string;
     readonly createdAt: string;
     /** The sha256 the store keyed the record under, when the reply names it. */
     readonly recordSha256?: string;
+    /** Whether the store posted a Linear receipt comment, when the reply reports it (`false` when stored with `no_comment: true`). */
+    readonly commentPosted?: boolean;
 }
 /** Store one receipt and publish its comment (`POST /v1/gates/receipts`). One attempt: a retry is the caller's, with the same comment id. */
 export declare function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): Promise<Outcome<AppendedReceipt>>;

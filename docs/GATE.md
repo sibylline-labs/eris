@@ -6,7 +6,7 @@ grant), what it judged, and the evidence it relied on. `eris gate` writes receip
 through the hosted gates store and reads them back to decide whether a change may close.
 
 ```
-eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [evidence flags]
+eris gate record <gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [evidence flags] [--no-comment]
 eris gate skip   <gate> --issue <KEY> --reason <why> (--authorized <grant> | --mandate <handle>) --artifact <path>
 eris gate check  --issue <KEY> (--gates <a,b,...> | --profile <name> | --unlock merge|deploy|effect [--base <ref>]) [--expect <id,...>] [--ids] [--effort <level>] [--repo <owner/repo>] [--head-sha <sha>] [--diff-sha256 <sha256>]
 eris gate ci     [--event <file>] [--registry <path>]
@@ -154,6 +154,11 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   `gate-receipt@v2` and `gate-receipt@v3` schemas are unchanged.
 - `--impact U0|U1|U2|U3` proposes the issue's user-impact class. A later receipt lowers a U2 or U3
   class only with `--authorized <grant>` or a `gate:lower_impact` mandate.
+- `--no-comment` sends `no_comment: true` on `POST /v1/gates/receipts` so the store records the
+  receipt without posting a Linear receipt comment (the field is omitted when `--no-comment` is not
+  passed). stdout still prints the stored receipt id, stderr notes `no Linear comment posted` when
+  the gateway replies `comment_posted: false` (and warns if the gateway did not confirm
+  `comment_posted: false`), and `eris gate check` reads the stored receipt unchanged.
 - A write the store rate-limits is retried a bounded number of times under the same comment id,
   which the store dedupes on.
 

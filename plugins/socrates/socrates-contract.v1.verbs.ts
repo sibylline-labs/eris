@@ -64,6 +64,7 @@ export const SOCRATES_ROUTES = {
   settings: { method: "GET", path: "/v1/socrates/settings" },
   settings_policy: { method: "PUT", path: "/v1/socrates/settings/policy" },
   settings_canon: { method: "PUT", path: "/v1/socrates/settings/canon" },
+  settings_doc: { method: "PUT", path: "/v1/socrates/settings/doc" },
   settings_enrolment: { method: "PUT", path: "/v1/socrates/settings/enrolment" },
   settings_projects: { method: "GET", path: "/v1/socrates/settings/projects" },
   dream: { method: "POST", path: "/v1/socrates/dream" },
@@ -283,6 +284,30 @@ export type SocratesSettingsPolicyRequest = typeof SocratesSettingsPolicyRequest
 /** `doc` is a Linear document id; `null` clears the Canon doc. */
 export const SocratesSettingsCanonRequest = Schema.Struct({ schema_version: Version, doc: Schema.NullOr(Id), expected_version: Schema.optional(NonNegativeInt), team: Schema.optional(TeamHint) });
 export type SocratesSettingsCanonRequest = typeof SocratesSettingsCanonRequest.Type;
+
+/** The per-project living-doc slots an admin can bind; Canon is the org's, bound by `settings canon`. */
+export const SOCRATES_DOC_SLOTS = ["one_pager", "lbd", "ka", "retro", "practices"] as const;
+export const SocratesDocSlot = Schema.Literals(SOCRATES_DOC_SLOTS);
+export type SocratesDocSlot = typeof SocratesDocSlot.Type;
+
+/** The `<KEY>` half of an entry ID, such as `PLAT`: upper-case letters and digits, at most 12, starting with a letter. */
+export const SocratesEntryPrefix = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9]{0,11}$/u, { expected: "an entry-id key such as M or PLAT" }));
+
+/** `doc_id` is a Linear document id; `null` clears the slot's binding. `project` is a project id or name, as `settings team` takes it. */
+export const SocratesSettingsDocRequest = Schema.Struct({
+  schema_version: Version,
+  project: Schema.optional(ProjectHint),
+  slot: SocratesDocSlot,
+  doc_id: Schema.NullOr(Id),
+  entry_prefix: Schema.optional(Schema.NullOr(SocratesEntryPrefix)),
+});
+export type SocratesSettingsDocRequest = typeof SocratesSettingsDocRequest.Type;
+
+/** One project's living-doc binding as the server stores it. */
+export const SocratesDocBinding = Schema.Struct({ project: Id, slot: SocratesDocSlot, doc_id: Id, entry_prefix: Schema.NullOr(SocratesEntryPrefix) });
+export const SocratesSettingsDocReceipt = Schema.Struct({ project: Id, slot: SocratesDocSlot, binding: Schema.NullOr(SocratesDocBinding), contract_version: Version });
+export type SocratesSettingsDocReceipt = typeof SocratesSettingsDocReceipt.Type;
+export const SocratesSettingsDocResponse = Schema.Union([SocratesSettingsDocReceipt, SocratesProblem]);
 
 /** `project` is a Linear project id or name, sent as typed and resolved by the server; `enrolled: false` removes it. */
 export const SocratesSettingsEnrolmentRequest = Schema.Struct({ schema_version: Version, project: ProjectHint, enrolled: Schema.Boolean });
@@ -603,6 +628,8 @@ export const SocratesSettingsResult = Schema.Struct({
     teams: Schema.optional(Schema.Array(Schema.Struct({ team: Schema.Struct({ id: Id, key: Id }), doc_id: Id, pinned: Schema.NullOr(Schema.Boolean), updated_at: IsoDatetime }))),
   }),
   enrolment: Schema.Struct({ projects: Schema.Array(Schema.Struct({ id: Id, name: Schema.NullOr(ProjectHint), source: Schema.Literals(["label", "stub"]), url: Schema.NullOr(Url) })) }),
+  /** Every project living-doc binding an admin set; absent from a server that predates them. */
+  docs: Schema.optional(Schema.Array(SocratesDocBinding)),
   health: Schema.Struct({
     install: Schema.Struct({ state: Schema.NullOr(Schema.Literals(["installed", "provisioned", "needs_labels", "uninstalled"])), missing_labels: Schema.Array(ProjectHint), checked_at: Schema.NullOr(IsoDatetime), scopes: Schema.optional(Schema.NullOr(Schema.Struct({ granted: Schema.Array(LinearScope), missing: Schema.Array(LinearScope) }))) }),
     webhook: Schema.Struct({ last_delivery_at: Schema.NullOr(IsoDatetime) }),

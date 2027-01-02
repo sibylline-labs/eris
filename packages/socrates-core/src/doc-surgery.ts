@@ -15,6 +15,8 @@
  * Web APIs only: the consumer is a Cloudflare Worker.
  */
 
+import type { RenderedEntry } from "./render";
+
 // ---------------------------------------------------------------------------
 // Types
 
@@ -43,14 +45,14 @@ export type Refusal =
 /** One splice. Ops apply in order, each to the body the previous one produced. */
 export type SurgeryOp =
   /** Insert a rendered entry at the top of `section` (null: the top of a sectionless doc). */
-  | { op: "append_entry"; section: string | null; entryMd: string }
+  | { op: "append_entry"; section: string | null; entryMd: RenderedEntry }
   /**
    * Move entry `targetId` out of the active section that holds it to the top of `## Superseded`, re-rendered as
    * `supersededEntryMd` when given, with its `superseded-by:` field set to `supersededBy` when given. `newEntryMd`,
    * the entry that replaces it, goes to the top of `section` (the target's own section when omitted); without one the
    * entry is retired, and an entry already under `## Superseded` is skipped.
    */
-  | { op: "supersede_entry"; targetId: string; newEntryMd?: string; section?: string; supersededEntryMd?: string; supersededBy?: string }
+  | { op: "supersede_entry"; targetId: string; newEntryMd?: RenderedEntry; section?: string; supersededEntryMd?: RenderedEntry; supersededBy?: string }
   /** Replace the narrative under `section` (up to the next heading or `---`). */
   | { op: "replace_section"; section: string; bodyMd: string }
   /** Replace the one register-table row keyed `` `decisionId` ``. */
@@ -451,23 +453,23 @@ function withSupersededBy(entryLines: readonly string[], by: string): string[] {
 }
 
 /**
- * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * The copy of entry block `md` (one read from a doc, already rendered by code there) another doc takes: every field kept, in force again (`superseded-by: -`), and a
  * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
  * of any it had; without one it keeps its own. `from` is one line.
  */
-export function demotedEntryMd(md: string, { from, handleId }: { readonly from: string; readonly handleId?: string }): string {
+export function demotedEntryMd(md: string, { from, handleId }: { readonly from: string; readonly handleId?: string }): RenderedEntry {
   const lines = withSupersededBy(md.replace(/\n+$/, "").split("\n"), "-").map((line) => {
     if (handleId === undefined || !TOP_BULLET_RE.test(line)) return line;
     return `${line.slice(0, 2)}\`${handleId}\` ${line.slice(2).trimStart().replace(HANDLE_PREFIX_RE, "")}`;
   });
-  return withField(lines, `demoted-from: ${from}`).join("\n");
+  return withField(lines, `demoted-from: ${from}`).join("\n") as RenderedEntry;
 }
 
 /** The entry `md` that folds the entry `foldedMd`, known as `foldedId`, into one: a `folds:` field names it and each issue an amendment on it was resolved on. */
-export function foldedEntryMd(md: string, folded: { readonly id: string; readonly md: string }): string {
+export function foldedEntryMd(md: RenderedEntry, folded: { readonly id: string; readonly md: string }): RenderedEntry {
   const resolvedOn = [...canonicalizeLinear(folded.md).matchAll(/^[ \t]+- Resolved on ([^:\n]+):/gm)].map((m) => m[1]!.trim());
   const amendments = resolvedOn.length === 0 ? "" : `, with the amendments resolved on ${[...new Set(resolvedOn)].join(", ")}`;
-  return withField(md.replace(/\n+$/, "").split("\n"), `folds: \`${folded.id}\`${amendments}`).join("\n");
+  return withField(md.replace(/\n+$/, "").split("\n"), `folds: \`${folded.id}\`${amendments}`).join("\n") as RenderedEntry;
 }
 
 function replaceSection(body: string, section: string, bodyMd: string): Step {

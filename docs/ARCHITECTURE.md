@@ -30,7 +30,7 @@ socrates, doctor, advisor, doctrine, org-skills, gates, gate, loop, ask, mandate
   this one imports the contract without core.
 - **`packages/socrates-core`** is Socrates' deterministic core, a bun workspace package exported
   as `eris/socrates-core`. It runs a Linear document write through an injected client (fetch,
-  splice, check, write, verify), and it holds the versioned rubrics (`rubric@v1`, `rubric@v2`, `rubric@v3`, `rubric@v4`: enum-answer gate
+  splice, check, write, verify), and it holds the versioned rubrics (`rubric@v1`, `rubric@v2`, `rubric@v3`, `rubric@v4`, `rubric@v5`: enum-answer gate
   and soft questions, mechanically checked features, a pure scorer; a published version is frozen
   and a change is a new one beside it), so a server reclassifies a
   stamped submission with the client's own definition. It imports nothing but `effect`; its tsconfig

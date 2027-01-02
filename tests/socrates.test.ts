@@ -64,6 +64,7 @@ const MESSAGES: Record<string, { request?: Schema.Top; response: Schema.Top }> =
   settings: { response: Verbs.SocratesSettingsResponse },
   settings_policy: { request: Verbs.SocratesSettingsPolicyRequest, response: Verbs.SocratesSettingsWriteResponse },
   settings_canon: { request: Verbs.SocratesSettingsCanonRequest, response: Verbs.SocratesSettingsWriteResponse },
+  settings_doc: { request: Verbs.SocratesSettingsDocRequest, response: Verbs.SocratesSettingsDocResponse },
   settings_enrolment: { request: Verbs.SocratesSettingsEnrolmentRequest, response: Verbs.SocratesSettingsEnrolmentResponse },
   settings_projects: { response: Verbs.SocratesSettingsProjectsResponse },
   dream: { request: Verbs.SocratesDreamRequest, response: Verbs.SocratesDreamResponse },
