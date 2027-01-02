@@ -363,8 +363,13 @@ const ROWS = {
   },
   "gate ci": {
     summary: "The required PR check: route a pull_request event by issue key and run the gate legs under the org's hosted policy, GET-only",
-    flags: [f("--event", "The pull_request event file; $GITHUB_EVENT_PATH by default", "file"), v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path")],
-    usage: "[--event <file>] [--registry <path>]",
+    flags: [
+      f("--event", "The pull_request event file; $GITHUB_EVENT_PATH by default", "file"),
+      v("--pr", "Fetch the pull request from GitHub via gh api instead of reading --event", "N"),
+      v("--repo", "The repository (owner/repo) for --pr; this checkout's origin by default", "owner/repo"),
+      v("--registry", "The surfaces registry file; .claude/surfaces.yml by default", "path"),
+    ],
+    usage: "[--event <file> | --pr <N> [--repo <owner/repo>]] [--registry <path>]",
   },
   "gate check": {
     summary: "Exit non-zero unless every named gate's latest receipt passes, or (--unlock) a one-way action is unlocked or human-signed",
