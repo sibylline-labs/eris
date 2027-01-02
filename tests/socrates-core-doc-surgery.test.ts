@@ -286,6 +286,111 @@ describe("fetch → write → verify", () => {
     expect(result).toMatchObject({ ok: true, status: "unchanged", skipped: [{ op: "append_entry", id: "ABC-1", reason: "seen-already" }] });
     expect(writes).toHaveLength(0);
   });
+
+  // admits: algorithmic: when both the base fetch and the pre-write re-fetch trail by one entry, live matches base and no-shrink compares only against base, so writeDoc silently overwrites the doc and drops the missing entry; runtime stale-read detection is invisible to tsc and ast-grep.
+  it("refuses a trailing base read missing a known written entry ID even when the pre-write read trails identically", async () => {
+    /** When both the base fetch and pre-write re-fetch return a stale snapshot missing a known written entry, `base` and `live` match and a full-body write silently deletes that entry; observed as `stale-base` naming the missing ID, zero port writes, and the authoritative doc untouched. */
+    const trailing = LBD.replace(/- ABC-2 Second decision\n {2}- statement two\n {2}- scope: project\n/, "");
+    const docs: Record<string, string> = { doc: LBD };
+    const writes: string[] = [];
+    let fetches = 0;
+    const port: LinearDocPort = {
+      async fetch(docId) {
+        fetches += 1;
+        // Both base (fetch 1) and pre-write (fetch 2) reads trail by ABC-2.
+        const body = fetches <= 2 ? trailing : docs[docId];
+        return body === undefined ? null : { id: docId, title: docId, body };
+      },
+      async write(docId, body) {
+        writes.push(body);
+        docs[docId] = body;
+      },
+      async findByTitle() {
+        return null;
+      },
+      async create() {
+        throw new Error("not used");
+      },
+    };
+    const result = await writeDoc(
+      port,
+      "doc",
+      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      identity,
+      { knownEntryIds: ["ABC-1", "ABC-2"] },
+    );
+    expect(result).toMatchObject({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2"] } });
+    expect(writes).toHaveLength(0);
+    expect(docs.doc).toBe(LBD);
+  });
+
+  // admits: algorithmic: checking knownEntryIds after applyOps or by substring lets prose mentions bypass the guard and lets no-op or supersede ops misreport unchanged or entry-not-found on a stale base; runtime guard ordering is invisible to tsc and ast-grep.
+  it("deduplicates missing known entry IDs, ignores prose-only mentions, and refuses before splicing", async () => {
+    /** When the base check matches substrings instead of parsed entry blocks, or runs after `applyOps`, a prose mention satisfies the guard and a stale base returns `unchanged` or `entry-not-found` instead of `stale-base`; observed across append, no-op, and supersede calls with zero writes. */
+    const trailingWithMention = LBD.replace(
+      "- ABC-2 Second decision\n  - statement two\n  - scope: project\n",
+      "Context note referencing ABC-2 in prose.\n\n",
+    );
+    const { port, writes, docs } = fakePort({ doc: trailingWithMention });
+    const opts = { knownEntryIds: ["ABC-2", "ABC-9", "ABC-2"] };
+
+    const appended = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, opts);
+    expect(appended).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
+
+    const noop = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-1 First decision\n  - statement one" }], identity, opts);
+    expect(noop).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
+
+    const superseded = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-2", newEntryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] });
+    expect(superseded).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2"] } });
+
+    expect(writes).toHaveLength(0);
+    expect(docs.doc).toBe(trailingWithMention);
+  });
+
+  // admits: algorithmic: checking stale-base ahead of unwritable turns terminal frozen and truncated refusals into retryable stale-base refusals; runtime guard precedence is invisible to tsc and ast-grep.
+  it("keeps frozen and truncated refusals ahead of stale-base", async () => {
+    /** When `stale-base` runs before `unwritable`, a frozen doc or a truncated fetch missing a known entry reports retryable `stale-base` instead of `frozen` or `truncated`; observed as the refusal kind and zero writes. */
+    const frozenPort = fakePort({ doc: FROZEN });
+    expect(
+      await writeDoc(frozenPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-9"] }),
+    ).toMatchObject({ ok: false, written: false, refusal: { kind: "frozen" } });
+    expect(frozenPort.writes).toHaveLength(0);
+
+    const truncatedDoc = `${LBD.replace(/- ABC-2 Second decision\n {2}- statement two\n {2}- scope: project\n/, "")}\n[...]\n`;
+    const truncatedPort = fakePort({ doc: truncatedDoc });
+    expect(
+      await writeDoc(truncatedPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] }),
+    ).toMatchObject({ ok: false, written: false, refusal: { kind: "truncated" } });
+    expect(truncatedPort.writes).toHaveLength(0);
+  });
+
+  // admits: algorithmic: scanning only active sections or raw uncanonicalized markdown causes stale-base false positives on superseded entries or Linear-rewritten bullets; runtime entry extraction is invisible to tsc and ast-grep.
+  it("writes normally when the base holds every known entry ID, including superseded and Linear-rewritten entries", async () => {
+    /** When the base check misses entries parked under `## Superseded` or bullets Linear rewrote to `* `, valid writes loop forever on false `stale-base` refusals; observed as `status: "written"` across both populated and empty `knownEntryIds`. */
+    const linearSave = (b: string) => b.replace(/^(\s*)- /gm, "$1* ");
+    const withSuperseded = applyOps(LBD, [{ op: "supersede_entry", targetId: "ABC-1", supersededBy: "retired" }], identity);
+    if (!withSuperseded.ok) throw new Error(withSuperseded.refusal.kind);
+    const { port, docs } = fakePort({ doc: linearSave(withSuperseded.body) }, { storeRewrite: linearSave });
+
+    const written = await writeDoc(
+      port,
+      "doc",
+      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      identity,
+      { knownEntryIds: ["ABC-1", "ABC-2"] },
+    );
+    expect(written).toMatchObject({ ok: true, status: "written", canonicalMatch: true });
+    expect(canonicalizeLinear(docs.doc)).toContain("- ABC-3 Third");
+
+    const withEmpty = await writeDoc(
+      port,
+      "doc",
+      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-4 Fourth\n  - four" }],
+      identity,
+      { knownEntryIds: [] },
+    );
+    expect(withEmpty).toMatchObject({ ok: true, status: "written", canonicalMatch: true });
+  });
 });
 
 describe("splices", () => {

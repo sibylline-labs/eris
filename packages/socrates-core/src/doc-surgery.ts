@@ -4,9 +4,10 @@
  * Linear takes a document's content only as a whole markdown body, with no partial
  * patch and no compare-and-swap. So a write is: fetch, splice locally, re-fetch and
  * check the body is unchanged, write the full body, re-fetch and verify. Every
- * guard runs before the write: a frozen doc, a truncated fetch, a splice that would
- * drop an entry or a register row, and a bad title all refuse with a typed
- * `Refusal`, and nothing reaches the port's `write`.
+ * guard runs before the write: a frozen doc, a truncated fetch, a trailing base
+ * read missing known written entries, a splice that would drop an entry or a
+ * register row, and a bad title all refuse with a typed `Refusal`, and nothing
+ * reaches the port's `write`.
  *
  * Entry identity is injected (`EntryIdentity`): this module never decides how an
  * entry is named, only that every named entry of the live doc survives.
@@ -34,6 +35,7 @@ export type Refusal =
   | { kind: "anchor-not-found" }
   | { kind: "ambiguous-anchor"; count: number }
   | { kind: "doc-not-found"; docId: string }
+  | { kind: "stale-base"; missingIds: string[] }
   | { kind: "changed-before-write" }
   | { kind: "verify-failed"; missingIds: string[]; unexpectedIds: string[]; missingRowKeys: string[]; unexpectedRowKeys: string[] }
   | { kind: "existence-check-failed"; reason: string };
@@ -110,6 +112,15 @@ export type ApplyResult = { ok: true; body: string; applied: OpReceipt[]; skippe
 export type WriteResult =
   | { ok: true; status: "written" | "unchanged"; applied: OpReceipt[]; skipped: SkippedOp[]; bodySha256: string; canonicalMatch: boolean }
   | { ok: false; written: boolean; refusal: Refusal };
+
+export interface WriteDocOptions {
+  /**
+   * Entry IDs known to have been written to this doc before this call. When the
+   * fetched base body is missing any of them (a trailing read), `writeDoc` refuses
+   * with `stale-base` before splicing or writing.
+   */
+  readonly knownEntryIds?: readonly string[];
+}
 
 export type EnsureResult = { ok: true; status: "exists" | "created"; doc: FetchedDoc } | Refused;
 
@@ -590,15 +601,28 @@ async function sha256(text: string): Promise<string> {
 }
 
 /**
- * Fetch `docId`, apply `ops`, re-fetch and check nothing changed, write the full body,
- * then re-fetch and verify every entry ID and register-row key the write carried is
- * stored, and nothing else appeared. Byte equality is reported (`canonicalMatch`),
- * never required: Linear rewrites markdown on save.
+ * Fetch `docId`, check it is writable and carries every entry ID in `options.knownEntryIds`,
+ * apply `ops`, re-fetch and check nothing changed, write the full body, then re-fetch and
+ * verify every entry ID and register-row key the write carried is stored, and nothing else
+ * appeared. Byte equality is reported (`canonicalMatch`), never required: Linear rewrites
+ * markdown on save.
  */
-export async function writeDoc(port: LinearDocPort, docId: string, ops: readonly SurgeryOp[], identity: EntryIdentity): Promise<WriteResult> {
+export async function writeDoc(
+  port: LinearDocPort,
+  docId: string,
+  ops: readonly SurgeryOp[],
+  identity: EntryIdentity,
+  options?: WriteDocOptions,
+): Promise<WriteResult> {
   const notWritten = (refusal: Refusal): WriteResult => ({ ok: false, written: false, refusal });
   const base = await port.fetch(docId);
   if (!base) return notWritten({ kind: "doc-not-found", docId });
+  const baseStop = unwritable(base.body);
+  if (baseStop) return notWritten(baseStop);
+  if (options?.knownEntryIds && options.knownEntryIds.length > 0) {
+    const missingIds = minus([...new Set(options.knownEntryIds)], entryIds(base.body, identity));
+    if (missingIds.length > 0) return notWritten({ kind: "stale-base", missingIds });
+  }
   const spliced = applyOps(base.body, ops, identity);
   if (!spliced.ok) return notWritten(spliced.refusal);
   const { applied, skipped } = spliced;
