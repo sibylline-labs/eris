@@ -790,7 +790,7 @@ describe("entries under named sections", () => {
     const found = findEntry(parked, hash, named);
     if (!found.ok || found.entry === null) throw new Error("not found");
     expect(found.entry).toMatchObject({ active: false, section: "## Superseded" });
-    const copy = demotedEntryMd(fixture(found.entry.md), { from: "[Canon](<https://docs.example.com/canon>)" });
+    const copy = demotedEntryMd(found.entry.md, { from: "[Canon](<https://docs.example.com/canon>)" });
     expect(copy.split("\n")).toEqual([
       "* Deploys go through CI",
       "  * Every deploy runs from CI.",
@@ -798,7 +798,7 @@ describe("entries under named sections", () => {
       `  * hash: ${hash}`,
       "  * demoted-from: [Canon](<https://docs.example.com/canon>)",
     ]);
-    const renamed = demotedEntryMd(fixture("* `OLD-K1` Title\n  * Statement."), { from: `\`OLD-K1\``, handleId: "ACME-K4" });
+    const renamed = demotedEntryMd("* `OLD-K1` Title\n  * Statement.", { from: `\`OLD-K1\``, handleId: "ACME-K4" });
     expect(renamed.split("\n")).toEqual(["* `ACME-K4` Title", "  * Statement.", "  * superseded-by: -", "  * demoted-from: `OLD-K1`"]);
     const team = "## Data\n\n(no entries yet)\n\n## Superseded\n\n(none)\n";
     expect(sectionOf(apply(team, { op: "append_entry", section: "## Data", entryMd: copy }).body, "## Data").trim()).toBe(copy);

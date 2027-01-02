@@ -239,11 +239,11 @@ export declare function findEntry(body: string, id: string, identity: EntryIdent
     entry: HeldEntry | null;
 } | Refused;
 /**
- * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * The copy of entry block `md` (one read from a doc, already rendered by code there) another doc takes: every field kept, in force again (`superseded-by: -`), and a
  * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
  * of any it had; without one it keeps its own. `from` is one line.
  */
-export declare function demotedEntryMd(md: RenderedEntry, { from, handleId }: {
+export declare function demotedEntryMd(md: string, { from, handleId }: {
     readonly from: string;
     readonly handleId?: string;
 }): RenderedEntry;

@@ -442,11 +442,11 @@ function withSupersededBy(entryLines: readonly string[], by: string): string[] {
 }
 
 /**
- * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * The copy of entry block `md` (one read from a doc, already rendered by code there) another doc takes: every field kept, in force again (`superseded-by: -`), and a
  * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
  * of any it had; without one it keeps its own. `from` is one line.
  */
-export function demotedEntryMd(md: RenderedEntry, { from, handleId }: { readonly from: string; readonly handleId?: string }): RenderedEntry {
+export function demotedEntryMd(md: string, { from, handleId }: { readonly from: string; readonly handleId?: string }): RenderedEntry {
   const lines = withSupersededBy(md.replace(/\n+$/, "").split("\n"), "-").map((line) => {
     if (handleId === undefined || !TOP_BULLET_RE.test(line)) return line;
     return `${line.slice(0, 2)}\`${handleId}\` ${line.slice(2).trimStart().replace(HANDLE_PREFIX_RE, "")}`;
