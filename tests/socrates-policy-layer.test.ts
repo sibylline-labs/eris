@@ -171,7 +171,7 @@ describe("eris socrates classify under the repo layer and the cached org policy"
 describe("eris socrates submit --unfit under a cache for another rubric", () => {
   // admits: --unfit stamps a newer rubric's cached policy hash onto this rubric, persisting a mismatched pair server-side; observed at the unfit stamp in the body sent.
   it("stamps this rubric's default hash when the cached policy is for another rubric", async () => {
-    writeCache(policyResult(H2, ORG_POLICY, "rubric@v5"));
+    writeCache(policyResult(H2, ORG_POLICY, "rubric@v6"));
     receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", unfit: { state: "needs_input" } };
     const r = await drive(["submit", ...CANDIDATE, "--unfit", "--hypothesis", "A retry-budget invariant."]);
     expect(r.rc).toBe(0);
@@ -218,15 +218,15 @@ describe("eris socrates submit --answer", () => {
 
   // admits: a cache holding a newer rubric's policy has its hash stamped onto this rubric, so the server reclassifies and a refetch follows every submit; observed at the stamped hash and at the requests sent.
   it("stamps this rubric's default hash and skips the refresh when the cache is for another rubric", async () => {
-    writeCache(policyResult(H2, ORG_POLICY, "rubric@v5"));
+    writeCache(policyResult(H2, ORG_POLICY, "rubric@v6"));
     receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V4_HASH } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()]);
     expect(r.rc).toBe(0);
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /v1/socrates/submit"]);
     expect((calls[0]!.body as { classification: { rubric_version: string; policy_hash: string } }).classification).toMatchObject({ rubric_version: "rubric@v4", policy_hash: DEFAULT_V4_HASH });
-    expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v5", policy_hash: H2 });
+    expect(JSON.parse(readFileSync(cacheFile(), "utf8"))).toMatchObject({ rubric_version: "rubric@v6", policy_hash: H2 });
     expect(r.stderr).toContain(`reclassified under ${H1.slice(0, 12)} (was ${DEFAULT_V4_HASH.slice(0, 12)}): pass`);
-    expect(r.stderr).toContain("the cached policy is for rubric@v5, which this build does not know, and was left as is");
+    expect(r.stderr).toContain("the cached policy is for rubric@v6, which this build does not know, and was left as is");
     expect(r.stderr).not.toContain("is refreshed");
   });
 
@@ -246,7 +246,7 @@ describe("eris socrates submit --answer", () => {
   // admits: the reclassified path re-reads the cache from disk, so a fetched policy for a rubric this build does not know (the cache write failed) is refetched after the submit; observed at the requests with ~/.eris unwritable.
   it("reads the cache the stamp used, not the disk again, when deciding to refresh", async () => {
     chmodSync(join(home, ".eris"), 0o500);
-    serverPolicy = policyResult(H2, ORG_POLICY, "rubric@v5");
+    serverPolicy = policyResult(H2, ORG_POLICY, "rubric@v6");
     receipt = { candidate_id: "cand_1", deduped: false, contract_version: "1.0.0", classification: { verdict: "pass", rubric_version: "rubric@v4", policy_hash: H1, reclassified: true, stamped_policy_hash: DEFAULT_V4_HASH } };
     const r = await drive(["submit", ...CANDIDATE, ...answers()]);
     expect(r.rc).toBe(0);
