@@ -349,10 +349,11 @@ const ROWS = {
       rf("--screenshot", "A screenshot uploaded as evidence, repeated for each"),
       rf("--video", "A video uploaded as evidence, repeated for each"),
       v("--actor", "Who is recording the receipt; resolved from the session by default", "who"),
+      b("--no-comment", "Store the receipt without posting a Linear receipt comment"),
     ],
     pos: ["gate?"],
     usage:
-      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>]",
+      "<gate> --issue <KEY> [--verdict PASS|AMENDED|BLOCKING] (--artifact <path> | --review-report <file>...) [--rubric <name@version>]... [--doctrine <path>] [--impact U0|U1|U2|U3] [--base <ref>] [--authorized <grant>] [--mandate <handle>] [--why <reason>] [--evidence <text>]... [--log|--test-run|--e2e|--screenshot|--video <file>]... [--actor <who>] [--no-comment]",
   },
   "gate skip": {
     summary: "Append a SKIPPED gate receipt that names its reason and the grant (human, doctrine, repo, or signed mandate) behind it",

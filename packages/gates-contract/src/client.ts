@@ -1004,6 +1004,7 @@ const RecordReply = Schema.Struct({
   created_at: Schema.String,
   // Validated against `SHA256_HEX` in `appendReceipt` after secret-echo detection so a reflected secret is never quoted on decode.
   record_sha256: Schema.optionalKey(Schema.String),
+  comment_posted: Schema.optionalKey(Schema.Boolean),
   contract_version: Schema.Literal(GATES_RECEIPTS_CONTRACT_VERSION),
 });
 
@@ -1176,7 +1177,7 @@ const proseRetired = (): ContractFailure =>
     "Skip with a mandate that covers this gate and issue: --mandate <handle> or ERIS_MANDATE.",
   );
 
-/** What `appendReceipt` sends: the caller's comment id (the gateway dedupes a retried write on it), the receipt, its prose, and an optional redacted mandate handle. */
+/** What `appendReceipt` sends: the caller's comment id (the gateway dedupes a retried write on it), the receipt, its prose, an optional redacted mandate handle, and whether to skip posting a Linear comment. */
 export interface ReceiptAppend {
   readonly commentId: string;
   readonly issue: string;
@@ -1184,6 +1185,8 @@ export interface ReceiptAppend {
   readonly prose: string;
   /** A validated `mnd_` handle for the store to spend one use of and stamp the record `gate-receipt@v3` with; unwrapped only here into the JSON request body. */
   readonly mandateHandle?: Redacted.Redacted<MandateHandle> | undefined;
+  /** When true, request that the store record the receipt without posting a Linear comment (omitted from the wire body when false or undefined). */
+  readonly noComment?: boolean | undefined;
 }
 
 export interface AppendedReceipt {
@@ -1191,6 +1194,8 @@ export interface AppendedReceipt {
   readonly createdAt: string;
   /** The sha256 the store keyed the record under, when the reply names it. */
   readonly recordSha256?: string;
+  /** Whether the store posted a Linear receipt comment, when the reply reports it (`false` when stored with `no_comment: true`). */
+  readonly commentPosted?: boolean;
 }
 
 /** Store one receipt and publish its comment (`POST /v1/gates/receipts`). One attempt: a retry is the caller's, with the same comment id. */
@@ -1206,6 +1211,7 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
     receipt: append.receipt,
     prose: append.prose,
     ...(submittedHandle !== undefined ? { mandate_handle: submittedHandle } : {}),
+    ...(append.noComment === true ? { no_comment: true } : {}),
   });
   const a = await exchange(ep, {
     method: "POST",
@@ -1238,7 +1244,12 @@ export async function appendReceipt(ep: GatesEndpoint, append: ReceiptAppend): P
   if (d.value.record_sha256 !== undefined && !SHA256_HEX.test(d.value.record_sha256)) {
     return fail(mismatch(`${a.value.url} answered ${what} with a record_sha256 that is not 64 lowercase hex`));
   }
-  return succeed({ id: d.value.comment_id, createdAt: d.value.created_at, ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}) });
+  return succeed({
+    id: d.value.comment_id,
+    createdAt: d.value.created_at,
+    ...(d.value.record_sha256 !== undefined ? { recordSha256: d.value.record_sha256 } : {}),
+    ...(d.value.comment_posted !== undefined ? { commentPosted: d.value.comment_posted } : {}),
+  });
 }
 
 export interface AssetUpload {
