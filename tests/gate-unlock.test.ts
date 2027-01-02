@@ -2590,5 +2590,16 @@ describe("gate check --unlock", () => {
     expect(
       announcedHeads([mkAnnouncement(`note\r\nissue: ${ISSUE} head: ${sha1}\rissue: ABC-2 head: ${sha2}\r\n`)], LEDGER, "merge", ISSUE, since),
     ).toEqual([]);
+
+    // Non-`issue:`-prefixed bare-CR concealment fails closed: under split('\n') or split(/\r\n|\n/),
+    // `note\rissue: ABC-2 ...` is filtered out without tripping FULL_SHA, leaking [[sha1]].
+    expect(
+      announcedHeads([mkAnnouncement(`note\rissue: ABC-2 head: ${sha2}\nissue: ${ISSUE} head: ${sha1}`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
+
+    // CRLF variant: fails closed under split(/\r\n|\r|\n/) (returns []) while split(/\r\n|\n/) leaks [[sha1]].
+    expect(
+      announcedHeads([mkAnnouncement(`note\rissue: ABC-2 head: ${sha2}\r\nissue: ${ISSUE} head: ${sha1}\r\n`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
   });
 });

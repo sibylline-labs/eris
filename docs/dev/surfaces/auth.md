@@ -8,7 +8,7 @@ audit evidence to a commit head, and enforces monotone governance bars across
 `surface-lock.ts`, `monotone.ts`, `remediate.ts`, `remediate-run.ts`, `surfaces.ts`,
 `registry.ts`) and `packages/gates-contract/src/` (`review-report.ts`,
 `remediate.ts`, `signoff.ts`, `grants.ts`, `active.ts`, `surfaces-eval.ts`,
-`surfaces.ts`, `monotone.ts`, `routing.ts`, `ratchet.ts`, `receipt.ts`). Class IDs use the
+`surfaces.ts`, `monotone.ts`, `routing.ts`, `ratchet.ts`). Class IDs use the
 prefix `AU`.
 
 Add a class only by appending a new section at the end (`docs/GATE.md#monotone`).
