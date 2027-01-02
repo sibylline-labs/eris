@@ -63,8 +63,8 @@ const conflict = {
 
 describe("rendering is byte-deterministic", () => {
   test("each kind renders identically twice from the same input", () => {
-    expect(renderDecision(decision)).toBe(renderDecision(structuredClone(decision)));
-    expect(renderPractice(practice)).toBe(renderPractice(structuredClone(practice)));
+    expect<string>(renderDecision(decision)).toBe(renderDecision(structuredClone(decision)));
+    expect<string>(renderPractice(practice)).toBe(renderPractice(structuredClone(practice)));
     expect(renderPrdEntry(prd)).toEqual(renderPrdEntry(structuredClone(prd)));
     expect(renderConflictEntry(conflict)).toEqual(renderConflictEntry(structuredClone(conflict)));
   });
@@ -72,7 +72,7 @@ describe("rendering is byte-deterministic", () => {
 
 describe("doc-entry shape", () => {
   test("a decision with a readable ID: the ID in the title line, fields in fixed order", () => {
-    expect(renderDecision(decision)).toBe(
+    expect<string>(renderDecision(decision)).toBe(
       [
         "- `ACME-K2` The server performs every Linear write",
         "  - Clients hold only an API token and never write Linear directly.",
@@ -86,7 +86,7 @@ describe("doc-entry shape", () => {
 
   test("a decision with a content hash: a bare title line and the hash as the last field", () => {
     const rendered = renderDecision({ ...decision, handle: { hash: HASH }, supersededBy: NEXT_HASH });
-    expect(rendered).toBe(
+    expect<string>(rendered).toBe(
       [
         "- The server performs every Linear write",
         "  - Clients hold only an API token and never write Linear directly.",
@@ -106,15 +106,15 @@ describe("doc-entry shape", () => {
     const base = renderDecision(decision).split("\n");
     const at = base.findIndex((l) => l.startsWith("  - source:")) + 1;
     const withLine = (line: string) => [...base.slice(0, at), line, ...base.slice(at)].join("\n");
-    expect(renderDecision({ ...decision, reviewed: { issue, approvedBy: " Priya Shah " } })).toBe(
+    expect<string>(renderDecision({ ...decision, reviewed: { issue, approvedBy: " Priya Shah " } })).toBe(
       withLine("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42) · approved by Priya Shah"),
     );
-    expect(renderDecision({ ...decision, reviewed: { issue } })).toBe(withLine("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42)"));
-    expect(renderDecision({ ...decision, reviewed: undefined })).toBe(base.join("\n"));
+    expect<string>(renderDecision({ ...decision, reviewed: { issue } })).toBe(withLine("  - reviewed: [ABC-42](https://docs.example.com/acme/issue/ABC-42)"));
+    expect<string>(renderDecision({ ...decision, reviewed: undefined })).toBe(base.join("\n"));
   });
 
   test("a practice carries no scope, and a date without a cycle has no cycle label", () => {
-    expect(renderPractice(practice)).toBe(
+    expect<string>(renderPractice(practice)).toBe(
       [
         "- `ACME-P3` Run the suite once at the end",
         "  - Gates run once before the PR, not after every edit.",
@@ -218,7 +218,7 @@ describe("formatEntryDate", () => {
 
 test("a backticked dotted name in a title renders", () => {
   /** When the autolink rule ignores code spans differently in render and parseTitle, a safe title is refused. */
-  expect(renderDecision({ ...decision, title: "Adopt `payload.source` as the key" }).split("\n")[0]).toBe("- `ACME-K2` Adopt `payload.source` as the key");
+  expect<string>(renderDecision({ ...decision, title: "Adopt `payload.source` as the key" }).split("\n")[0]).toBe("- `ACME-K2` Adopt `payload.source` as the key");
 });
 
 // admits: algorithmic: a source URL with ( ) < > passes the contract's Url but ends the Markdown link destination early or throws bad-link at resolve time; the rendered string is runtime data no type or lint rule sees.

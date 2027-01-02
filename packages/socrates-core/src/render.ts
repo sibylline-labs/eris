@@ -125,15 +125,22 @@ const ANSWER_HERE = "Answer on this issue. A comment here is authoritative, and 
 // doc entries
 // ---------------------------------------------------------------------------
 
-export function renderDecision(entry: DecisionEntry): string {
+declare const rendered: unique symbol;
+/**
+ * An entry block rendered by code (`renderDecision` / `renderPractice`), or derived from one by `foldedEntryMd` /
+ * `demotedEntryMd`. `append_entry` and `supersede_entry` take only this, so a hand-built body does not type-check.
+ */
+export type RenderedEntry = string & { readonly [rendered]: true };
+
+export function renderDecision(entry: DecisionEntry): RenderedEntry {
   return renderDocEntry(entry, [`scope: ${singleLine("scope", entry.scope)}`], entry.reviewed);
 }
 
-export function renderPractice(entry: PracticeEntry): string {
+export function renderPractice(entry: PracticeEntry): RenderedEntry {
   return renderDocEntry(entry, []);
 }
 
-function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[], reviewed?: DecisionEntry["reviewed"]): string {
+function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[], reviewed?: DecisionEntry["reviewed"]): RenderedEntry {
   const title = checkTitle(entry.title);
   const handle = checkHandle(entry.handle);
   const titleLine = entryTitleLine("id" in handle ? handle.id : null, title);
@@ -146,7 +153,7 @@ function renderDocEntry(entry: PracticeEntry, kindFields: readonly string[], rev
     `superseded-by: ${entry.supersededBy === undefined ? "-" : singleLine("supersededBy", entry.supersededBy)}`,
     ...("hash" in handle ? [`hash: ${handle.hash}`] : []),
   ];
-  return [titleLine, ...fields.map((field) => `  - ${field}`)].join("\n");
+  return [titleLine, ...fields.map((field) => `  - ${field}`)].join("\n") as RenderedEntry;
 }
 
 function renderReviewed({ issue, approvedBy }: NonNullable<DecisionEntry["reviewed"]>): string {
