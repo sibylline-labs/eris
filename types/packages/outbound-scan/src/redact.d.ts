@@ -229,6 +229,21 @@
  * characters, or one of up to 7 with a digit (`session: hunter`,
  * `seed: 1234567`).
  *
+ * POST-WHITESPACE STOPWORDS: prose naming an omitted or empty assignment
+ * (`omitted DST_SEED= from the repro command`, `left API_KEY= without a value`)
+ * puts whitespace after `=` or `:` before the next English word. When the
+ * operator ends in whitespace (`\s$`) and the unquoted value is an exact
+ * lowercase English preposition or function stopword of 4+ letters
+ * (`POST_WHITESPACE_STOPWORDS`), `assignment` declines it and rescans from the
+ * value's start so any assignment after it still redacts. Direct attachments
+ * (`DST_SEED=from`, `KEY=secretvalue`), quoted values (`DST_SEED= "from"`),
+ * mixed/upper case (`DST_SEED= From`, `DST_SEED= FROM`), compounds or
+ * punctuation (`DST_SEED= from1`, `DST_SEED= from_key`, `` `DST_SEED= from` ``),
+ * and non-stopwords (`DST_SEED= secretvalue`, `token: brief`,
+ * `- SECRET_SCANNING: enabled`) all stay redacted. Documented gap accepted: an
+ * unquoted, whitespace-separated secret whose entire value is one exact
+ * lowercase English stopword from that closed list.
+ *
  * AUTHOR NAMES: `author`, `authored-by` and `authority`, alone or after `co-`, name
  * a person or an issuer, so `AUTH` does not govern them (`isAuthor`). The
  * exemption is the whole identifier: `MINT_AUTHORITY` holds a signing key, and

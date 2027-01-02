@@ -544,7 +544,11 @@ Markdown code span opened before the name stays, so `` `API_KEY=…` `` still
 renders as code; a backtick inside a value is redacted with it. A value that is
 only `<placeholder>` parts, each of letters and hyphens and joined by `:`, such as
 `session:<member>:<grant>`, stays too; with any other text beside it, the whole
-value is redacted.
+value is redacted. Likewise, an unquoted lowercase English preposition or
+function stopword after whitespace following `=` or `:` (as in
+`omitted DST_SEED= from the repro command`) is left as prose; a value directly
+attached (`DST_SEED=from`), quoted (`DST_SEED= "from"`), mixed- or upper-case,
+or any non-stopword is still redacted.
 
 <a id="eris-credentials"></a>
 **eris's own credentials** are matched by their whole shape, so naming a format (`` `sib_` tokens ``)

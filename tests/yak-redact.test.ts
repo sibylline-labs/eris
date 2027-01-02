@@ -854,6 +854,12 @@ describe("redact() — negative corpus, prose must survive untouched", () => {
       "a seed label followed by an English word",
       "the fixture seed: deterministic, so replays match",
     ],
+    // --- prose naming an empty/omitted env-var assignment followed by
+    // whitespace and a lowercase English preposition or stopword.
+    [
+      "an omitted env var before a lowercase preposition: DST_SEED= from",
+      "omitted DST_SEED= from the repro command",
+    ],
   ];
 
   for (const [label, text] of proseCases) {
@@ -1045,6 +1051,111 @@ describe("redact() — documentation placeholders", () => {
   });
 });
 
+describe("redact() — lowercase English stopwords after assignment whitespace", () => {
+  const V = "«redacted:assignment»";
+
+  // admits: algorithmic: goes red when a governed name followed by `=` or `:` and whitespace
+  // captures the next English preposition or stopword as its value; observed at redact().text and .total.
+  it("keeps a lowercase English preposition or stopword after whitespace following = or :", () => {
+    const longName = `${"N".repeat(70)}_SEED`;
+    const cases: string[] = [
+      "omitted DST_SEED= from the repro command",
+      "dropped API_KEY= when building the container",
+      "left SECRET_KEY= without a default value",
+      "passed GITHUB_TOKEN= into the child env",
+      "cleared AUTH_TOKEN= before restarting",
+      "stripped PASSWORD= after the flag",
+      "ran with CLIENT_SECRET = because it was unset",
+      "DST_SEED=\nfrom the repro command",
+      "API_KEY: from the staging environment",
+      "SECRET_KEY: with no fallback configured",
+      "TOKEN: that reproduces the failure",
+      "omitted DST_SEED= from, then retried",
+      `omitted ${longName}= from the repro command`,
+    ];
+    for (const text of cases) {
+      expect(redact(text), text).toMatchObject({ text, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when declining a post-whitespace stopword swallows a real
+  // assignment after it, or when the long-text or marker-led assignment scan fails to apply the same rule;
+  // observed at redact().text and .counts.
+  it("still redacts a real assignment after a declined stopword, in long text, and beside a marker-led value", () => {
+    const cases: Array<[string, string, number]> = [
+      ["omitted DST_SEED= from TOKEN=secretvalue", `omitted DST_SEED= from TOKEN=${V}`, 1],
+      ["DST_SEED= from, API_KEY=secretvalue", `DST_SEED= from, API_KEY=${V}`, 1],
+      ["DST_SEED= from\nPASSWORD=hunter2", `DST_SEED= from\nPASSWORD=${V}`, 1],
+      [`SECRET=«redacted:sk-key»${TAIL} omitted DST_SEED= from the repro command`, `SECRET=${V} omitted DST_SEED= from the repro command`, 1],
+      [`${"x ".repeat(10_500)}omitted DST_SEED= from the repro command`, `${"x ".repeat(10_500)}omitted DST_SEED= from the repro command`, 0],
+    ];
+    for (const [input, expected, assignmentCount] of cases) {
+      const once = redact(input);
+      expect(once.text, input.slice(0, 80)).toBe(expected);
+      expect(once.counts.assignment, input.slice(0, 80)).toBe(assignmentCount);
+      expect(redact(once.text), input.slice(0, 80)).toMatchObject({ text: expected, total: 0 });
+    }
+  });
+
+  // admits: algorithmic: goes red when the stopword exemption widens to direct assignments without
+  // whitespace, quoted values, mixed/upper case, compound tokens, real secrets, recovery phrases, or
+  // Authorization headers — a recall regression; observed at redact().text and .counts.
+  it("negative controls: still redacts direct assignments, quoted/cased/compound stopwords, real secrets, recovery phrases, and auth headers", () => {
+    const cases: Array<[string, string, RedactionClass]> = [
+      // Direct attachment (no whitespace after operator)
+      ["DST_SEED=from", `DST_SEED=${V}`, "assignment"],
+      ["API_KEY=with", `API_KEY=${V}`, "assignment"],
+      ["SECRET_KEY=that", `SECRET_KEY=${V}`, "assignment"],
+      ["DST_SEED =from", `DST_SEED =${V}`, "assignment"],
+      ["DST_SEED:from", `DST_SEED:${V}`, "assignment"],
+      ["KEY_SECRET=secretvalue", `KEY_SECRET=${V}`, "assignment"],
+      ["API_KEY=secretvalue", `API_KEY=${V}`, "assignment"],
+      ["DST_SEED=secretvalue", `DST_SEED=${V}`, "assignment"],
+      // Non-stopword values after whitespace
+      ["DST_SEED= secretvalue", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED = secretvalue", `DST_SEED = ${V}`, "assignment"],
+      ["API_KEY: secretvalue", `API_KEY: ${V}`, "assignment"],
+      ["PASSWORD: hunter2", `PASSWORD: ${V}`, "assignment"],
+      ["token: brief", `token: ${V}`, "assignment"],
+      ["- SECRET_SCANNING: enabled", `- SECRET_SCANNING: ${V}`, "assignment"],
+      ["DST_SEED= 4815162342", `DST_SEED= ${V}`, "assignment"],
+      // Quoted stopwords after whitespace
+      ['DST_SEED= "from"', `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= 'from'", `DST_SEED= ${V}`, "assignment"],
+      ['API_KEY: "with"', `API_KEY: ${V}`, "assignment"],
+      ['{"api_key": "from"}', `{"api_key": ${V}}`, "assignment"],
+      // Uppercase or mixed-case stopwords after whitespace
+      ["DST_SEED= From", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= FROM", `DST_SEED= ${V}`, "assignment"],
+      ["API_KEY: With", `API_KEY: ${V}`, "assignment"],
+      ["TOKEN= THAT", `TOKEN= ${V}`, "assignment"],
+      // Stopword prefix with digits, symbols, punctuation, markers, or code-span backtick
+      ["DST_SEED= from123", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from_secret", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from-token", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from.key", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from=secret", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from!", `DST_SEED= ${V}`, "assignment"],
+      ["DST_SEED= from«redacted:sk-key»", `DST_SEED= ${V}`, "assignment"],
+      ["`DST_SEED= from`", `\`DST_SEED= ${V}\``, "assignment"],
+      // 12-word recovery phrase starting with a stopword
+      [
+        "SEED= from river candle orbit tunnel velvet garden pencil walnut harbor copper lantern",
+        `SEED= ${V}`,
+        "assignment",
+      ],
+      // Authorization header whose credential is a stopword
+      ["Authorization: Bearer from", "«redacted:auth-header»", "auth-header"],
+    ];
+    for (const [input, expected, cls] of cases) {
+      const once = redact(input);
+      expect(once.text, input).toBe(expected);
+      expect(once.counts[cls], input).toBe(1);
+      expect(redact(once.text), input).toMatchObject({ text: expected, total: 0 });
+    }
+  });
+});
+
 // --- 2b. documented trade-off: ambiguous NAME: value shapes ---------------------
 //
 // `seed: 4815162342 (deterministic replay)` and `- SECRET_SCANNING: enabled`
@@ -1223,9 +1334,9 @@ describe("redact() — idempotence", () => {
     // a quoted value with a tail. Seeded, so a failure reproduces; the failing
     // input is in the assertion message.
     const pieces = [
-      "token", "password", "session", "auth", "SECRET_KEY", "x-api-key", `"api_key"`, `"private_key"`, "authorized",
-      "=", ":", ": ", "=\"", "\"", "'", " ", ",", "}", "]", ";", "&", "?", "/", "@", "\n",
-      "c", "7", "abc", "hunter2", "abcdefgh1234", "«redacted:sk-key»", "«redacted:assignment»",
+      "token", "password", "session", "auth", "SECRET_KEY", "DST_SEED", "x-api-key", `"api_key"`, `"private_key"`, "authorized",
+      "=", "= ", ":", ": ", "=\"", "\"", "'", " ", ",", "}", "]", ";", "&", "?", "/", "@", "\n",
+      "c", "7", "abc", "from", "with", "hunter2", "abcdefgh1234", "«redacted:sk-key»", "«redacted:assignment»",
       AWS_KEY_ID, GH_TOKEN, SLACK_TOKEN, GOOGLE_KEY, ANTHROPIC_KEY, OVERLONG_SK, SIB_TOKEN, JWT,
       "Authorization: Bearer ", "Authorization: Basic ", "postgres://u:", "@db", `${"a".repeat(31)}://u:p@db`, OBJECT_SCHEME,
       "aws_secret_access_key=", AWS_SECRET,
@@ -1513,7 +1624,7 @@ describe("redact() — a recovery phrase", () => {
 
   it("when 200KB repeats a name or a phrase, it completes in linear time", () => {
     /** When the scan rereads a run from each name, or an author's value from each author name, these inputs take seconds; observed at the elapsed time. */
-    for (const unit of ["seed", "seed:", "seed : ", `seed: ${PHRASE} `, "author:", `co-author: ${"x".repeat(20)} `]) {
+    for (const unit of ["seed", "seed:", "seed : ", `seed: ${PHRASE} `, "author:", `co-author: ${"x".repeat(20)} `, "DST_SEED= from "]) {
       const start = performance.now();
       redact(unit.repeat(Math.ceil(200_000 / unit.length)));
       expect(performance.now() - start, unit).toBeLessThan(1000);
