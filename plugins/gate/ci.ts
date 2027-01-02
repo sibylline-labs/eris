@@ -37,6 +37,9 @@ import {
 import { block, precondition, stop } from "./failure";
 import { effectiveClass } from "./floor";
 import { evidenceLines } from "./shape";
+import { SCOPE_GATE } from "./slice";
+
+export { SCOPE_GATE };
 
 const Sha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i, { expected: "a full 40-hex commit sha" }));
 
@@ -146,9 +149,289 @@ export function postureFromBundle(bundle: GatesOrgBundle): DoctrineRead {
   return readDoctrine(renderBundle(bundle)["doctrine.md"] ?? "");
 }
 
-const SCOPE_GATE = "understand-scope";
+/** The `understand-scope` escalation trigger that marks a change as a one-way door. */
+export const ONE_WAY_DOOR_TRIGGER = "one-way-door" as const;
+
 const PROFILE_LINE = /^[*_]{0,3}profile[*_]{0,3}:\s*(.+)$/i;
+const KEY_VALUE_LINE = /^[*_]{0,3}([a-z][a-z0-9_-]*)[*_]{0,3}[ \t]*:[ \t]*[*_]{0,3}(.+)$/i;
+const INLINE_TRIGGER_KEY = /(^|[^a-z0-9_-])[*_]{0,3}triggers?[*_]{0,3}[ \t]*:[ \t]*[*_]{0,3}/gi;
+const FIELD_SEPARATOR_BEFORE = /(?:[,;|—–(]|\s+--?)[ \t*_]*$/;
+const LINE_SPLIT = /\r\n|[\r\n\u2028\u2029]/;
 const KEBAB_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const NEGATION_LEAD_WORDS = new Set(["no", "not"]);
+const METADATA_KEYS = new Set([
+  "note",
+  "notes",
+  "reason",
+  "rationale",
+  "why",
+  "comment",
+  "comments",
+  "context",
+  "surface",
+  "surfaces",
+  "profile",
+  "scope",
+  "impact",
+  "user_impact",
+  "user-impact",
+  "door",
+  "pr",
+  "issue",
+  "commit",
+  "head",
+  "branch",
+  "recorded-at",
+  "actor",
+  "verdict",
+]);
+const METADATA_CLAUSE = /^[*_]{0,3}([a-z][a-z0-9_-]*)[*_]{0,3}[ \t]*:[*_]{0,3}[ \t]+/i;
+const TRIGGER_CONNECTORS = new Set(["and"]);
+const SEMI_DELIMS = new Set([";"]);
+const LIST_DELIMS = new Set([",", "+", "&", "|", "/"]);
+
+/** Strip Markdown blockquote/list prefixes, backticks, and symmetric outer quotes or parens from one trigger-candidate line. */
+function normalizeTriggerLine(line: string): string {
+  let cur = line.replace(/`/g, "").trim();
+  for (;;) {
+    const next = cur
+      .replace(/^>\s*/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d+[.)]\s+/, "")
+      .trim();
+    if (next === cur) break;
+    cur = next;
+  }
+  for (;;) {
+    if ((cur.startsWith('"') && cur.endsWith('"')) || (cur.startsWith("'") && cur.endsWith("'"))) {
+      cur = cur.slice(1, -1).trim();
+      continue;
+    }
+    const unwrapped = unwrapOuterParens(cur);
+    if (unwrapped !== cur) {
+      cur = unwrapped;
+      continue;
+    }
+    break;
+  }
+  return cur;
+}
+
+/** Replace unmatched `(` and `)` characters with spaces in O(n) so an unclosed outer `(` cannot hide later list items or balanced inner pairs. */
+function cleanUnbalancedParens(s: string): string {
+  const drop = new Uint8Array(s.length);
+  const stack: number[] = [];
+  let hasUnmatched = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") {
+      stack.push(i);
+    } else if (ch === ")") {
+      if (stack.length > 0) stack.pop();
+      else {
+        drop[i] = 1;
+        hasUnmatched = true;
+      }
+    }
+  }
+  if (stack.length === 0 && !hasUnmatched) return s;
+  for (const idx of stack) drop[idx] = 1;
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    out += drop[i] === 1 ? " " : s[i]!;
+  }
+  return out;
+}
+
+/** Return the prefix of `s` before the first top-level dash separator (`—`, `–`, or whitespace-framed `-`/`--`). */
+function beforeTopLevelDash(s: string): string {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (depth === 0) {
+      if (ch === "—" || ch === "–") return s.slice(0, i);
+      if (ch === "-" && i > 0 && /\s/.test(s[i - 1]!)) {
+        const dashEnd = s[i + 1] === "-" ? i + 2 : i + 1;
+        if (dashEnd < s.length && /\s/.test(s[dashEnd]!)) return s.slice(0, i);
+      }
+    }
+  }
+  return s;
+}
+
+/** Unwrap matching outer `(...)` in O(n) when the whole string is enclosed in balanced outer pairs. */
+function unwrapOuterParens(s: string): string {
+  const cur = s.trim();
+  if (!cur.startsWith("(") || !cur.endsWith(")")) return cur;
+  const stack: number[] = [];
+  const pair = new Map<number, number>();
+  for (let i = 0; i < cur.length; i++) {
+    if (cur[i] === "(") stack.push(i);
+    else if (cur[i] === ")" && stack.length > 0) pair.set(stack.pop()!, i);
+  }
+  let lo = 0;
+  let hi = cur.length - 1;
+  while (lo < hi && cur[lo] === "(" && pair.get(lo) === hi) {
+    lo++;
+    hi--;
+    while (lo <= hi && /\s/.test(cur[lo]!)) lo++;
+    while (hi >= lo && /\s/.test(cur[hi]!)) hi--;
+  }
+  return lo === 0 && hi === cur.length - 1 ? cur : cur.slice(lo, hi + 1);
+}
+
+/** Split `s` on single-character delimiters in `delims` only outside balanced `(...)`. */
+function splitTopLevel(s: string, delims: ReadonlySet<string>): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (depth === 0 && delims.has(ch)) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts;
+}
+
+/** Strip parenthetical `(...)` spans and any unmatched `)` in a single O(n) pass. */
+function stripParentheticals(s: string): string {
+  let depth = 0;
+  let out = "";
+  for (const ch of s) {
+    if (ch === "(") {
+      if (depth === 0) out += " ";
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/** Clean whitespace-separated words in one colon-free trigger segment. */
+function segmentWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/^[*_["'(]+/, "").replace(/[*_\])"']+$/, "").toLowerCase())
+    .filter((w) => w !== "");
+}
+
+/** Parse kebab-case trigger tokens from the payload after `trigger:` / `triggers:`. */
+function parseTriggerValue(raw: string): string[] {
+  const balanced = cleanUnbalancedParens(raw).trim();
+  const unwrapped = unwrapOuterParens(balanced.replace(/^[\s*_["']+|[\s*_\]["']+$/g, ""));
+  if (unwrapped === "") return [];
+  const out: string[] = [];
+  let sawAny = false;
+  const semiClauses = splitTopLevel(unwrapped, SEMI_DELIMS);
+  for (let ci = 0; ci < semiClauses.length; ci++) {
+    const clause = semiClauses[ci]!.trim();
+    if (clause === "") continue;
+    // Skip subsequent `;`-separated clauses that open a known non-trigger metadata field (e.g. `; note: ...`, `; surfaces: auth`),
+    // while keeping colon-bearing triggers (e.g. `; U2:auth`, `; held: one-way-door`, `; cross-repo-seam: eris`).
+    if (ci > 0) {
+      const meta = METADATA_CLAUSE.exec(clause);
+      if (meta !== null && METADATA_KEYS.has(meta[1]!.toLowerCase())) continue;
+    }
+    for (const rawPart of splitTopLevel(clause, LIST_DELIMS)) {
+      const beforeDash = beforeTopLevelDash(rawPart).trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+      const partUnwrapped = unwrapOuterParens(beforeDash);
+      const subParts = partUnwrapped !== beforeDash ? splitTopLevel(partUnwrapped, LIST_DELIMS) : [partUnwrapped];
+      for (const subPart of subParts) {
+        const withoutParens = stripParentheticals(subPart);
+        const head = (withoutParens.split(/\.(?:\s|$)/)[0] ?? "").trim().replace(/^[\s*_["']+|[\s*_\]["']+$/g, "");
+        if (head === "") continue;
+        const colonIdx = head.indexOf(":");
+        const pieces = colonIdx === -1 ? [head] : [head.slice(0, colonIdx), head.slice(colonIdx + 1)];
+        for (let pi = 0; pi < pieces.length; pi++) {
+          const words = segmentWords(pieces[pi]!);
+          if (words.length === 0) continue;
+          if (pi === 0 && words[0] === "none") {
+            if (!sawAny) return [];
+            continue;
+          }
+          if (NEGATION_LEAD_WORDS.has(words[0]!)) {
+            sawAny = true;
+            continue;
+          }
+          sawAny = true;
+          for (const w of words) {
+            if (TRIGGER_CONNECTORS.has(w)) continue;
+            if (KEBAB_NAME.test(w)) out.push(w);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Collect every inline `trigger:` / `triggers:` match in `rest`, optionally requiring a preceding field separator. */
+function inlineTriggerMatches(rest: string, requireSeparator: boolean): Array<{ readonly start: number; readonly end: number }> {
+  const matches: Array<{ readonly start: number; readonly end: number }> = [];
+  INLINE_TRIGGER_KEY.lastIndex = 0;
+  for (;;) {
+    const m = INLINE_TRIGGER_KEY.exec(rest);
+    if (m === null) break;
+    const lead = m[1] ?? "";
+    const beforeTrigger = rest.slice(0, m.index + lead.length);
+    if (!requireSeparator || FIELD_SEPARATOR_BEFORE.test(beforeTrigger)) {
+      matches.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+  return matches;
+}
+
+/**
+ * Parse held `trigger:` / `triggers:` declarations from evidence lines, including Markdown
+ * blockquotes/bullets/numbered/quoted/parenthesized lines, multi-trigger lists, and inline
+ * `trigger:` annotations on structured `key: value` lines (scanning every occurrence on a line).
+ * Returns lowercased kebab-case trigger tokens; `trigger: none ...` / `trigger: no ...` yields none.
+ */
+export function parseTriggerLines(lines: ReadonlyArray<string>): string[] {
+  const triggers: string[] = [];
+  for (const rawLine of lines) {
+    for (const subLine of rawLine.split(LINE_SPLIT)) {
+      const norm = normalizeTriggerLine(subLine);
+      if (norm === "") continue;
+      const kv = KEY_VALUE_LINE.exec(norm);
+      if (kv === null) continue;
+      const key = kv[1]!.toLowerCase();
+      const rest = kv[2]!;
+      if (key === "trigger" || key === "triggers") {
+        const extra = inlineTriggerMatches(rest, true);
+        if (extra.length === 0) {
+          triggers.push(...parseTriggerValue(rest));
+        } else {
+          triggers.push(...parseTriggerValue(rest.slice(0, extra[0]!.start)));
+          for (let i = 0; i < extra.length; i++) {
+            const sliceEnd = i + 1 < extra.length ? extra[i + 1]!.start : rest.length;
+            triggers.push(...parseTriggerValue(rest.slice(extra[i]!.end, sliceEnd)));
+          }
+        }
+        continue;
+      }
+      const inline = inlineTriggerMatches(rest, key !== "profile");
+      for (let i = 0; i < inline.length; i++) {
+        const sliceEnd = i + 1 < inline.length ? inline[i + 1]!.start : rest.length;
+        triggers.push(...parseTriggerValue(rest.slice(inline[i]!.end, sliceEnd)));
+      }
+    }
+  }
+  return triggers;
+}
 
 /** Parse `profile: <name>` declarations from already-cleaned evidence lines (first kebab-case token, lowercased, stripping surrounding Markdown emphasis). */
 export function parseProfileLines(lines: ReadonlyArray<string>): string[] {
