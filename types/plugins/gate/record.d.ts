@@ -27,6 +27,7 @@
 import type * as Redacted from "effect/Redacted";
 import { type GateActor, type GateArtifact, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type ExtraSecretRules } from "../../packages/outbound-scan/src/index";
+import { recordedAtEvidence } from "./artifact";
 import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
@@ -109,9 +110,22 @@ export interface PinnedArtifact {
     readonly bytes: Buffer;
     readonly sha256: string;
     readonly located: GateArtifact;
+    /** Checkout `recorded-at:` evidence pinned alongside the artifact before `changeImpact` runs. */
+    readonly recordedAt?: Awaited<ReturnType<typeof recordedAtEvidence>> | undefined;
 }
+/** Validate gate, issue, actor, secret-bearing flags, reserved gate names, and blank grants before local I/O. */
+export declare function validateRecordPreflight(input: {
+    readonly gate: string;
+    readonly issue: string;
+    readonly actor: string;
+    readonly authorized?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly allowReservedGate?: boolean | undefined;
+}, extra?: ExtraSecretRules): string | undefined;
 /** Read, hash, and locate `artifact` against the current HEAD and origin. */
-export declare function pinArtifact(run: Pick<WriteRun, "g" | "cwd" | "progress">, artifact: string): Promise<PinnedArtifact>;
+export declare function pinArtifact(run: Pick<WriteRun, "g" | "cwd" | "progress">, artifact: string, opts?: {
+    readonly gate?: string | undefined;
+}): Promise<PinnedArtifact>;
 export interface RecordInput {
     readonly gate: string;
     readonly issue: string;

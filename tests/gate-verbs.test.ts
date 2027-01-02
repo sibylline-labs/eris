@@ -510,6 +510,42 @@ describe("record and check round trip", () => {
     expect(okRec.code).toBe(0);
     const [post] = posts();
     expect(post!.receipt.artifact).toMatchObject({ _tag: "git", commit: initialHead, path: "scope.md" });
+
+    // final-gates with a git artifact must also pin `recorded-at:` to initialHead even if HEAD moves
+    // and the artifact is removed while changeImpact runs.
+    const fgDir = checkout("o/r", { "plan.md": "# plan\n" });
+    const fgHead = Bun.spawnSync(["git", "-C", fgDir, "rev-parse", "HEAD"]).stdout.toString("utf8").trim();
+    const fgRec = await gate(
+      ["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--impact", "U0", "--actor", "a@example.com"],
+      {
+        cwd: fgDir,
+        defaults: {
+          changeImpact: async () => {
+            writeFileSync(join(fgDir, "other.md"), "unpushed\n");
+            unlinkSync(join(fgDir, "plan.md"));
+            Bun.spawnSync(["git", "-C", fgDir, "add", "other.md"]);
+            Bun.spawnSync(["git", "-C", fgDir, "-c", "user.email=t@example.test", "-c", "user.name=t", "commit", "-q", "-m", "unpushed"]);
+            return null;
+          },
+        },
+      },
+    );
+    expect(fgRec.code).toBe(0);
+    const fgPost = posts()[1]!;
+    expect(fgPost.receipt.artifact).toMatchObject({ _tag: "git", commit: fgHead, path: "plan.md" });
+    const fgEvidence = fgPost.receipt.evidence as ReadonlyArray<{ kind: string; content?: string }>;
+    const recordedAtLines = fgEvidence.flatMap((e) => (e.kind === "text" && e.content?.startsWith("recorded-at: ") ? [e.content] : []));
+    expect(recordedAtLines.length).toBe(1);
+    expect(recordedAtLines[0]).toContain(`head=${fgHead}`);
+
+    // Reserved gate names and blank --authorized must refuse before pinArtifact reads disk/git.
+    const reserved = await gate(
+      ["record", "unlocked-merge", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "missing-artifact.md", "--actor", "a@example.com"],
+      { cwd: dir },
+    );
+    expect(reserved.code).toBe(2);
+    expect(reserved.err).toContain("slug: gate-usage");
+    expect(reserved.err).toContain("reserved");
   });
 
   // admits: boundary-io: a plain gate record without --artifact or --review-report must refuse before sending, and its help and fix synopsis must match that contract rather than advertising [--artifact <path>] as optional.

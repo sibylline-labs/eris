@@ -60,7 +60,7 @@ export declare function isCheckedBranch(g: Git, top: string, head: string, headB
  * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
  * several at HEAD.
  */
-export declare function recordedAtEvidence(g: Git, dir: string): Promise<{
+export declare function recordedAtEvidence(g: Git, dir: string, pinnedHead?: string): Promise<{
     readonly line: string;
     readonly branch: string | undefined;
     readonly pushed: string | undefined;

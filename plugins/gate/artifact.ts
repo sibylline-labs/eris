@@ -235,10 +235,14 @@ export async function isCheckedBranch(
  * told, for record to warn: a tracked branch not at HEAD (this is its next push, or is stacked on it), or
  * several at HEAD.
  */
-export async function recordedAtEvidence(g: Git, dir: string): Promise<{ readonly line: string; readonly branch: string | undefined; readonly pushed: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
+export async function recordedAtEvidence(
+  g: Git,
+  dir: string,
+  pinnedHead?: string,
+): Promise<{ readonly line: string; readonly branch: string | undefined; readonly pushed: string | undefined; readonly unsure: ReadonlyArray<string> } | null> {
   const root = await repoRoot(g, dir);
   const slug = root === null ? null : await originSlug(g, root);
-  const head = root === null ? null : await revParse(g, "HEAD", root);
+  const head = root === null ? null : (pinnedHead ?? (await revParse(g, "HEAD", root)));
   if (root === null || slug === null || head === null) return null;
   const { local: branch, upstream } = await checkedOutBranch(g, root);
   const at = branch === undefined ? "" : ` branch=${branch}`;

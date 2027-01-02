@@ -49,7 +49,7 @@ import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRow
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
-import { type EvidenceInput, pinArtifact, readReviewReportFile, recordGate, skipGate, timedStep, validateTarget, type WriteRun } from "./record";
+import { type EvidenceInput, pinArtifact, readReviewReportFile, recordGate, skipGate, timedStep, validateRecordPreflight, type WriteRun } from "./record";
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
@@ -560,8 +560,11 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
-  validateTarget([gate], fl["--issue"]!);
-  const pinnedArtifact = await pinArtifact({ g: v.g, cwd: v.cwd, progress: say.progress }, artifact);
+  validateRecordPreflight(
+    { gate, issue: fl["--issue"]!, actor: who.actor, authorized: fl["--authorized"] },
+    v.extraSecretRules,
+  );
+  const pinnedArtifact = await pinArtifact({ g: v.g, cwd: v.cwd, progress: say.progress }, artifact, { gate });
   const change =
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
       ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
