@@ -328,7 +328,7 @@ describe("fetch → write → verify", () => {
     const result = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }],
       identity,
       { knownEntryIds: ["ABC-1", "ABC-2"] },
     );
@@ -347,13 +347,13 @@ describe("fetch → write → verify", () => {
     const { port, writes, docs } = fakePort({ doc: trailingWithMention });
     const opts = { knownEntryIds: ["ABC-2", "ABC-9", "ABC-2"] };
 
-    const appended = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, opts);
+    const appended = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, opts);
     expect(appended).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
 
-    const noop = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-1 First decision\n  - statement one" }], identity, opts);
+    const noop = await writeDoc(port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-1 First decision\n  - statement one") }], identity, opts);
     expect(noop).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2", "ABC-9"] } });
 
-    const superseded = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-2", newEntryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] });
+    const superseded = await writeDoc(port, "doc", [{ op: "supersede_entry", targetId: "ABC-2", newEntryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-2"] });
     expect(superseded).toEqual({ ok: false, written: false, refusal: { kind: "stale-base", missingIds: ["ABC-2"] } });
 
     expect(writes).toHaveLength(0);
@@ -365,14 +365,14 @@ describe("fetch → write → verify", () => {
     /** When `stale-base` runs before `unwritable`, a frozen doc or a truncated fetch missing a known entry reports retryable `stale-base` instead of `frozen` or `truncated`; observed as the refusal kind and zero writes. */
     const frozenPort = fakePort({ doc: FROZEN });
     expect(
-      await writeDoc(frozenPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-9"] }),
+      await writeDoc(frozenPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-9"] }),
     ).toMatchObject({ ok: false, written: false, refusal: { kind: "frozen" } });
     expect(frozenPort.writes).toHaveLength(0);
 
     const truncatedDoc = `${LBD.replace(/- ABC-2 Second decision\n {2}- statement two\n {2}- scope: project\n/, "")}\n[...]\n`;
     const truncatedPort = fakePort({ doc: truncatedDoc });
     expect(
-      await writeDoc(truncatedPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }], identity, { knownEntryIds: ["ABC-2"] }),
+      await writeDoc(truncatedPort.port, "doc", [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }], identity, { knownEntryIds: ["ABC-2"] }),
     ).toMatchObject({ ok: false, written: false, refusal: { kind: "truncated" } });
     expect(truncatedPort.writes).toHaveLength(0);
   });
@@ -388,7 +388,7 @@ describe("fetch → write → verify", () => {
     const written = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-3 Third\n  - three" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-3 Third\n  - three") }],
       identity,
       { knownEntryIds: ["ABC-1", "ABC-2"] },
     );
@@ -398,7 +398,7 @@ describe("fetch → write → verify", () => {
     const withEmpty = await writeDoc(
       port,
       "doc",
-      [{ op: "append_entry", section: "## Current", entryMd: "- ABC-4 Fourth\n  - four" }],
+      [{ op: "append_entry", section: "## Current", entryMd: fixture("- ABC-4 Fourth\n  - four") }],
       identity,
       { knownEntryIds: [] },
     );
