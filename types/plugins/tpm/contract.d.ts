@@ -593,7 +593,7 @@ export declare const decodeTpmAuditSnapshot: (input: unknown) => Result.Result<{
         readonly visibility: "public" | "private" | "no-remote";
         readonly origin: string | null;
         readonly review_md_in_sync: boolean | null;
-        readonly review_mechanism: "adversarial-review" | "linear-review" | "both" | "none";
+        readonly review_mechanism: "none" | "adversarial-review" | "linear-review" | "both";
         readonly gitattributes_review: boolean;
         readonly review_md: boolean;
         readonly bootstrap_missing?: readonly string[] | undefined;

@@ -94,7 +94,7 @@ const GatesOverrides = Schema.Record(Schema.String, GatesScopeOverride).check(
   }),
 );
 
-const MERGED_FIELDS = ["gates", "profile_gates", "signoff", "close", "ceilings", "lifts", "user_impact"] as const;
+const MERGED_FIELDS = ["gates", "profile_gates", "signoff", "close", "ceilings", "lifts", "ask", "user_impact"] as const;
 
 /** `layer` over `base`: map-valued fields and `signoff` merge per key, every other field replaces. */
 function layerPolicy(base: GateDoctrinePolicy, layer: GateDoctrinePolicy | undefined): GateDoctrinePolicy {

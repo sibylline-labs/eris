@@ -197,8 +197,11 @@ const policiesOf = (b: GatesOrgBundle): ReadonlyArray<GateDoctrinePolicy | undef
   ...Object.values(b.overrides ?? {}).flatMap((o) => [o.policy, ...Object.values(o.postures ?? {}).map((p) => p.policy)]),
 ];
 
-/** v4 is v5 without `profile_gates`. A key a later version adds is excluded here too. */
-const BundleV4 = GatesOrgBundle.check(
+const noAsk = Schema.makeFilter((b: GatesOrgBundle) => policiesOf(b).every((p) => p?.ask === undefined), { expected: "no ask (bundle version 6)" });
+
+/** v5 is v6 without `ask`, and v4 is v5 without `profile_gates`. A key a later version adds is excluded in both. */
+const BundleV5 = GatesOrgBundle.check(noAsk);
+const BundleV4 = BundleV5.check(
   Schema.makeFilter((b) => policiesOf(b).every((p) => p?.profile_gates === undefined), { expected: "no profile_gates (bundle version 5)" }),
 );
 
@@ -215,7 +218,8 @@ export const GATES_BUNDLE_VERSIONS: readonly [GatesBundleShape, ...GatesBundleSh
   { version: 2, schema: BundleV2, min_eris: "0.4.0" },
   { version: 3, schema: BundleV3, min_eris: "0.5.0" },
   { version: 4, schema: BundleV4, min_eris: null },
-  { version: 5, schema: GatesOrgBundle, min_eris: null },
+  { version: 5, schema: BundleV5, min_eris: null },
+  { version: 6, schema: GatesOrgBundle, min_eris: null },
 ];
 
 /** The newest bundle version this build reads. */

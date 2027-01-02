@@ -93,6 +93,12 @@ export declare const GatesPosture: Schema.Struct<{
             readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
             readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
         }>>;
+        readonly ask: Schema.optionalKey<Schema.Struct<{
+            readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+            readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+            readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+            readonly session_budget: Schema.optionalKey<Schema.Number>;
+        }>>;
         readonly user_impact: Schema.optionalKey<Schema.Struct<{
             readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
             readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -178,6 +184,12 @@ export declare const GatesScopeOverride: Schema.Struct<{
                 readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                 readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
             }>>;
+            readonly ask: Schema.optionalKey<Schema.Struct<{
+                readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                readonly session_budget: Schema.optionalKey<Schema.Number>;
+            }>>;
             readonly user_impact: Schema.optionalKey<Schema.Struct<{
                 readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
                 readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -248,6 +260,12 @@ export declare const GatesScopeOverride: Schema.Struct<{
             readonly capture_days: Schema.optionalKey<Schema.Number>;
             readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
             readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
+        }>>;
+        readonly ask: Schema.optionalKey<Schema.Struct<{
+            readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+            readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+            readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+            readonly session_budget: Schema.optionalKey<Schema.Number>;
         }>>;
         readonly user_impact: Schema.optionalKey<Schema.Struct<{
             readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -331,6 +349,12 @@ export declare const GatesOrgBundle: Schema.Struct<{
                 readonly capture_days: Schema.optionalKey<Schema.Number>;
                 readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                 readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
+            }>>;
+            readonly ask: Schema.optionalKey<Schema.Struct<{
+                readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                readonly session_budget: Schema.optionalKey<Schema.Number>;
             }>>;
             readonly user_impact: Schema.optionalKey<Schema.Struct<{
                 readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -416,6 +440,12 @@ export declare const GatesOrgBundle: Schema.Struct<{
                     readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                     readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
                 }>>;
+                readonly ask: Schema.optionalKey<Schema.Struct<{
+                    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                    readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                    readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                    readonly session_budget: Schema.optionalKey<Schema.Number>;
+                }>>;
                 readonly user_impact: Schema.optionalKey<Schema.Struct<{
                     readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
                     readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -486,6 +516,12 @@ export declare const GatesOrgBundle: Schema.Struct<{
                 readonly capture_days: Schema.optionalKey<Schema.Number>;
                 readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                 readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
+            }>>;
+            readonly ask: Schema.optionalKey<Schema.Struct<{
+                readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                readonly session_budget: Schema.optionalKey<Schema.Number>;
             }>>;
             readonly user_impact: Schema.optionalKey<Schema.Struct<{
                 readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -661,6 +697,12 @@ export declare const GatesPolicyReply: Schema.Struct<{
                     readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                     readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
                 }>>;
+                readonly ask: Schema.optionalKey<Schema.Struct<{
+                    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                    readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                    readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                    readonly session_budget: Schema.optionalKey<Schema.Number>;
+                }>>;
                 readonly user_impact: Schema.optionalKey<Schema.Struct<{
                     readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
                     readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -745,6 +787,12 @@ export declare const GatesPolicyReply: Schema.Struct<{
                         readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                         readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
                     }>>;
+                    readonly ask: Schema.optionalKey<Schema.Struct<{
+                        readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                        readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                        readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                        readonly session_budget: Schema.optionalKey<Schema.Number>;
+                    }>>;
                     readonly user_impact: Schema.optionalKey<Schema.Struct<{
                         readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
                         readonly U1: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
@@ -815,6 +863,12 @@ export declare const GatesPolicyReply: Schema.Struct<{
                     readonly capture_days: Schema.optionalKey<Schema.Number>;
                     readonly exempt_labels: Schema.optionalKey<Schema.$Array<Schema.String>>;
                     readonly child_stall_minutes: Schema.optionalKey<Schema.Number>;
+                }>>;
+                readonly ask: Schema.optionalKey<Schema.Struct<{
+                    readonly mode: Schema.optionalKey<Schema.Literals<readonly ["active", "paused"]>>;
+                    readonly two_way_timeout: Schema.optionalKey<Schema.String>;
+                    readonly digest: Schema.optionalKey<Schema.Literals<readonly ["off", "hourly", "daily"]>>;
+                    readonly session_budget: Schema.optionalKey<Schema.Number>;
                 }>>;
                 readonly user_impact: Schema.optionalKey<Schema.Struct<{
                     readonly U0: Schema.optionalKey<Schema.$Array<Schema.Literals<readonly ["revert-path", "zero-downtime", "e2e", "rollback-rehearsal"]>>>;
