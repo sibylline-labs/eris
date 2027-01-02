@@ -157,7 +157,6 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(hits[0]).toStartWith("/v1/gates/policy/resolve?issue=ABC-7&");
   });
 
-  // admits: boundary-io: a policy nothing scoped can govern must cost no request, and one the floor governs must never read as the org default.
   // admits: integration: an override that pauses asks must read as paused for the issue it governs; a client without policy.ask refuses the resolved bundle, seen on the effective ask of the resolved doctrine.
   it("reads a resolved policy.ask as the ask settings for the issue", async () => {
     await pullScoped();
@@ -169,6 +168,7 @@ describe("a policy with a floor and Linear overrides", () => {
     expect(effectiveAsk(policy)).toMatchObject({ mode: "paused", session_budget: 2 });
   });
 
+  // admits: boundary-io: a policy nothing scoped can govern must cost no request, and one the floor governs must never read as the org default.
   it("stays offline only when nothing scoped may govern", async () => {
     await pullScoped({ ...PLAIN, overrides: { "repo:acme/other": { policy: {} } } } as GatesOrgBundle);
     const own = await pulledTree(ctxOf().ctx, { home, cwd: checkout });
