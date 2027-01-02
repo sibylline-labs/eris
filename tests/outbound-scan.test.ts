@@ -164,4 +164,21 @@ describe("prepareOutbound", () => {
       overrides: [{ class: "conn-string", field: "statement", count: 1 }],
     });
   });
+
+  it("leaves prose naming an omitted assignment before a lowercase stopword clean while still redacting direct assignments", () => {
+    /** When prepareOutbound over-redacts a lowercase English preposition after whitespace, prose reports lose words and emit spurious redaction warnings; when it under-redacts direct assignments, secrets ship. Observed at the returned fields and redaction summary. */
+    const prose = { body: "omitted DST_SEED= from the repro command", note: undefined };
+    expect(prepareOutbound(prose)).toEqual({
+      kind: "clean",
+      fields: prose,
+      redactions: { count: 0, classes: [] },
+      overrides: [],
+    });
+    expect(prepareOutbound({ body: "DST_SEED=secretvalue and API_KEY=from" })).toEqual({
+      kind: "clean",
+      fields: { body: "DST_SEED=«redacted:assignment» and API_KEY=«redacted:assignment»" },
+      redactions: { count: 2, classes: ["assignment"] },
+      overrides: [],
+    });
+  });
 });

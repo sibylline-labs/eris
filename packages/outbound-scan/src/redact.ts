@@ -229,6 +229,21 @@
  * characters, or one of up to 7 with a digit (`session: hunter`,
  * `seed: 1234567`).
  *
+ * POST-WHITESPACE STOPWORDS: prose naming an omitted or empty assignment
+ * (`omitted DST_SEED= from the repro command`, `left API_KEY= without a value`)
+ * puts whitespace after `=` or `:` before the next English word. When the
+ * operator ends in whitespace (`\s$`) and the unquoted value is an exact
+ * lowercase English preposition or function stopword of 4+ letters
+ * (`POST_WHITESPACE_STOPWORDS`), `assignment` declines it and rescans from the
+ * value's start so any assignment after it still redacts. Direct attachments
+ * (`DST_SEED=from`, `KEY=secretvalue`), quoted values (`DST_SEED= "from"`),
+ * mixed/upper case (`DST_SEED= From`, `DST_SEED= FROM`), compounds or
+ * punctuation (`DST_SEED= from1`, `DST_SEED= from_key`, `` `DST_SEED= from` ``),
+ * and non-stopwords (`DST_SEED= secretvalue`, `token: brief`,
+ * `- SECRET_SCANNING: enabled`) all stay redacted. Documented gap accepted: an
+ * unquoted, whitespace-separated secret whose entire value is one exact
+ * lowercase English stopword from that closed list.
+ *
  * AUTHOR NAMES: `author`, `authored-by` and `authority`, alone or after `co-`, name
  * a person or an issuer, so `AUTH` does not govern them (`isAuthor`). The
  * exemption is the whole identifier: `MINT_AUTHORITY` holds a signing key, and
@@ -689,6 +704,47 @@ function isProseAssignment(groups: AssignmentGroups): boolean {
   return !isSecretShaped(groups.value);
 }
 
+// Trailing whitespace on the assignment separator (`= `, `: `, `=\n`).
+const TRAILING_WS_RE = /\s$/;
+
+// Closed set of 4+-letter lowercase English prepositions and grammatical
+// stopwords (shorter words already sit below the 4-char unquoted minimum).
+// None contains a governed word; config/boolean/status words (`enabled`,
+// `brief`, `true`, `false`, `null`, `none`, `empty`) are deliberately excluded.
+const POST_WHITESPACE_STOPWORDS: ReadonlySet<string> = new Set([
+  // Prepositions
+  "about", "above", "across", "after", "against", "along", "among", "around",
+  "before", "behind", "below", "beneath", "beside", "between", "beyond",
+  "during", "except", "from", "inside", "into", "near", "onto", "outside",
+  "over", "past", "since", "through", "throughout", "toward", "towards",
+  "under", "until", "upon", "with", "within", "without",
+  // Conjunctions and subordinators
+  "although", "because", "both", "either", "neither", "once", "than", "that",
+  "then", "though", "unless", "when", "where", "whereas", "whether", "while",
+  // Pronouns, demonstratives, and determiners
+  "another", "each", "every", "here", "many", "more", "most", "much", "other",
+  "same", "some", "such", "their", "them", "there", "these", "they", "this",
+  "those", "what", "which", "whom", "whose",
+  // Auxiliaries and function adverbs
+  "already", "also", "always", "been", "being", "could", "does", "else", "even",
+  "have", "instead", "just", "might", "must", "never", "only", "shall", "should",
+  "still", "very", "were", "will", "would",
+]);
+
+/** True when an unquoted value after whitespace following `=` or `:` is an
+ *  exact lowercase English preposition or function stopword (file header,
+ *  "POST-WHITESPACE STOPWORDS"). Quoted values, direct attachments (`KEY=from`),
+ *  mixed/upper case, and marker-led values all return false. */
+function isPostWhitespaceStopword(groups: AssignmentGroups): boolean {
+  if (groups.led !== undefined) return false;
+  return TRAILING_WS_RE.test(groups.sep) && POST_WHITESPACE_STOPWORDS.has(groups.value);
+}
+
+/** True when `assignment` declines the match as prose and rescans from `valueStart`. */
+function isDeclinedProseValue(groups: AssignmentGroups): boolean {
+  return isProseAssignment(groups) || isPostWhitespaceStopword(groups);
+}
+
 // A value that is only documentation placeholders (`<grant>`, `<owning-member>:<grant>`), bare or
 // alone in matching quotes (file header, "CODE SPANS AND PLACEHOLDERS"). Letters only, short words:
 // a digit, a long run or any other text beside the brackets makes it a value.
@@ -994,7 +1050,7 @@ function scanAssignments(text: string, scan: AssignmentScan): { ranges: Range[];
       if (isDeclinedAuthHeader(text, m, groups)) continue;
       const end = m.index + m[0].length;
       const valueStart = end - groups.value.length;
-      if (isProseAssignment(groups)) {
+      if (isDeclinedProseValue(groups)) {
         re.lastIndex = valueStart;
         continue;
       }
@@ -1010,7 +1066,7 @@ function scanAssignments(text: string, scan: AssignmentScan): { ranges: Range[];
     const m = LONG_NAME_VALUE_RE.exec(text);
     if (m === null) continue;
     const groups = { ...m.groups, uname: name[0] } as unknown as AssignmentGroups;
-    if (isDeclinedAuthHeader(text, name, groups) || isProseAssignment(groups)) continue;
+    if (isDeclinedAuthHeader(text, name, groups) || isDeclinedProseValue(groups)) continue;
     const end = m.index + m[0].length;
     add(end - groups.value.length, valueEnd(end));
   }
@@ -1022,7 +1078,7 @@ function scanAssignments(text: string, scan: AssignmentScan): { ranges: Range[];
       if (isDeclinedAuthHeader(text, m, groups)) continue;
       const end = m.index + m[0].length;
       const valueStart = end - groups.value.length;
-      if (isProseAssignment(groups)) {
+      if (isDeclinedProseValue(groups)) {
         scan.led.lastIndex = valueStart;
         continue;
       }
