@@ -63,6 +63,8 @@ rules:
         - packages/gates-contract/src/monotone.ts
         - packages/gates-contract/src/routing.ts
         - packages/gates-contract/src/ratchet.ts
+        # Receipt schemas, v3 mandate stamp verifiers, cutover check, and listed-row decoder
+        - packages/gates-contract/src/receipt.ts
         # The one place a mandate handle is unwrapped and sent, with the receipt or policy it signs
         - packages/gates-contract/src/client.ts
         # Mandate handles, and the passkey approval a policy push waits for

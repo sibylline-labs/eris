@@ -2543,4 +2543,63 @@ describe("gate check --unlock", () => {
     expect(control.out).toContain("@door\ttwo-way\t");
     expect(control.out).toContain("@unlock\tnot-needed\tmerge\n");
   });
+
+  // admits: boundary-io: CRLF (\r\n) and bare CR (\r) line endings in unlocked-<action> evidence must split identically to check.ts, mandate.ts, and unlock.ts so CRLF/bare-CR issue/head lines match their lowercase 40-hex SHA and a bare CR cannot conceal a second issue: line — observed via announcedHeads.
+  it("splits announcedHeads evidence lines on CRLF and bare CR and rejects hidden multi-issue lines separated by bare CR", () => {
+    /** When ledger.ts headsOf splits on '\\n' only, CRLF lines leave a trailing '\\r' that fails FULL_SHA.test(h), and bare CR merges a hidden second issue: line into the first so multi-issue rejection is bypassed — observed via announcedHeads. */
+    const sha1 = "a".repeat(40);
+    const sha2 = "b".repeat(40);
+    const since = "2026-11-17T09:00:00.000Z";
+    const mkAnnouncement = (content: string) => ({
+      id: "c1",
+      createdAt: "2026-11-17T10:00:00.000Z",
+      version: "v2" as const,
+      payload: {
+        schema: "gate-receipt@v2",
+        gate: "unlocked-merge",
+        issue: LEDGER,
+        verdict: "PASS",
+        artifact: { _tag: "file", path: ".claude/surfaces.yml", sha256: sha256Hex("surfaces") },
+        actor: "session:announcer",
+        evidence: [{ kind: "text", content, sha256: sha256Hex(content) }],
+        recorded_at: "2026-11-17T10:00:00.000Z",
+      },
+    });
+
+    // CRLF line ending matches lowercase 40-hex SHA.
+    expect(
+      announcedHeads([mkAnnouncement(`unlocked one-way: merge\r\nsurface: auth\r\nissue: ${ISSUE} head: ${sha1.toUpperCase()}\r\ndoctrine: auto@test\r\n`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([[sha1]]);
+
+    // Bare CR line ending matches lowercase 40-hex SHA.
+    expect(
+      announcedHeads([mkAnnouncement(`unlocked one-way: merge\rissue: ${ISSUE} head: ${sha1}\rtrailer`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([[sha1]]);
+
+    // Two distinct heads for the same issue separated by bare CR both decode.
+    expect(
+      announcedHeads([mkAnnouncement(`issue: ${ISSUE} head: ${sha1}\rissue: ${ISSUE} head: ${sha2}`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([[sha1, sha2]]);
+
+    // Hidden second issue: line separated by bare CR fails closed (returns []).
+    expect(
+      announcedHeads([mkAnnouncement(`issue: ${ISSUE} head: ${sha1}\rissue: ABC-2 head: ${sha2}`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
+
+    // Mixed CRLF/CR multi-issue lines fail closed (returns []).
+    expect(
+      announcedHeads([mkAnnouncement(`note\r\nissue: ${ISSUE} head: ${sha1}\rissue: ABC-2 head: ${sha2}\r\n`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
+
+    // Non-`issue:`-prefixed bare-CR concealment fails closed: under split('\n') or split(/\r\n|\n/),
+    // `note\rissue: ABC-2 ...` is filtered out without tripping FULL_SHA, leaking [[sha1]].
+    expect(
+      announcedHeads([mkAnnouncement(`note\rissue: ABC-2 head: ${sha2}\nissue: ${ISSUE} head: ${sha1}`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
+
+    // CRLF variant: fails closed under split(/\r\n|\r|\n/) (returns []) while split(/\r\n|\n/) leaks [[sha1]].
+    expect(
+      announcedHeads([mkAnnouncement(`note\rissue: ABC-2 head: ${sha2}\r\nissue: ${ISSUE} head: ${sha1}\r\n`)], LEDGER, "merge", ISSUE, since),
+    ).toEqual([]);
+  });
 });

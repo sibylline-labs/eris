@@ -1,0 +1,84 @@
+[
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "audit-surfaces",
+  "issue": "PR-441",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "audit-surfaces:pr-441",
+  "recorded_at": "2027-01-02T09:08:00.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "audit-surfaces-PR-441.md",
+   "sha256": "d830f636fb313102cde1e06be8a94956061bfc034fd95df7b34bd0e35ca68bc1",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE01Ty27bMBC86ysWyCUBLOthyVJyahqgpwINErSHwgfS5NJiQpEGSaUx0EM/ol/YL+lScpBcNKJIzszOri7gcfKKC4TbSeoI//78hfuHvGmqLMvhs+dWDDAglzfAlH4tDjxizqc45B4F6mPMuZW58Ebl4Wh0ZPAJWCu3ouvarRQb1dSc152ssGz7iu95qa5rLPclSuwYSbzJiwHFMyaZxM7gkkknQiHxpQjLkVCknfUoGYSB1+0WWL9HzlXfC6ywxut+323KZtur+rpqtg3v23KDTX2t2qavu7ZTZVsLITfttiqbtpXIrsjBneEhYADhXtDPDm6/V2yVoF5gs0CzQLvAdoFugZ5l2cUFVTOO3J+y7Cd6B3vjxLO2hxWM/Mn5FTgPo7b0VNpK2gjgceTaAhfehQBxQFCTMSC1UuvUAZYCD+sTHw0DihoYLWOY+xDyozNanNbp0zoGdkN0Bx0i+gDsyMUzP+DbUeFs9FzEInhRnHuX7sBkJfpZ+Zz8OW448jgE+KXj4KZIKNGSZTJxAnwllbRYDICfDAV4yZZlMTrrorPIIOrDENEGoBorqmqkd+3s1TqVdjTTQdvFYGFQHtAvVUxHmTwDS4MXvinicTCPF/EYbREivkbAl+SJnDoLrNj5nf298793tqAaHNw9fP0C6XCgSnxAylhMnnjNaQ5yzz3mdw/UdqLgJA/jZKLOdQgTni8qrg0I4wLK2fF79vlkU3M/RE/Do5WmS0l49Ua/mrWss/nRI/1A+C78Ue5sguKJ1MMnFJFSmrOn0ILwmsaGz4mPU+Tz5vzDhPU8dj/QSy1ilt3fPj5m/wGld/7t1AMAAA==",
+    "bytes": 980
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 5d6c7756dc3f42aa27d1e0581aba0f92e0b0ede7",
+    "sha256": "dbba87bb90bc130d0d9f795cd50b2f0ef97fc8eb7f735668324db15afa39fec0"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent audit over the whole diff; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "33ef02758ed1f06f70b11d939677218731f7966b5b6256f3c5b0c2da9088706f"
+   }
+  ]
+ },
+ {
+  "schema": "gate-receipt@v2",
+  "gate": "adversarial-review",
+  "issue": "PR-441",
+  "verdict": "PASS",
+  "user_impact": "U1",
+  "actor": "adversarial-review:pr-441",
+  "recorded_at": "2027-01-02T09:08:00.000Z",
+  "artifact": {
+   "_tag": "file",
+   "path": "adversarial-review-PR-441.md",
+   "sha256": "b0dc69b29625e8729910e01e1e270f9c1f4f42243455428f0ebc4cad4bda06fb",
+   "copy": {
+    "encoding": "gzip+base64",
+    "content": "H4sIAAAAAAACE11SzW7bMAy++ymI9pIElZ1kTdN1l3XAgA3YoWiwnXKQItExV1kyJLldhh36DtsT9klGKemlF1OiKX4/5DncmkcMUQVSFu7xkfAJXp7/wd29uLxcVJWAT0E53UGHytyAbOlXs1cJhRpTJwJqpCEJ5YzQwbYiDpaShI8gV+ZKr9erK6PftZdLpZZrs8D56nqhdmrevl/ifDdHg2vJEJsxtEoj6A71A2aY3F3CRN5+X8iX578cr+WUK786gwPyxyUIhS0GYAGGdLqB2ezudrOZzWDyG4MHz5Wws14/kNtfQK9++sCBXA4+gKMELTnDf+O0qs7P4QcGakmrRN5V1aKGO29JH6D3zifvSFM6AIsF7RlU7ZGpDko/8CkWW6LQ3qWgdGpi0M3JnzpFCSnQfs9WQ+rwVWAYLX4AabyOjcHHJh6NiE3+XfdGMunErkTYqYhAWTfTs/bA3gyFW3PihhKy+GldLWv4Rg6hzCKxuMK4VWSFtj5iZu80KttnF4vn8QYMMdkE/ZiKehiC3zEul7YUepCl2+Rs686msjQ8ZZpt2Lo/W9dwOmMUeY63SCrn/MhA5guvDhugYsSQe0d46sjimw7h1CRgGgPXYD+w2cykI8O6mZlNJCjGEcGyvlhX72rYZLoaiveFVhyJjzyX4ziOJsmL412MLq/Dm+trEUxWSxiY5gXMi5Yp16WoQQjnP/e82HxHjiIdBoYTopiXsyomsQ845PPAi9GrzDE/OFqlw7g7VvOrjmLygfF4kGVo9evy5TWuqpyq/gNyWurHmgMAAA==",
+    "bytes": 922
+   }
+  },
+  "evidence": [
+   {
+    "kind": "text",
+    "content": "surface: auth; taxonomy: docs/dev/surfaces/auth.md (sha256 8beaaf88ce1e2e98b730468f291464a8503e429f5482757f052ccd35610455de)",
+    "sha256": "21c8c77a4e7801ee93ac025032b7a7c8d9c2918561f7cb90f0318ffd2614745e"
+   },
+   {
+    "kind": "text",
+    "content": "classes: AU1, AU2, AU3, AU4, AU5, AU6, AU7, AU8",
+    "sha256": "e47e7e9936f0d029e70056e25f7a37ef388f3af187131b9e00aa89164e3e3522"
+   },
+   {
+    "kind": "text",
+    "content": "head: 5d6c7756dc3f42aa27d1e0581aba0f92e0b0ede7",
+    "sha256": "dbba87bb90bc130d0d9f795cd50b2f0ef97fc8eb7f735668324db15afa39fec0"
+   },
+   {
+    "kind": "text",
+    "content": "result: PASS (independent review over the whole diff; 0 blocking, 0 major, 0 minor open)",
+    "sha256": "f0b82fcb9b57e3436293c01d74a65d75101964bf3b165723a5496dcf454223bc"
+   }
+  ]
+ }
+]

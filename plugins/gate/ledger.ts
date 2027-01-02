@@ -223,7 +223,7 @@ const FULL_SHA = /^[0-9a-f]{40}$/i;
 function headsOf(c: ListedReceipt, gate: string, issue: string, ledger: string): string[] {
   const parsed = decodePayload(c.version, c.payload);
   if (parsed.kind !== "receipt" || parsed.receipt.gate !== gate || parsed.receipt.issue !== ledger || parsed.receipt.verdict !== "PASS") return [];
-  const lines = parsed.receipt.evidence.flatMap((e) => ("content" in e ? e.content.split("\n").filter((l) => l.startsWith("issue: ")) : []));
+  const lines = parsed.receipt.evidence.flatMap((e) => ("content" in e ? e.content.split(/\r\n|\r|\n/).filter((l) => l.startsWith("issue: ")) : []));
   const prefix = `issue: ${issue} head: `;
   if (lines.some((l) => !l.startsWith(prefix))) return [];
   return [
