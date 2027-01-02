@@ -9,8 +9,9 @@
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { doorSignoffScope, GATE_RECEIPT_SCHEMA_V3, sha256Hex } from "eris/gates-contract";
 import { readClaim } from "../plugins/loop/claims";
@@ -239,7 +240,7 @@ describe("eris loop launch", () => {
     expect(r).toEqual({ rc: 0, stdout: "delegated ABC-7 → loop one-shot · job00001 · model sonnet\n", stderr: "" });
     expect(paths().filter((p) => p.includes("/v1/linear/"))).toEqual([]);
     expect(w.calls()[0]![1]).not.toContain("\nClaim: ");
-    expect(readdirSync(join(w.home, ".eris")).includes("loop")).toBe(false);
+    expect(existsSync(join(w.home, ".eris", "loop", "claims"))).toBe(false);
   });
 
   it("never reopens a closed issue, and warns (exit 0) when a state move fails", async () => {
@@ -421,5 +422,28 @@ describe("eris loop launch adversarial-review: the round cap", () => {
     w.refuse.set("GET /v1/gates/receipts", () => new Response("down", { status: 503 }));
     expect((await review()).rc).not.toBe(0);
     expect(w.calls()).toEqual([]);
+  });
+});
+
+describe("eris loop launch: overlapping launches of one loop on one issue", () => {
+  it("starts one session when two unclaimed launches overlap, and refuses the other with nothing written", async () => {
+    /** When the live-session check and the spawn are not held together, two launches a few seconds apart both pass the check and both sessions run in one worktree: observed on the exit codes, the slug and the claude calls. */
+    const [a, b] = await Promise.all([launch(["--unclaimed"]), launch(["--unclaimed"])]);
+    expect([a.rc, b.rc].sort()).toEqual([0, 2]);
+    const refused = a.rc === 0 ? b : a;
+    expect([slugOf(refused.stderr), refused.stdout]).toEqual(["loop-usage", ""]);
+    expect(refused.stderr).toContain("ABC-7 already has a launch of one-shot starting");
+    expect(w.calls()).toHaveLength(1);
+  });
+
+  it("ignores the reservation of a launcher that is gone", async () => {
+    /** When a killed launch's row is still honoured, no later launch of that loop on the issue can start: observed on the exit code of the next launch. */
+    mkdirSync(join(w.home, ".eris", "loop"), { recursive: true });
+    const db = new Database(join(w.home, ".eris", "loop", "starting.db"), { create: true });
+    db.exec("CREATE TABLE launching (issue TEXT NOT NULL, slug TEXT NOT NULL, pid INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (issue, slug))");
+    // Above every platform's pid ceiling, so no process can hold it.
+    db.query("INSERT INTO launching VALUES ('ABC-7', 'one-shot', ?, ?)").run(2 ** 31 - 2, Date.now());
+    db.close();
+    expect((await launch(["--unclaimed"])).rc).toBe(0);
   });
 });

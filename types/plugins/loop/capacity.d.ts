@@ -4,6 +4,9 @@
  *
  * A machine measures only itself. Another host is measured by its own eris (place.ts).
  *
+ * The same database holds one row per (issue, loop) while an unforced launch of it is starting, so two
+ * launches cannot both pass the live-session check before either session exists (holdLaunch).
+ *
  * A capped launch takes a ticket: a row in `~/.eris/loop/starting.db`, numbered in the order they were taken
  * and removed when the launch ends. It then counts the older tickets first and the live sessions second, so
  * a launch that finishes between the two reads is counted twice, never missed.
@@ -13,7 +16,8 @@
  *    contention one may be refused while a slot is still free;
  *  - a launch with no cap takes no ticket, so a capped one counts it only once its session exists;
  *  - a Rex session that cannot be asked about counts as live;
- *  - unknown memory pressure never refuses, and a `warn` level does not either.
+ *  - unknown memory pressure never refuses, and a `warn` level does not either;
+ *  - at most one unforced launch of a loop on an issue is starting on one machine at a time.
  */
 import * as Schema from "effect/Schema";
 import { type Run } from "./deps";
@@ -58,6 +62,11 @@ export interface Ticket {
     readonly older: number;
     readonly drop: () => void;
 }
+/**
+ * Reserve (`issue`, `slug`) for the launch in progress, or refuse with `loop-usage` while another launch
+ * on this machine holds it. The caller drops it once the loop's session exists or the launch has failed.
+ */
+export declare function holdLaunch(run: Run, issue: string, slug: string): Pick<Ticket, "drop">;
 export declare const PRESSURES: readonly ["normal", "warn", "critical"];
 export type Pressure = (typeof PRESSURES)[number];
 /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical. */

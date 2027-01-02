@@ -4,6 +4,9 @@
  *
  * A machine measures only itself. Another host is measured by its own eris (place.ts).
  *
+ * The same database holds one row per (issue, loop) while an unforced launch of it is starting, so two
+ * launches cannot both pass the live-session check before either session exists (holdLaunch).
+ *
  * A capped launch takes a ticket: a row in `~/.eris/loop/starting.db`, numbered in the order they were taken
  * and removed when the launch ends. It then counts the older tickets first and the live sessions second, so
  * a launch that finishes between the two reads is counted twice, never missed.
@@ -13,7 +16,8 @@
  *    contention one may be refused while a slot is still free;
  *  - a launch with no cap takes no ticket, so a capped one counts it only once its session exists;
  *  - a Rex session that cannot be asked about counts as live;
- *  - unknown memory pressure never refuses, and a `warn` level does not either.
+ *  - unknown memory pressure never refuses, and a `warn` level does not either;
+ *  - at most one unforced launch of a loop on an issue is starting on one machine at a time.
  */
 
 import { Database } from "bun:sqlite";
@@ -172,6 +176,32 @@ function takeTicket(run: Run): Ticket {
     older: inProgress(db, now, id),
     drop: () => {
       db.query("DELETE FROM starting WHERE id = ?").run(id);
+      db.close();
+    },
+  };
+}
+
+/**
+ * Reserve (`issue`, `slug`) for the launch in progress, or refuse with `loop-usage` while another launch
+ * on this machine holds it. The caller drops it once the loop's session exists or the launch has failed.
+ */
+export function holdLaunch(run: Run, issue: string, slug: string): Pick<Ticket, "drop"> {
+  const db = openTickets(run.home);
+  db.exec("CREATE TABLE IF NOT EXISTS launching (issue TEXT NOT NULL, slug TEXT NOT NULL, pid INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (issue, slug))");
+  const now = run.now();
+  const holder = db.transaction((): number | null => {
+    const row = db.query<{ pid: number; at: number }, [string, string]>("SELECT pid, at FROM launching WHERE issue = ? AND slug = ?").get(issue, slug);
+    if (row !== null && alive(row.pid) && now - row.at < TICKET_MAX_AGE_MS) return row.pid;
+    db.query("INSERT OR REPLACE INTO launching (issue, slug, pid, at) VALUES (?, ?, ?, ?)").run(issue, slug, process.pid, now);
+    return null;
+  }).immediate();
+  if (holder !== null) {
+    db.close();
+    usage(`${issue} already has a launch of ${slug} starting on this machine (pid ${holder})`, "Wait for it to finish, then check 'eris loop status', or relaunch with --force.");
+  }
+  return {
+    drop: () => {
+      db.query("DELETE FROM launching WHERE issue = ? AND slug = ? AND pid = ?").run(issue, slug, process.pid);
       db.close();
     },
   };
