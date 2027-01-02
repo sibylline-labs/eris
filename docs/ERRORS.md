@@ -3037,7 +3037,7 @@ Fix: Enable or renew the org's `demeter` entitlement. If Demeter was never enabl
 
 The Demeter API answered HTTP 403 (for example `admin_required`, `human_required` or `not_run_owner`). Exit 3.
 
-Fix: Sign in with `eris login` as a human member; GitHub, trigger, template and connector verbs need the admin role.
+Fix: Sign in with `eris login` as a human member; GitHub, trigger, template, connector and settings verbs need the admin role.
 
 ### demeter-label-lookup
 

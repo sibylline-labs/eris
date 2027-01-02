@@ -138,6 +138,10 @@ export const DemeterTemplate = Schema.Struct({
 export type DemeterTemplate = typeof DemeterTemplate.Type;
 export const DemeterTemplateList = Schema.Array(DemeterTemplate);
 
+/** `GET` and `PUT /settings`: whether the org's Linear session runs attest their checks. */
+export const DemeterSettings = Schema.Struct({ attest_linear_sessions: Schema.Boolean });
+export type DemeterSettings = typeof DemeterSettings.Type;
+
 export const DemeterGithubInstallation = Schema.Struct({
   installation_id: Schema.Number,
   account: Schema.String,
@@ -261,7 +265,7 @@ export const demeterForbidden = (op: string, code: string): ErisError =>
   precondition(
     "demeter-forbidden",
     `the Demeter API forbade ${op} (HTTP 403, ${code})`,
-    "Sign in with 'eris login' as a human member; GitHub, trigger, template and connector verbs need the admin role.",
+    "Sign in with 'eris login' as a human member; GitHub, trigger, template, connector and settings verbs need the admin role.",
   );
 
 /** `cause` is the server's code, for a caller that acts on one. */

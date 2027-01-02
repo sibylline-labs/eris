@@ -28,6 +28,7 @@ import {
   DemeterInstallStart,
   DemeterRun,
   DemeterRunPage,
+  DemeterSettings,
   DemeterTemplate,
   DemeterTemplateList,
   DemeterTriggerDeleted,
@@ -131,6 +132,8 @@ export function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   if (originProblem !== null) {
     const refused = Effect.fail(loginUrlRefused(originProblem));
     return {
+      getSettings: () => refused,
+      putSettings: () => refused,
       github: () => refused,
       githubInstallStart: () => refused,
       githubInstallExchange: () => refused,
@@ -179,6 +182,8 @@ export function gatewayShape(opts: GatewayDemeterOptions): DemeterAdapterShape {
   const id = encodeURIComponent;
 
   return {
+    getSettings: () => get("settings get", "/settings", DemeterSettings),
+    putSettings: (settings) => put("settings set", "/settings", DemeterSettings, settings),
     github: () => get("connect-github status", "/github", DemeterGithubView),
     githubInstallStart: (mode) => post("connect-github start", "/github/install/start", DemeterInstallStart, mode === undefined ? {} : { mode }),
     githubInstallExchange: (body) => post("connect-github exchange", "/github/install/exchange", DemeterGithubView, body),

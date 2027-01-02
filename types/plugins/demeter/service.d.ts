@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type { ErisError } from "@sibylline-labs/hera/cli";
-import type { DemeterConnector, DemeterConnectorSource, DemeterConnectorTest, DemeterConnectorView, DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
+import type { DemeterConnector, DemeterConnectorSource, DemeterConnectorTest, DemeterConnectorView, DemeterGithubView, DemeterInstallStart, DemeterRun, DemeterRunPage, DemeterSettings, DemeterTemplate, DemeterTriggerDeleted, DemeterTriggerRecord, LinearLabelCatalog } from "./contract";
 /** An OpenCode model as the service takes it. */
 export interface DemeterModel {
     readonly id: string;
@@ -39,6 +39,8 @@ export interface DemeterAttach {
 }
 type Call<A> = Effect.Effect<A, ErisError>;
 export interface DemeterAdapterShape {
+    readonly getSettings: () => Call<DemeterSettings>;
+    readonly putSettings: (settings: DemeterSettings) => Call<DemeterSettings>;
     readonly github: () => Call<DemeterGithubView>;
     readonly githubInstallStart: (mode?: "install" | "authorize") => Call<typeof DemeterInstallStart.Type>;
     readonly githubInstallExchange: (body: DemeterExchangeBody) => Call<DemeterGithubView>;

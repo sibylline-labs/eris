@@ -23,6 +23,8 @@ export declare const Repeated: <S extends Schema.Top>(item: S, flag: string, max
 export declare const Repo: Schema.String;
 export declare const Ulid: Schema.String;
 export declare const IntText: (label: string, min: number, max: number) => Schema.String;
+/** A boolean setting as its flag takes it. */
+export declare const OnOff: Schema.Literals<readonly ["on", "off"]>;
 /** `raw` without its absent members: an optional key is left out, never set to `undefined`. */
 export declare const present: (raw: Readonly<Record<string, unknown>>) => Record<string, unknown>;
 export declare const usageError: (what: string, path: VerbPath) => ErisError;

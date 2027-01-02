@@ -40,6 +40,9 @@ export const IntText = (label: string, min: number, max: number) =>
     }),
   );
 
+/** A boolean setting as its flag takes it. */
+export const OnOff = Schema.Literals(["on", "off"]);
+
 /** `raw` without its absent members: an optional key is left out, never set to `undefined`. */
 export const present = (raw: Readonly<Record<string, unknown>>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined));

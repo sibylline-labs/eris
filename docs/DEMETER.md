@@ -1,6 +1,6 @@
 # `eris demeter`
 
-Runs, triggers and templates of your org's cloud coding agents. It calls the gateway's
+Runs, triggers, templates and settings of your org's cloud coding agents. It calls the gateway's
 `/v1/demeter` routes with the `eris login` bearer. `eris demeter --help` lists every verb with its flags.
 
 ```
@@ -12,18 +12,21 @@ eris demeter connect-github unbind   --installation-id <n> | --yes [--output jso
 eris demeter templates list          [--output json]
 eris demeter templates warm          <owner/repo> [--output json]
 eris demeter templates refresh       <owner/repo> [--output json]
+eris demeter settings get            [--output json]
+eris demeter settings set            --attest-linear-sessions on|off [--output json]
 eris demeter triggers list           [--output json]
 eris demeter triggers create         --repo <owner/repo> --preset yak-backlog-pickup|logfire-alert-triage
                                      [--name <name>] [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
                                      [--project-slug <slug>] [--event-type linear.issue|logfire.alert]...
                                      [--subject <glob>]... [--action <name>]...
                                      [--cooldown-seconds <60-86400>] [--clear labels-none|actions]...
-                                     [--disabled] [--output json]
+                                     [--attest-on-complete on|off] [--disabled] [--output json]
 eris demeter triggers update         <triggerId> [--name <name>] [--repo <owner/repo>]
                                      [--preset yak-backlog-pickup|logfire-alert-triage]
                                      [--event-type linear.issue|logfire.alert]... [--subject <glob>]...
                                      [--team <KEY>] [--label <name|id>]... [--labels-none <name|id>]...
                                      [--action <name>]... [--cooldown-seconds <60-86400>]
+                                     [--attest-on-complete on|off]
                                      [--clear subjects|labels|labels-none|actions]... [--dry-run] [--output json]
 eris demeter triggers enable         <triggerId> [--output json]
 eris demeter triggers disable        <triggerId> [--output json]
@@ -131,6 +134,14 @@ both label flags as ids.
 `enable` and `disable` read the trigger and then replace it with only `enabled` changed, and write nothing when it
 already holds that value. The API has no partial update, so an edit someone else makes between the two calls is
 overwritten.
+
+## Attesting a run's checks
+
+`--attest-on-complete on` on a trigger asks Demeter, once one of its runs succeeds, to check the pushed commit in a
+clean sandbox and sign the results, so CI can skip those checks. It is off unless you turn it on, and `update`,
+`enable` and `disable` leave it as it is unless you name it. Runs that a Linear agent session starts have no trigger:
+`eris demeter settings set --attest-linear-sessions on|off` sets the same for them, for the whole org, and
+`eris demeter settings get` shows it. Both need the admin role.
 
 ## Editing
 
