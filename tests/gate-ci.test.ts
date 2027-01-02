@@ -1115,6 +1115,86 @@ describe("eris gate ci: a ticketed PR", () => {
     expect(raisedOnSkipped.out).toContain("@ci\tprofile\tfail\n");
   });
 
+  // admits: integration: effectiveModeSource must preserve raised: true and resolve lite + once-at-end to on across joined profiles so doctrine:<posture> skips fail as doctrine-stale and never defer; observed on stdout rows, stderr WARN reason, and exit code.
+  it("flags doctrine-skipped gates as doctrine-stale when a joined profile keeps a profile_gates raise, including lite + once-at-end -> on", async () => {
+    /** When effectiveModeSource drops raised on a monotonic join or fails to join lite + once-at-end to on, a doctrine:<posture> SKIPPED receipt passes CI (or defers when final-gates is absent) despite the profile_gates raise: observed on stdout rows, stderr WARN reason, and exit code. */
+    const { d, head, base } = shop(
+      (x) => write(x, "src/other.ts", "y\n"),
+      (x) => write(x, "eris.yaml", "service: shop\n"),
+    );
+    // Use sdk-check (not in TIER_ONE_GATES) so hold is null and only source.raised emits doctrine-stale.
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["spine raises sdk-check over gates.sdk-check: off."],
+          policy: {
+            profile_default: "spine",
+            gates: { "sdk-check": "off" },
+            profile_gates: { spine: { "sdk-check": "on" } },
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "sdk-check"],
+        deep: ["understand-scope", "sdk-check", "docs-and-skills"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: deep")] }));
+    put("ABC-1", bound("docs-and-skills", head));
+    put("ABC-1", bound("sdk-check", head, "ABC-1", { verdict: "SKIPPED", authorized: "doctrine:rp", reason: "doctrine rp sets gates.sdk-check: off" }));
+    const raisedOnSkip = await gateCi(d, event(head, base));
+    expect(raisedOnSkip.code).toBe(3);
+    expect(raisedOnSkip.out).toContain("sdk-check\tdoctrine-stale\tSKIPPED\n");
+    expect(raisedOnSkip.err).toContain(
+      "WARN sdk-check: doctrine-stale: doctrine:rp does not skip sdk-check on the spine profile: it sets profile_gates.spine.sdk-check: on; run the gate and record it",
+    );
+    expect(raisedOnSkip.out).toContain("@ci\tprofile\tfail\n");
+
+    // Joining lite (spine) + once-at-end (deep) resolves to on: neither defers without final-gates nor accepts a doctrine skip.
+    bundle = {
+      active: "rp",
+      postures: {
+        rp: {
+          name: "Rapid prototype",
+          bullets: ["spine sets lite and deep sets once-at-end on sdk-check."],
+          policy: {
+            profile_default: "spine",
+            gates: { "sdk-check": "off" },
+            profile_gates: { spine: { "sdk-check": "lite" }, deep: { "sdk-check": "once-at-end" } },
+            signoff: { "one-way": "human", "two-way": "self" },
+          },
+        },
+      },
+      profiles: {
+        spine: ["understand-scope", "sdk-check"],
+        deep: ["understand-scope", "sdk-check", "docs-and-skills"],
+      },
+      loops: {},
+    };
+    store = {};
+    put("ABC-1", bound("understand-scope", head, "ABC-1", { evidence: [text("profile: deep")] }));
+    put("ABC-1", bound("docs-and-skills", head));
+    const joinedMissing = await gateCi(d, event(head, base));
+    expect(joinedMissing.code).toBe(3);
+    expect(joinedMissing.out).toContain("sdk-check\tmissing\t-\n");
+    expect(joinedMissing.out).not.toContain("sdk-check\tdeferred");
+    expect(joinedMissing.out).toContain("@ci\tprofile\tfail\n");
+
+    put("ABC-1", bound("sdk-check", head, "ABC-1", { verdict: "SKIPPED", authorized: "doctrine:rp", reason: "doctrine rp sets gates.sdk-check: off" }));
+    const joinedStale = await gateCi(d, event(head, base));
+    expect(joinedStale.code).toBe(3);
+    expect(joinedStale.out).toContain("sdk-check\tdoctrine-stale\tSKIPPED\n");
+    expect(joinedStale.err).toContain(
+      "WARN sdk-check: doctrine-stale: doctrine:rp does not skip sdk-check on the spine+deep profile: it sets profile_gates.spine.sdk-check: on; run the gate and record it",
+    );
+    expect(joinedStale.out).toContain("@ci\tprofile\tfail\n");
+  });
+
   // admits: unit: checkGates must ignore a pre-fetched input.listing whenever input.expect is non-empty so caller-supplied stale listings cannot hide expected comment ids; observed on GET /v1/gates/receipts traffic and pass verdict.
   it("re-reads receipts in checkGates when input.expect is non-empty alongside a pre-fetched input.listing", async () => {
     /** When checkGates reuses a stale input.listing despite a non-empty input.expect, newly recorded receipts are missed and the check fails: observed on stdout rows and request count. */
