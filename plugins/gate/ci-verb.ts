@@ -19,9 +19,10 @@ import { posix, resolve } from "node:path";
 import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, GATES_POLICY_FILE, type GatesPolicyFile, invalidDoctrine, matchGatesPolicy, parseTimestampNs, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates, grandfatheredRow, readListing, recordedBytes } from "./check";
-import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, parseProfileLines, postureFromBundle, type PullRequestEvent, resolveCiProfile, untrackedSurface, verifiedScopeTexts, type WriteRefusal, writeRefused } from "./ci";
-import { assertValidListing, GateFailure, stop, unwrap } from "./failure";
-import { forkOf, type Git, liveGit, memoReads, originSlug, repoRoot, revParse } from "./git";
+import { decideCi, decodeEvent, decodePrPayload, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, isValidRepoSlug, parseProfileLines, postureFromBundle, PR_NUMBER_RE, type PullRequestEvent, resolveCiProfile, untrackedSurface, verifiedScopeTexts, type WriteRefusal, writeRefused } from "./ci";
+import { originHost } from "./contained";
+import { assertValidListing, GateFailure, stop, unwrap, usage } from "./failure";
+import { forkOf, type Git, liveGit, memoReads, ok, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
 import { gatesPolicyGovernancePaths } from "./landing";
 import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
@@ -96,10 +97,15 @@ checkout's declarations owe, and fails when they cannot be read.
   (gate-issue-missing).
 
   --event      The pull_request event JSON (default $GITHUB_EVENT_PATH)
+  --pr         Fetch the pull request via gh api instead of reading --event
+  --repo       Repository (owner/repo) for --pr (default: checkout origin)
   --registry   The surfaces registry, repo-relative (default .claude/surfaces.yml)
 
 See docs/GATE.md#ci.
 `;
+
+/** Deadline for fetching a single pull request via `gh api`. */
+const GH_TIMEOUT_MS = 30_000;
 
 /** Fallback waits (ms) across 5 retries of a receipt read: about 95 s; at most 60 s each. */
 const READ_DELAYS_MS: ReadonlyArray<number> = [5000, 10_000, 20_000, 30_000, 30_000];
@@ -209,21 +215,69 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
   const warn = (l: string) => void ctx.stderr.write(`${l}\n`);
   const registry = a.flags["--registry"] ?? ".claude/surfaces.yml";
   const registryExplicit = a.flags["--registry"] !== undefined;
-  const eventFile = a.flags["--event"] ?? ctx.env.GITHUB_EVENT_PATH ?? "";
-  if (eventFile === "") eventInvalid("no --event and no GITHUB_EVENT_PATH: there is no pull_request event to read");
-  let text: string;
-  try {
-    text = readFileSync(resolve(cwd, eventFile), "utf8");
-  } catch {
-    return eventInvalid(`${eventFile}: cannot read the event file`);
+  const eventFlag = a.flags["--event"];
+  const prFlag = a.flags["--pr"];
+  const repoFlag = a.flags["--repo"];
+  if (prFlag !== undefined && eventFlag !== undefined) {
+    usage("gate ci: --pr and --event are mutually exclusive", "Pass either --pr <N> or --event <file>, not both.");
   }
-  const ev = decodeEvent(eventFile, text);
+  if (prFlag === undefined && repoFlag !== undefined) {
+    usage("gate ci: --repo requires --pr", "Pass --pr <N> alongside --repo <owner/repo>.");
+  }
+  if (prFlag !== undefined && !PR_NUMBER_RE.test(prFlag)) {
+    usage(`gate ci: --pr ${prFlag}: not a positive pull request number`, "Pass --pr <N> with a positive integer.");
+  }
+  if (repoFlag !== undefined && !isValidRepoSlug(repoFlag)) {
+    usage(`gate ci: --repo ${repoFlag}: not owner/repo`, "Pass --repo <owner/repo>.");
+  }
+  const g = memoReads(liveGit(ctx.env));
+  const localOrigin = await originSlug(g, cwd);
+  let targetRepo: string | undefined;
+  let ev: PullRequestEvent;
+  if (prFlag !== undefined) {
+    if (repoFlag !== undefined && localOrigin !== null && repoFlag.toLowerCase() !== localOrigin.toLowerCase()) {
+      stop({
+        slug: "gate-unlock-unresolved",
+        what: `--repo ${repoFlag} does not match checkout origin ${localOrigin}`,
+        fix: "Check out the PR's own repository before running 'eris gate ci'.",
+        docs: "docs/ERRORS.md#gate-unlock-unresolved",
+        exit: 3,
+      });
+    }
+    const slug = repoFlag ?? localOrigin;
+    if (slug === null) {
+      stop({
+        slug: "gate-unlock-unresolved",
+        what: `--pr ${prFlag}: this checkout has no hosted origin to resolve pull request #${prFlag}`,
+        fix: "Run from a checkout whose origin points to GitHub, or pass --repo <owner/repo>.",
+        docs: "docs/ERRORS.md#gate-unlock-unresolved",
+        exit: 3,
+      });
+    }
+    targetRepo = slug;
+    const top = await repoRoot(g, cwd);
+    const host = top !== null && localOrigin !== null && localOrigin.toLowerCase() === slug.toLowerCase() ? await originHost(g, top) : undefined;
+    const res = await g.run(["gh", "api", ...(host !== undefined ? ["--hostname", host] : []), `repos/${slug}/pulls/${prFlag}`], { timeoutMs: GH_TIMEOUT_MS });
+    if (!ok(res)) {
+      const detail = res.kind === "exit" ? `exit ${res.code}: ${res.stderr.toString("utf8").replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300)}` : res.kind;
+      eventInvalid(`${slug}#${prFlag}: gh api failed (${detail})`, `Check 'gh auth status' and that pull request #${prFlag} exists on ${slug}, then re-run.`);
+    }
+    ev = decodePrPayload(`${slug}#${prFlag}`, res.stdout.toString("utf8"));
+  } else {
+    const eventFile = eventFlag ?? ctx.env.GITHUB_EVENT_PATH ?? "";
+    if (eventFile === "") eventInvalid("no --event and no GITHUB_EVENT_PATH: there is no pull_request event to read");
+    let text: string;
+    try {
+      text = readFileSync(resolve(cwd, eventFile), "utf8");
+    } catch {
+      return eventInvalid(`${eventFile}: cannot read the event file`);
+    }
+    ev = decodeEvent(eventFile, text);
+  }
 
   const { ep, held } = await getOnlyEndpoint({ home, env: ctx.env, cwd, fetch: deps.fetch });
   const pr = ev.pull_request;
   const { key, from } = issueKeyFrom(pr.head.ref, pr.title);
-  const g = memoReads(liveGit(ctx.env));
-  const localOrigin = await originSlug(g, cwd);
   const eventRepo = pr.base.repo?.full_name;
   if (eventRepo !== undefined && localOrigin !== null && eventRepo.toLowerCase() !== localOrigin.toLowerCase()) {
     stop({
@@ -234,7 +288,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
       exit: 3,
     });
   }
-  const repo = eventRepo ?? localOrigin ?? undefined;
+  const repo = eventRepo ?? targetRepo ?? localOrigin ?? undefined;
   const policy = await fetchResolvedPolicy(ep, { issue: key ?? undefined, repo });
   held();
   const pulled = unwrap(policy);

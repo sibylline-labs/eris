@@ -7,12 +7,12 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { appendReceipt, computeGatesBundleSha, type GatesOrgBundle, type GatesSettings, sha256Hex } from "eris/gates-contract";
 import { checkGates } from "../plugins/gate/check";
-import { getOnlyFetch, issueKeyFrom, type KeySource, parseProfileLines, profileStrictlyHigher, resolveCiProfile } from "../plugins/gate/ci";
+import { decodePrPayload, getOnlyFetch, issueKeyFrom, isValidRepoSlug, type KeySource, parseProfileLines, profileStrictlyHigher, resolveCiProfile } from "../plugins/gate/ci";
 import { getOnlyEndpoint } from "../plugins/gate/ci-verb";
 import { resolveTargetHead } from "../plugins/gate/artifact";
 import { baseGap } from "../plugins/gate/contained";
@@ -1840,5 +1840,202 @@ describe("classifyMonotone", () => {
     ]) {
       expect(validateSurfacesYaml(bad).ok).toBe(false);
     }
+  });
+});
+
+describe("gate ci --pr", () => {
+  // admits: algorithmic: CLI input must stay a clean two-segment repo slug before building a gh api path; regex edge cases no type sees.
+  it("isValidRepoSlug accepts owner/repo and rejects traversal, dashes, extra slashes, and whitespace", () => {
+    expect(isValidRepoSlug("acme/shop")).toBe(true);
+    expect(isValidRepoSlug("sibylline-labs/eris.js")).toBe(true);
+    expect(isValidRepoSlug("org_1/repo-2")).toBe(true);
+    for (const bad of ["", "shop", "a/b/c", "../shop", "acme/..", "./shop", "acme/.", "-acme/shop", "acme/-shop", "acme/shop?x=1", "acme/shop foo", "acme/shop\n"]) {
+      expect({ bad, valid: isValidRepoSlug(bad) }).toEqual({ bad, valid: false });
+    }
+  });
+
+  // admits: boundary-io: gh api returns a bare PR object rather than a webhook wrapper; schema decode must accept valid PRs and fail closed on arrays, bad JSON, or missing fields.
+  it("decodePrPayload decodes a single PR object and rejects arrays, bad JSON, and missing fields", () => {
+    const { pull_request: pr } = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8")) as { pull_request: Record<string, unknown> };
+    (pr.head as Record<string, unknown>).sha = "a".repeat(40);
+    (pr.base as Record<string, unknown>).sha = "b".repeat(40);
+    const decoded = decodePrPayload("acme/shop#42", JSON.stringify(pr));
+    expect(decoded.pull_request.title).toBe(pr.title as string);
+    for (const bad of ["not json", "[]", "null", JSON.stringify({ title: "x" }), JSON.stringify({ pull_request: pr })]) {
+      let failed = false;
+      try {
+        decodePrPayload("acme/shop#42", bad);
+      } catch (e) {
+        expect(e).toBeInstanceOf(GateFailure);
+        expect((e as GateFailure).failure.slug).toBe("gate-ci-event-invalid");
+        failed = true;
+      }
+      expect({ bad, failed }).toEqual({ bad, failed: true });
+    }
+  });
+
+  /** Run `gate ci` with arbitrary args and a fake `gh` recording argv and bearer env visibility. */
+  async function runCiArgs(
+    cwd: string,
+    args: string[],
+    opts: { prBody?: string; ghExit?: number; extraEnv?: Record<string, string>; openPrs?: Parameters<FakeGh["list"]>[0]; extraDefaults?: Partial<GateDefaults> } = {},
+  ): Promise<Ran & { ghCalls: string[]; ghEnv: Record<string, boolean> }> {
+    const bin = realpathSync(mkdtempSync(join(sandbox, "pr-gh-")));
+    const callsFile = join(bin, "calls.log");
+    const envFile = join(bin, "env.json");
+    const bodyFile = join(bin, "pr.json");
+    const tsvFile = join(bin, "open-prs.tsv");
+    writeFileSync(tsvFile, (opts.openPrs ?? []).map(([n, head, commits, base = "main"]) => `${n}\t${head}\t${base}\t${commits.join(",")}\tfeat\tfalse\tUser\tdev\n`).join(""));
+    if (opts.prBody !== undefined) writeFileSync(bodyFile, opts.prBody);
+    const exitCode = opts.ghExit ?? 0;
+    const script = [
+      "#!/bin/sh",
+      `printf '%s\\n' "$*" >> '${callsFile}'`,
+      `if [ "$1 $2" = "api graphql" ]; then cat '${tsvFile}'; exit 0; fi`,
+      `printf '{"hasEris":%s,"hasOlympus":%s,"hasGh":%s}\\n' "$([ -n "\${ERIS_YAKS_TOKEN+x}" ] && echo true || echo false)" "$([ -n "\${OLYMPUS_TEST_TOKEN+x}" ] && echo true || echo false)" "$([ -n "\${GH_TOKEN+x}" ] && echo true || echo false)" > '${envFile}'`,
+      ...(exitCode !== 0 ? [`echo "gh: Not Found (HTTP 404)" >&2`, `exit ${exitCode}`] : [`cat '${bodyFile}'`, "exit 0"]),
+    ].join("\n");
+    writeFileSync(join(bin, "gh"), `${script}\n`);
+    chmodSync(join(bin, "gh"), 0o755);
+    let out = "";
+    let err = "";
+    const ctx = {
+      erisDir: REPO,
+      env: {
+        HOME: home,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        GIT_CEILING_DIRECTORIES: sandbox,
+        ERIS_CLONES_FILE: join(home, "none.json"),
+        ...(opts.extraEnv ?? {}),
+      },
+      stdout: { write: (s: string) => ((out += s), true) },
+      stderr: { write: (s: string) => ((err += s), true) },
+      format: "text" as const,
+    };
+    let code: number;
+    try {
+      code = await gateHandler({ reviews: freshReviews, ...(opts.extraDefaults ?? {}) }, { home, cwd, now: () => NOW, sleep: async () => {}, jitter: () => 0 })(["ci", ...args], ctx);
+    } catch (e) {
+      if (e instanceof CliExit) code = e.code;
+      else throw e;
+    }
+    const ghCalls = (() => {
+      try {
+        return readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean);
+      } catch {
+        return [];
+      }
+    })();
+    const ghEnv = (() => {
+      try {
+        return JSON.parse(readFileSync(envFile, "utf8")) as Record<string, boolean>;
+      } catch {
+        return {};
+      }
+    })();
+    return { code, out, err, ghCalls, ghEnv };
+  }
+
+  // admits: integration: real git checkout + fake gh subprocess + loopback gateway prove --pr matches --event output across all legs and strips eris/olympus bearers while preserving GH_TOKEN.
+  it("fetches PR via gh api using origin repo, runs all legs matching --event, and strips bearer env vars", async () => {
+    const { d, head, base } = shop();
+    const prObj = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8")).pull_request as Record<string, unknown>;
+    prObj.number = 42;
+    prObj.title = "ABC-1: change";
+    (prObj.head as Record<string, unknown>).sha = head;
+    (prObj.head as Record<string, unknown>).ref = "feat";
+    (prObj.base as Record<string, unknown>).sha = base;
+    (prObj.base as Record<string, unknown>).repo = { full_name: "acme/shop" };
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", signoff(head));
+    ledger(head);
+    const ev = event(head, base, { title: "ABC-1: change", ref: "feat", number: 42, repo: "acme/shop" });
+    const byEvent = await gateCi(d, ev, {}, [[42, head, [head]]]);
+    const erisTok = ["tok", "eris", "sentinel"].join("_");
+    const olympusTok = ["tok", "olympus", "sentinel"].join("_");
+    const ghTok = ["gho", "sentinel"].join("_");
+    const byPr = await runCiArgs(d, ["--pr", "42"], {
+      prBody: JSON.stringify(prObj),
+      openPrs: [[42, head, [head]]],
+      extraEnv: { ERIS_YAKS_TOKEN: erisTok, OLYMPUS_TEST_TOKEN: olympusTok, GH_TOKEN: ghTok },
+    });
+    expect(byEvent.code).toBe(0);
+    expect(byPr.code).toBe(0);
+    expect(byPr.out).toBe(byEvent.out);
+    expect(byPr.ghCalls.some((c) => c === "api --hostname github.com repos/acme/shop/pulls/42")).toBe(true);
+    expect(byPr.ghEnv).toEqual({ hasEris: false, hasOlympus: false, hasGh: true });
+    expect(seen.every((r) => r.method === "GET")).toBe(true);
+  });
+
+  // admits: integration: --repo mismatch against checkout origin must fail closed before calling gh or the gateway so receipts for another repo are never judged.
+  it("accepts matching --repo and rejects mismatching --repo before calling gh or gateway", async () => {
+    const { d, head, base } = shop();
+    const prObj = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8")).pull_request as Record<string, unknown>;
+    prObj.number = 7;
+    prObj.title = "ABC-1: change";
+    (prObj.head as Record<string, unknown>).sha = head;
+    (prObj.base as Record<string, unknown>).sha = base;
+    (prObj.base as Record<string, unknown>).repo = { full_name: "acme/shop" };
+    put("ABC-1", bound("plan-review", head));
+    put("ABC-1", signoff(head));
+    ledger(head);
+    const okRes = await runCiArgs(d, ["--pr", "7", "--repo", "ACME/SHOP"], { prBody: JSON.stringify(prObj), openPrs: [[7, head, [head]]] });
+    expect(okRes.code).toBe(0);
+    seen = [];
+    const mismatch = await runCiArgs(d, ["--pr", "7", "--repo", "other/repo"], { prBody: JSON.stringify(prObj) });
+    expect(mismatch.code).toBe(3);
+    expect(mismatch.err).toContain("slug: gate-unlock-unresolved");
+    expect(mismatch.ghCalls).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+
+  // admits: boundary-io: invalid flag combinations and values fail closed with gate-usage before spawning gh or hitting the gateway.
+  it("refuses --pr with --event, --repo alone, invalid --pr, and invalid --repo with zero side effects", async () => {
+    const { d, head, base } = shop();
+    const ev = event(head, base, { title: "ABC-1: change", ref: "feat" });
+    const badArgs: string[][] = [
+      ["--pr", "42", "--event", ev],
+      ["--repo", "acme/shop"],
+      ["--pr", "0"],
+      ["--pr", "-5"],
+      ["--pr", "abc"],
+      ["--pr", "12345678901"],
+      ["--pr", "42", "--repo", "not-a-slug"],
+      ["--pr", "42", "--repo", "../evil"],
+      ["--pr", "42", "--repo", "acme/.."],
+    ];
+    for (const args of badArgs) {
+      seen = [];
+      const r = await runCiArgs(d, args);
+      expect({ args, code: r.code }).toEqual({ args, code: 2 });
+      expect(r.err).toContain("slug: gate-usage");
+      expect(r.ghCalls).toEqual([]);
+      expect(seen).toEqual([]);
+    }
+  });
+
+  // admits: boundary-io: gh errors and malformed PR JSON must fail closed with gate-ci-event-invalid before contacting the gateway.
+  it("fails closed with gate-ci-event-invalid on gh failure or invalid PR JSON before contacting gateway", async () => {
+    const { d } = shop();
+    const ghFail = await runCiArgs(d, ["--pr", "99"], { ghExit: 1 });
+    expect(ghFail.code).toBe(3);
+    expect(ghFail.err).toContain("slug: gate-ci-event-invalid");
+    expect(seen).toEqual([]);
+
+    const badJson = await runCiArgs(d, ["--pr", "99"], { prBody: '{"title":"incomplete"}' });
+    expect(badJson.code).toBe(3);
+    expect(badJson.err).toContain("slug: gate-ci-event-invalid");
+    expect(seen).toEqual([]);
+  });
+
+  // admits: boundary-io: without a hosted origin or explicit --repo, --pr cannot guess which repository to query and must fail closed.
+  it("fails closed with gate-unlock-unresolved when checkout has no origin and --repo is omitted", async () => {
+    const d = realpathSync(mkdtempSync(join(sandbox, "no-origin-")));
+    git(d, "init", "-q", "-b", "main");
+    const r = await runCiArgs(d, ["--pr", "12"]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain("slug: gate-unlock-unresolved");
+    expect(r.ghCalls).toEqual([]);
+    expect(seen).toEqual([]);
   });
 });

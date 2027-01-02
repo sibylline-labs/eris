@@ -2227,10 +2227,11 @@ its default rung (U0/U1 auto, U2/U3 human-after). Exit 3.
 
 ### gate-ci-event-invalid
 
-`eris gate ci` could not read a `pull_request` event: no `--event` and no `GITHUB_EVENT_PATH`, the
-file is unreadable or not JSON, or it lacks `pull_request.title`, `.head.ref`, `.head.sha`,
-`.base.sha` or `.user.login` (each sha a full 40-hex commit). It fails closed: nothing is fetched. Run
-it from a workflow triggered by `pull_request`, with `--event "$GITHUB_EVENT_PATH"`
+`eris gate ci` could not read a `pull_request` event: no `--event`, no `GITHUB_EVENT_PATH`, and no
+`--pr`; the file is unreadable or not JSON; `gh api` failed when `--pr` was passed; or the payload
+lacks `pull_request.title`, `.head.ref`, `.head.sha`, `.base.sha` or `.user.login` (each sha a full
+40-hex commit). It fails closed: nothing is fetched from the gateway. Run it from a workflow triggered
+by `pull_request` with `--event "$GITHUB_EVENT_PATH"`, or locally with `--pr <N>`
 ([GATE.md](GATE.md#ci)). Exit 3.
 
 ### gate-issue-missing

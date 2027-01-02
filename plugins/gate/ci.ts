@@ -56,9 +56,27 @@ export const PullRequestEvent = Schema.Struct({
 });
 export type PullRequestEvent = typeof PullRequestEvent.Type;
 
+/** Positive pull request number (1..10 digits, no leading zero). */
+export const PR_NUMBER_RE = /^[1-9][0-9]{0,9}$/;
+const REPO_SLUG_RE = /^[A-Za-z0-9_.][A-Za-z0-9_.-]*\/[A-Za-z0-9_.][A-Za-z0-9_.-]*$/;
+
+/** True when `slug` is a clean two-segment `owner/repo` identifier with no dot-traversal or leading dash. */
+export function isValidRepoSlug(slug: string): boolean {
+  if (!REPO_SLUG_RE.test(slug)) return false;
+  const [owner, name] = slug.split("/");
+  return owner !== undefined && name !== undefined && owner !== "." && owner !== ".." && name !== "." && name !== "..";
+}
+
 /** Stop with `gate-ci-event-invalid` naming `what`. */
-export function eventInvalid(what: string): never {
-  return precondition("gate-ci-event-invalid", what, 'Run gate ci on a pull_request event: --event "$GITHUB_EVENT_PATH" from a workflow triggered by pull_request.');
+export function eventInvalid(what: string, fix = 'Run gate ci on a pull_request event: --event "$GITHUB_EVENT_PATH" (from a workflow triggered by pull_request) or --pr <N>. '): never {
+  return precondition("gate-ci-event-invalid", what, fix.trimEnd());
+}
+
+function decodePullRequestEvent(where: string, raw: unknown, fix?: string): PullRequestEvent {
+  const decoded = decodeResult(PullRequestEvent, raw);
+  if (decoded._tag === "Success") return decoded.success;
+  const first = decoded.failure.issues[0];
+  return eventInvalid(`${where}: not a pull_request event (${first === undefined ? "undecodable" : `${first.path.join(".") || "event"}: ${first.message}`})`, fix);
 }
 
 /** The event file's text, decoded, or `gate-ci-event-invalid` naming why. */
@@ -69,10 +87,22 @@ export function decodeEvent(where: string, text: string): PullRequestEvent {
   } catch {
     return eventInvalid(`${where}: not JSON`);
   }
-  const decoded = decodeResult(PullRequestEvent, raw);
-  if (decoded._tag === "Success") return decoded.success;
-  const first = decoded.failure.issues[0];
-  return eventInvalid(`${where}: not a pull_request event (${first === undefined ? "undecodable" : `${first.path.join(".") || "event"}: ${first.message}`})`);
+  return decodePullRequestEvent(where, raw);
+}
+
+/** A single pull request JSON object from `gh api repos/<owner>/<repo>/pulls/<N>`, wrapped and decoded through `PullRequestEvent`. */
+export function decodePrPayload(where: string, text: string): PullRequestEvent {
+  const fix = "Check 'gh auth status' and that the pull request exists, then re-run 'eris gate ci --pr <N>'.";
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return eventInvalid(`${where}: not JSON`, fix);
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return eventInvalid(`${where}: expected a pull request JSON object`, fix);
+  }
+  return decodePullRequestEvent(where, { pull_request: raw }, fix);
 }
 
 const REF_KEY = /(?:^|\/)([a-z]{2,5}-[0-9]+)(?:-|$)/i;

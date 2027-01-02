@@ -1068,7 +1068,10 @@ the artifact matches on any host.
 ## ci
 
 The required check a repo's CI runs on a pull request. It reads the `pull_request` event (`--event`,
-default `$GITHUB_EVENT_PATH`), fetches the hosted policy that governs the PR and the org's settings on the
+default `$GITHUB_EVENT_PATH`) or, for a local preflight, fetches the pull request directly with
+`--pr <N>` (`--repo <owner/repo>`, default: checkout `origin`, mutually exclusive with `--event`) via
+`gh api repos/<owner>/<repo>/pulls/<N>` with eris bearers stripped from the subprocess environment.
+It fetches the hosted policy that governs the PR and the org's settings on the
 `eris login` bearer (`ERIS_YAKS_TOKEN` and `ERIS_YAKS_URL` on a runner), and decides under that posture: a
 locally pulled tree is never read. The gateway picks the policy from the PR's issue and repository: the
 org's override for that project, team or repository when there is one, held to the org's floor, else the
