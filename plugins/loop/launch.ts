@@ -7,7 +7,7 @@
  * runtime's `prepare` last) → `claude` on PATH (built-in runtime) → resolve multiplexer (refusing
  * `--multiplexer rex` before any request or claim) → resolve a yak id → the `--stack-on` PR, read
  * with `gh` in `--cwd` → the live-session check over legacy Claude, Rex and every supplied runtime
- * (unless `--force`) → the review round cap (review-cap.ts) → one WARN naming the repo bootstrap parts `--cwd` lacks → `--force` releases
+ * (unless `--force`, and held against a second launch of the same loop until this one ends) → the review round cap (review-cap.ts) → one WARN naming the repo bootstrap parts `--cwd` lacks → `--force` releases
  * the ledger's prior claim → reserve the claim (unless `--unclaimed` or a claimless slug) → the
  * org's tree, pulled when the claim names a newer bundle → the body of the loop from the policy that governs the issue → the prompt (the build's lines after the `Hand-back:` line) → spawn (in Rex or
  * headless) → bind (persisting Rex coordinates when on Rex) → In Progress → the receipt.
@@ -37,7 +37,7 @@ import { missingBootstrap } from "../../src/cli/gateway";
 import { readLoopBody } from "./body";
 import { bindClaim, heldClaim, releaseClaim, type Reserved, reserveClaim, type RexCoords, RUNTIME } from "./claims";
 import { claudeOnPath, liveSessions, spawnClaude, wakeSettings } from "./claude";
-import { normaliseMaxLoops, readHostsPolicy, rexLoops, takeSlot, type Ticket } from "./capacity";
+import { normaliseMaxLoops, readHostsPolicy, rexLoops, takeSlot, type Ticket, holdLaunch } from "./capacity";
 import { attemptFor, type CloudPlan, CLOUD_RUNTIME, cloudHostLine, cloudNote, cloudPointers, planCloud, refuseLiveCloud, settleAttempt, startCloud } from "./cloud";
 import { childEnv, endpoint, type Run, runtimeEnv, treeOf } from "./deps";
 import { launchOnHost } from "./delegate";
@@ -172,7 +172,7 @@ function overflowAllowed(run: Run, input: LaunchInput, place: string | null): bo
 }
 
 export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched> {
-  const held: Ticket[] = [];
+  const held: Pick<Ticket, "drop">[] = [];
   try {
     return await launchHolding(run, input, held);
   } finally {
@@ -180,8 +180,8 @@ export async function launchLoop(run: Run, input: LaunchInput): Promise<Launched
   }
 }
 
-/** The launch, adding to `held` the slot it takes on this machine. */
-async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Promise<Launched> {
+/** The launch, adding to `held` what it reserves on this machine. */
+async function launchHolding(run: Run, input: LaunchInput, held: Pick<Ticket, "drop">[]): Promise<Launched> {
   if (input.loop === undefined || input.issue === undefined) usage("launch requires <loop> <ISSUE|YAK-ID>");
   if (input.cwd === undefined) usage("launch requires --cwd <abs>: the target repo the session runs in");
   const slug = normaliseSlug(input.loop);
@@ -254,6 +254,8 @@ async function launchHolding(run: Run, input: LaunchInput, held: Ticket[]): Prom
   }
   const { issue, yak } = await resolveTarget(run, input.issue, cwd);
   const stackOn = stackPr === undefined ? undefined : await resolveStackOn(run, stackPr, cwd);
+  // Held before the check, so a second launch finds either this reservation or the session it leaves.
+  if (!input.force) held.push(holdLaunch(run, issue, slug));
   if (!input.force) await refuseLive(run, issue, slug, unclaimed, cwd);
   if (cloud !== null && !input.force) await refuseLiveCloud(run, issue, unclaimed ? slug : undefined);
   await refuseReviewCap(run, { slug, issue, cwd });

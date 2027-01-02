@@ -91,6 +91,8 @@ successor's entry survives its predecessor's late hand-back.
    supplied runtime offers no `attach` command), then a yak id resolved to its issue.
 3. Unless `--force`: refuse while a local loop session (legacy, Rex, or supplied runtime) on the
    issue is still at work. With `--unclaimed`, only a session of the same loop counts.
+   A second launch of the same loop on the issue is also refused (`loop-usage`) while the first is
+   still starting on this machine, before its session exists.
    For the `adversarial-review` loop, with or without `--force`: refuse at the [review round
    cap](#review-rounds).
    Then one `WARN` names each part of the [repo bootstrap](#repo-bootstrap) `--cwd` lacks, if any; the
