@@ -199,8 +199,11 @@ const artifactFile = () => {
 };
 
 const posts = () => seen.filter((s) => s.method === "POST" && s.path === "/v1/gates/receipts").map((s) => JSON.parse(s.body) as { comment_id: string; receipt: Record<string, unknown>; prose: string });
-/** A final-gates receipt's text evidence bar the `recorded-at:` line naming whatever commit the suite runs at. */
-const declared = (evidence: unknown) => (evidence as { content: string }[]).map((e) => e.content).filter((c) => !c.startsWith("recorded-at: "));
+/** A final-gates receipt's text evidence bar lines auto-appended from whatever commit the suite runs at (`recorded-at:` and merge-inferred `why: main-merge (...)`). */
+const declared = (evidence: unknown) =>
+  (evidence as { content: string }[])
+    .map((e) => e.content)
+    .filter((c) => !c.startsWith("recorded-at: ") && !/^why: main-merge \([0-9a-f]{12}\)$/.test(c));
 
 const report: GateReviewReport = {
   schema: "review-report@1",

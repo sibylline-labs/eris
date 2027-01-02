@@ -49,6 +49,8 @@ export interface WriteRun {
 export declare const SLOW_STEP_MS = 5000;
 /** Runs `fn`; when it outlasts `SLOW_STEP_MS`, says what it is waiting on, then how long it took. Quiet for a fast step. */
 export declare function timedStep<A>(run: Pick<WriteRun, "progress">, label: string, fn: () => Promise<A>, slowMs?: number): Promise<A>;
+/** Collapse a `--why` value to a single clean line: strip ANSI escapes, replace line breaks/control/format chars with spaces, collapse whitespace, and trim. */
+export declare function sanitizeWhy(raw: string): string;
 /** Gate names and issue keys are checked before anything is hashed or sent. */
 export declare function validateTarget(gates: ReadonlyArray<string>, issue: string): void;
 /** A file's bytes, or `gate-file-unreadable` naming the path (never its bytes). */
@@ -68,6 +70,7 @@ export declare function readReviewReportFile(cwd: string, path: string): ParsedG
 export declare function refuseSecretFlags(flags: {
     readonly "--authorized"?: string | undefined;
     readonly "--reason"?: string | undefined;
+    readonly "--why"?: string | undefined;
 }, extra?: ExtraSecretRules): void;
 /** What one receipt by `actor` vouches for: itself as a human on a human grant (excluding non-reviewer identities), and each independent report it reviewed itself. */
 export declare function vouchedBy(actor: string, authorized: string | undefined, reports: ReadonlyArray<GateReviewReport>, actorInfo?: GateActor): KnownActors;
@@ -117,6 +120,8 @@ export interface RecordInput {
     readonly impact?: GateUserImpact | undefined;
     readonly authorized?: string | undefined;
     readonly reason?: string | undefined;
+    /** Optional explanation of why this receipt was recorded, appended as a `why: <reason>` text evidence entry. */
+    readonly why?: string | undefined;
     readonly evidence: ReadonlyArray<EvidenceInput>;
     /** The ref an `understand-scope` receipt's crossed surfaces are measured from (`origin/main` when absent). */
     readonly base?: string | undefined;

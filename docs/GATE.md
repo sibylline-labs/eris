@@ -145,6 +145,13 @@ file, and appends one `gate-receipt@v2` record. stdout is the new comment's id, 
   eris gate record door-signoff --issue <KEY> --verdict PASS --artifact <committed-note-on-pr-branch> --evidence "door: <door>" --mandate <handle>
   ```
 - `--rubric <name@version>` (repeatable) records each rubric the artifact was judged against.
+- `--why <reason>` appends a sanitized single-line `why: <reason>` text evidence entry explaining why
+  the receipt was recorded (rejected if empty/whitespace, over 16 KiB, or secret-bearing). When
+  `--why` is omitted and no caller `why:` line is supplied, `record` checks whether `HEAD` is a merge
+  commit (2+ parents) and the issue already has an earlier receipt for the same gate; when both hold,
+  it appends `why: main-merge (<12-hex HEAD sha>)`. Git and listing errors fail open (omitting `why:`)
+  so recording is never blocked, and non-merge commits make no extra receipt listing call. Existing
+  `gate-receipt@v2` and `gate-receipt@v3` schemas are unchanged.
 - `--impact U0|U1|U2|U3` proposes the issue's user-impact class. A later receipt lowers a U2 or U3
   class only with `--authorized <grant>` or a `gate:lower_impact` mandate.
 - A write the store rate-limits is retried a bounded number of times under the same comment id,

@@ -107,7 +107,7 @@ import { FINAL_GATES, locateArtifact, rebuildEvidence, recordedAtEvidence } from
 import { type EvidenceKind, owedBy, unmet } from "./burden";
 import { assertValidListing, precondition, stop, unwrap, usage } from "./failure";
 import { effectiveClass } from "./floor";
-import { type Git, repoRoot } from "./git";
+import { type Git, mergeCommitHead, repoRoot } from "./git";
 import { activeReplaces, isFloorGate, parseReplacesLines } from "./impact";
 import type { PulledTree, ReceiptLink } from "./index";
 import { doorSignoffMandateCommands, lowerImpactMandateCommands, proseCutoverState, type ReceiptMandateVerb, SURFACE_WIDEN } from "./mandate";
@@ -151,6 +151,12 @@ export async function timedStep<A>(run: Pick<WriteRun, "progress">, label: strin
 }
 
 const ACTOR_BEARER_TOKEN_RE = /(?:^|[^A-Za-z0-9_])(?:mnd|mct|sib)_[A-Za-z0-9_-]{16,}/i;
+const WHY_ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
+/** Collapse a `--why` value to a single clean line: strip ANSI escapes, replace line breaks/control/format chars with spaces, collapse whitespace, and trim. */
+export function sanitizeWhy(raw: string): string {
+  return raw.replace(WHY_ANSI_RE, "").replace(/[\r\n\t\p{Cc}\p{Cf}\u034F\u2028\u2029]+/gu, " ").replace(/\s+/g, " ").trim();
+}
 
 /** The secret rules that match anywhere in `value`, once each. A scan that cannot run stops the write, quoting neither the text nor the error. */
 function secretRulesIn(value: unknown, extra: ExtraSecretRules | undefined): string[] {
@@ -274,7 +280,7 @@ function refuseSecrets(read: ReadonlyArray<ReadEvidence>, extra: ExtraSecretRule
 }
 
 /** The operator text a receipt carries, refused like its evidence. Runs before any error that quotes a flag, so none prints what this one withholds. */
-export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined }, extra?: ExtraSecretRules): void {
+export function refuseSecretFlags(flags: { readonly "--authorized"?: string | undefined; readonly "--reason"?: string | undefined; readonly "--why"?: string | undefined }, extra?: ExtraSecretRules): void {
   const leaked = Object.entries(flags).flatMap(([flag, text]) => {
     const rules = secretRulesIn(text, extra);
     return rules.length > 0 ? [`${flag} holds a secret (${rules.join(", ")})`] : [];
@@ -486,6 +492,8 @@ export interface RecordInput {
   readonly impact?: GateUserImpact | undefined;
   readonly authorized?: string | undefined;
   readonly reason?: string | undefined;
+  /** Optional explanation of why this receipt was recorded, appended as a `why: <reason>` text evidence entry. */
+  readonly why?: string | undefined;
   readonly evidence: ReadonlyArray<EvidenceInput>;
   /** The ref an `understand-scope` receipt's crossed surfaces are measured from (`origin/main` when absent). */
   readonly base?: string | undefined;
@@ -594,7 +602,17 @@ async function supersededReplaces(gate: string, texts: ReadonlyArray<string>, lo
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
   validateTarget([input.gate], input.issue);
   validateActor(input.actor, run.extraSecretRules);
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason }, run.extraSecretRules);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason, "--why": input.why }, run.extraSecretRules);
+  let explicitWhyLine: string | undefined;
+  if (input.why !== undefined) {
+    const cleanedWhy = sanitizeWhy(input.why);
+    if (cleanedWhy === "") usage("--why is empty", "Pass a non-empty reason (e.g. --why 'remediation round 2').");
+    explicitWhyLine = `why: ${cleanedWhy}`;
+    const whyBytes = Buffer.byteLength(explicitWhyLine);
+    if (whyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", whyBytes);
+    const whySecrets = secretRulesIn(explicitWhyLine, run.extraSecretRules);
+    if (whySecrets.length > 0) stopOnSecrets([`--why holds a secret (${whySecrets.join(", ")})`]);
+  }
   if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
     usage(
       `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
@@ -893,6 +911,33 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // The names alone: beside the commit's sha, a repo named for a vendor reads as that vendor's key.
   if (recordedAt !== null && [recordedAt.branch, recordedAt.pushed].some((name) => secretRulesIn(name, run.extraSecretRules).length > 0)) stopOnSecrets(["the branch name holds a secret"]);
   if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });
+  if (explicitWhyLine !== undefined) {
+    evidence.push({ kind: "text", content: explicitWhyLine, sha256: sha256Hex(explicitWhyLine) });
+  } else if (verdict !== "SKIPPED" && !evidenceLines(textsOf(read)).some((l) => /^why:\s*\S/i.test(l))) {
+    // Auto-infer `why: main-merge (<12-hex>)` only when HEAD is a merge commit (2+ parents) AND
+    // the issue already has an earlier receipt for this gate. Check git first so non-merge commits
+    // make no extra receipt listing call; fail open if either check cannot determine it.
+    let mergeSha: string | null = null;
+    try {
+      const headDir = located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd;
+      mergeSha = await mergeCommitHead(run.g, headDir);
+    } catch {
+      mergeSha = null;
+    }
+    if (mergeSha !== null) {
+      let hasPriorForGate = false;
+      try {
+        const prior = priorMemo ?? (await priorReceipts(run, input.issue));
+        hasPriorForGate = prior.receipts.some((r) => r.gate === input.gate);
+      } catch {
+        hasPriorForGate = false;
+      }
+      if (hasPriorForGate) {
+        const inferredWhy = `why: main-merge (${mergeSha})`;
+        evidence.push({ kind: "text", content: inferredWhy, sha256: sha256Hex(inferredWhy) });
+      }
+    }
+  }
   const [firstRubric, ...moreRubrics] = input.rubrics ?? [];
   const receipt: GateReceiptV2 = {
     schema: GATE_RECEIPT_SCHEMA,
