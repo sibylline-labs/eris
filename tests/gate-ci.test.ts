@@ -208,13 +208,14 @@ function crissCross(later: "fix" | "feat", seed: (d: string) => void = () => {})
 }
 
 /** The recorded fixture event with the checkout's shas filled in, and `pr` overriding its fields. */
-function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number | null; repo?: string } = {}): string {
+function event(head: string, base: string, pr: { title?: string; ref?: string; login?: string; number?: number | null; repo?: string; labels?: string[] } = {}): string {
   const ev = JSON.parse(readFileSync(join(REPO, "tests", "fixtures", "gate-ci", "pull_request.json"), "utf8"));
   ev.pull_request.head.sha = head;
   ev.pull_request.base.sha = base;
   if (pr.title !== undefined) ev.pull_request.title = pr.title;
   if (pr.ref !== undefined) ev.pull_request.head.ref = pr.ref;
   if (pr.login !== undefined) ev.pull_request.user.login = pr.login;
+  if (pr.labels !== undefined) ev.pull_request.labels = pr.labels.map((name) => ({ name }));
   if (pr.number === null) {
     delete ev.number;
     delete ev.pull_request.number;
@@ -1322,6 +1323,51 @@ describe("eris gate ci: an untracked PR", () => {
     const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
     expect({ code: r.code, out: r.out }).toEqual({ code: 3, out: `${await policyRow()}@issue\t-\tnone\n@surface-path\tsrc/auth/login.ts\n@ci\tsurfaces\tfail\n@ci\tmonotone\tpass\n` });
     expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+
+  // admits: integration: untracked/bot PRs touching a gates.yaml-protected file or deleting gates.yaml must fail gate-ci-bot-surface even with no .claude/surfaces.yml.
+  it("fails an allowlisted bot's PR that touches a gates.yaml-protected file (gate-ci-bot-surface)", async () => {
+    const { d, head, base } = shop(
+      (dir) => write(dir, "src/guarded/a.ts", "export const v = 2;\n"),
+      (dir) => {
+        write(dir, "src/guarded/a.ts", "export const v = 1;\n");
+        write(dir, "gates.yaml", "schema: gates-policy@2\nrules:\n  - id: guarded\n    when:\n      paths:\n        - src/guarded/**\n    require:\n      - receipt:adversarial-review\n");
+      },
+    );
+    const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect(r.code).toBe(3);
+    expect(r.out).toContain("@surface-path\tsrc/guarded/a.ts\n");
+    expect(r.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+
+  // admits: integration: untracked/bot PRs matching a branch-only or label-only gates.yaml rule must fail gate-ci-bot-surface.
+  it("fails an allowlisted bot's PR matching branch-only or label-only gates.yaml rules", async () => {
+    const branchRepo = shop(
+      (dir) => write(dir, "README.md", "updated\n"),
+      (dir) => {
+        write(dir, "README.md", "initial\n");
+        write(dir, "gates.yaml", "schema: gates-policy@2\nrules:\n  - id: rel\n    when:\n      branches:\n        - release/**\n    require:\n      - receipt:adversarial-review\n");
+      },
+    );
+    const br = await gateCi(branchRepo.d, event(branchRepo.head, branchRepo.base, { ref: "release/v1", title: "Update release", login: "renovate[bot]" }));
+    expect(br.code).toBe(3);
+    expect(br.out).toContain("@surface-path\tgates.yaml\n");
+    expect(br.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(br.err).toContain("slug: gate-ci-bot-surface");
+
+    const labelRepo = shop(
+      (dir) => write(dir, "README.md", "updated\n"),
+      (dir) => {
+        write(dir, "README.md", "initial\n");
+        write(dir, "gates.yaml", "schema: gates-policy@2\nrules:\n  - id: hotfix\n    when:\n      labels:\n        - hotfix\n    require:\n      - receipt:adversarial-review\n");
+      },
+    );
+    const lr = await gateCi(labelRepo.d, event(labelRepo.head, labelRepo.base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]", labels: ["hotfix"] }));
+    expect(lr.code).toBe(3);
+    expect(lr.out).toContain("@surface-path\tgates.yaml\n");
+    expect(lr.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(lr.err).toContain("slug: gate-ci-bot-surface");
   });
 
   // admits: integration: untracked PRs (bot_allowlist and untracked_prs: warn|allow) must run the monotone leg with no surface-widen waiver, failing closed on widened ratchets, vocabularies, and review skills while allowing clean ratchet tightening.

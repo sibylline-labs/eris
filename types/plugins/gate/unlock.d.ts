@@ -50,10 +50,14 @@
  * `define-future` receipts must carry PR-range provenance (`defineFutureBoundToPr`): either a
  * committed `git` artifact matching the repo on a commit of this PR (`fork..head`), or a verified
  * `file` artifact (such as `<git-dir>/eris/...`) carrying a `recorded-at:` evidence line matching the
- * repo on a commit of this PR (`fork..head`). `user_impact` and `surface-widen` receipts
+ * repo on a commit of this PR (`fork..head`). `understand-scope` receipts carrying a held
+ * `one-way-door` trigger (inline or in verified artifact bytes, monotonically across history) raise
+ * `@door` to `one-way` even when `define-future` is empty and `user_impact` is `U1`, and fail closed
+ * on tampered digests, failing/unauthorized verdicts, unverifiable artifact bytes, or unbound
+ * receipts (`understandScopeBound`). `user_impact` and `surface-widen` receipts
  * stay strictly bound to the PR head (`boundToHead`). Stale or unbound receipts fail closed to
- * one-way / uncovered while earlier `define-future` history and guarded `U2`/`U3` classes remain
- * monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
+ * one-way / uncovered while earlier `define-future` history, `understand-scope` `one-way-door`
+ * triggers, and guarded `U2`/`U3` classes remain monotonic. A two-way merge prints `@door two-way` and `@unlock not-needed`
  * unless it carries a non-tighter governance diff, a crossed or reached surface is locked, doctrine cannot
  * be read or has no active posture, or the posture holds two-way doors for a human. Hard rules run before
  * any `not-needed` return, including when no surface, governance file, or linked door is crossed. A one-way
@@ -72,7 +76,7 @@
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
  * else `gate-unlock-human`, naming every reason.
  */
-import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
+import { type DoctrinePolicy, type DoctrineRead, type GatesPolicyFile, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type CommitBound, type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { linkedDoors, registryAt } from "./landing";
@@ -111,7 +115,7 @@ export declare const LINEAR_REVIEW_DISPATCH: {
 export declare function linearReviewDispatch(issue: string, pr: number | undefined): string;
 export interface MergeDoor {
     readonly door: "one-way" | "two-way";
-    /** What decided it: `define-future`, `define-future <status>`, `rung <R> (<class>)` or `unclassified`. */
+    /** What decided it: `define-future`, `define-future <status>`, `understand-scope (one-way-door)`, `understand-scope <status>`, `rung <R> (<class>)` or `unclassified`. */
     readonly source: string;
 }
 /**
@@ -128,6 +132,18 @@ export declare function mergeDoor(input: {
     readonly defineFutures?: ReadonlyArray<{
         readonly receipt: GateReceipt;
         readonly bytes: Uint8Array | null;
+    }> | undefined;
+    /** Latest understand-scope receipt on the issue, its verified status, and its verified artifact bytes (null: unverified). */
+    readonly understandScope?: {
+        readonly receipt: GateReceipt;
+        readonly status: string;
+        readonly bytes?: Uint8Array | null | undefined;
+    } | undefined;
+    /** Every understand-scope receipt on the issue, with its recorded bytes (null: none verifies; a skip records none) and whether any evidence digest failed. */
+    readonly understandScopes?: ReadonlyArray<{
+        readonly receipt: GateReceipt;
+        readonly bytes: Uint8Array | null;
+        readonly badDigest?: boolean | undefined;
     }> | undefined;
     readonly classed: ReadonlyArray<GateReceipt>;
     /** Pre-resolved head-bound effective class (when supplied, overrides `effectiveClass(classed)`). */
@@ -166,8 +182,10 @@ export interface UnlockInput {
     readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches and match `gates.yaml` `when.branches`. */
     readonly headBranch?: string | undefined;
+    /** The PR's labels (e.g. GitHub `pull_request.labels[].name`); used to match `gates.yaml` `when.labels` (omitted fails closed). */
+    readonly labels?: readonly string[] | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -229,6 +247,16 @@ export declare function hardRule(action: UnlockAction, facts: {
 }): string | null;
 /** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export declare function ttlMs(ttl: string): number;
+/**
+ * The repo's `gates.yaml` committed at `rev`, decoded strictly as `gates-policy@2`; null only when `rev` has no such entry.
+ * Symlinks, gitlinks, non-regular entries, oversized files, and invalid policies fail closed (`gate-policy-invalid`); git failures stop (`gate-unlock-unresolved`).
+ */
+export declare function gatesPolicyAt(g: Git, top: string, rev: string, label: string): Promise<GatesPolicyFile | null>;
+/**
+ * Refuse (`gate-policy-invalid`) when any `gates.yaml` `surfaces.*.class_taxonomy` path or any of its
+ * ancestor directories is a symlink or gitlink in `rev`.
+ */
+export declare function assertRegularGatesPolicyTree(g: Git, top: string, rev: string, label: string, policy: GatesPolicyFile | null): Promise<void>;
 /** A linked door the change reaches, and the surface that links it. */
 export interface Reached {
     readonly surface: string;
@@ -271,6 +299,18 @@ export declare function announceCommand(input: Pick<UnlockInput, "issue" | "acti
  * repos, and git errors all fail closed (AU1, AU3).
  */
 export declare function defineFutureBoundToPr(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
+/**
+ * Whether a passing `understand-scope` receipt is bound to this PR (`fork..head` and branch):
+ * a `git` artifact with a full 40-hex commit matching `expectedRepo`, or a `file` artifact carrying
+ * `recorded-at:` provenance matching `expectedRepo`, whose recorded commit lies strictly in
+ * `fork..head` (equal to or an ancestor of `head`, and not an ancestor of the merge-base `fork`).
+ * When recorded on an earlier commit (`commit !== head`), it must carry branch provenance matching
+ * the checked branch (`isCheckedBranch === "yes"`): empty branches (detached earlier recording) and
+ * `"unknown"` (detached checkout without `headBranch`) fail closed. Unbound file receipts,
+ * missing/malformed repos, wrong repos, base/older-slice commits, off-branch commits, and git
+ * errors all fail closed (AU1, AU3).
+ */
+export declare function understandScopeBound(g: Git, top: string, receipt: Pick<GateReceipt, "artifact" | "evidence">, head: string, fork: string, expectedRepo: string, headBranch?: string): Promise<CommitBound>;
 /** Whether `receipt` carries a text evidence line exactly `line`. */
 export declare const carriesLine: (receipt: GateReceipt, line: string) => boolean;
 /** Head binding target for `humanSignoff` / `gateHumanSignoff`: requires a git artifact bound to `headSha` (relative to `base`). */

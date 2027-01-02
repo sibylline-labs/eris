@@ -48,8 +48,8 @@ function clean(line: string): string {
 
 /** Every candidate line: the text evidence, then the artifact's lines. */
 export function evidenceLines(texts: ReadonlyArray<string>, bytes?: Uint8Array): string[] {
-  const artifact = bytes === undefined ? [] : new TextDecoder().decode(bytes).split("\n");
-  return [...texts.flatMap((t) => t.split("\n")), ...artifact].map(clean).filter((l) => l !== "");
+  const artifact = bytes === undefined ? [] : new TextDecoder().decode(bytes).split(/\r\n|[\r\n\u2028\u2029]/);
+  return [...texts.flatMap((t) => t.split(/\r\n|[\r\n\u2028\u2029]/)), ...artifact].map(clean).filter((l) => l !== "");
 }
 
 /** The value after `key:` on each line that starts with it (case-insensitive), non-empty only. */

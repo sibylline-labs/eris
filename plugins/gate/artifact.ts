@@ -178,7 +178,7 @@ export async function rebuildDiff(g: Git, cwd: string, evidence: ReadonlyArray<s
 /** The gate a slice's last proof is recorded under. */
 export const FINAL_GATES = "final-gates";
 
-/** The evidence item that says where a `final-gates` or file-backed `define-future` receipt was recorded: a branch pushed under another name carries both. */
+/** The evidence item that says where a `final-gates` or file-backed `define-future`/`understand-scope` receipt was recorded: a branch pushed under another name carries both. */
 const RECORDED_AT_LINE = /^recorded-at: repo=(\S+) head=([0-9a-f]{40})(?: branch=([^ \x00-\x1f\x7f]+))?(?: pushed=([^ \x00-\x1f\x7f]+))?$/;
 
 /** The branch checked out in `top`, and the `origin` branch it tracks; undefined where it has none. */

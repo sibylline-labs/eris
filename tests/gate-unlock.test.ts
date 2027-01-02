@@ -181,6 +181,9 @@ beforeAll(() => {
           { status: 201 },
         );
       }
+      if (req.method === "GET" && url.pathname.startsWith("/v1/gates/artifacts/")) {
+        return Response.json({ status: 404, code: "artifact_not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
+      }
       return Response.json({ status: 404, code: "not_found" }, { status: 404, headers: { "content-type": "application/problem+json" } });
     },
   });
@@ -2440,5 +2443,104 @@ describe("gate check --unlock", () => {
         crossings: ["auth"],
       }),
     ).toEqual({ door: "one-way", source: "define-future" });
+  });
+
+  // admits: boundary-io: exercises the real ERIS / compiled ERIS_BIN binary oracle over loopback HTTP for `eris gate check --unlock merge` when understand-scope carries a held one-way-door trigger with empty define-future and U1.
+  it("raises @door to one-way in the compiled binary when understand-scope carries a held one-way-door trigger with empty define-future and U1", async () => {
+    /** When the compiled ERIS_BIN binary ignores understand-scope triggers on --unlock merge, a one-way change with empty define-future and U1 exits 0 with @door two-way and @unlock not-needed — observed via the real ERIS / ERIS_BIN subprocess over loopback HTTP. */
+    const f = makeRepoWithSurface("scope-one-way-trigger-oracle");
+    const runErisCli = async (args: string[], cwd: string) => {
+      const head = git(cwd, ["rev-parse", "HEAD"]);
+      gh.list([[1, head, [head]]]);
+      const proc = Bun.spawn([ERIS, ...args], {
+        cwd,
+        env: {
+          PATH: gh.path,
+          HOME: home,
+          GIT_CEILING_DIRECTORIES: sandbox,
+          NO_COLOR: "1",
+          ...oracleEnv(),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, out, err };
+    };
+    const textEv = (content: string) => ({ kind: "text", content, sha256: sha256Hex(content) });
+    const unlockArgs = ["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile];
+
+    // 1. Inline `trigger: one-way-door` + empty define-future + U1 -> exit 3, @door one-way, never @door two-way or @unlock not-needed.
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", f.loginArtifact, {
+      user_impact: "U1",
+      evidence: [textEv("profile: deep"), textEv("trigger: one-way-door")],
+    });
+    seedReceipt(ISSUE, "define-future", f.loginArtifact, {
+      user_impact: "U1",
+      evidence: [textEv("empty target delta: none")],
+    });
+    const triggered = await runErisCli(unlockArgs, f.repo);
+    expect(triggered.code).toBe(3);
+    expect(triggered.out).toContain("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(triggered.out).not.toContain("@door\ttwo-way");
+    expect(triggered.out).not.toContain("@unlock\tnot-needed");
+    expect(triggered.out).toContain("@unlock\thuman\tmerge\n");
+
+    // 2. Artifact-only `- trigger: one-way-door` (empty inline evidence) + empty define-future + U1 -> exit 3, @door one-way.
+    const scopeNote = "# Scope\n\n- profile: deep\n- trigger: one-way-door\n";
+    writeFileSync(join(f.repo, "scope.md"), scopeNote);
+    git(f.repo, ["add", "scope.md"]);
+    git(f.repo, ["commit", "-m", "add scope note"]);
+    const head2 = git(f.repo, ["rev-parse", "HEAD"]);
+    const scopeArt = { _tag: "git", repo: "acme/widgets", ref: "feat", commit: head2, path: "scope.md", sha256: sha256Hex(scopeNote) };
+    const loginArt2 = { ...f.loginArtifact, commit: head2 };
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeArt, { user_impact: "U1", evidence: [] });
+    seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("empty target delta: none")] });
+    const artTriggered = await runErisCli(unlockArgs, f.repo);
+    expect(artTriggered.code).toBe(3);
+    expect(artTriggered.out).toContain("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(artTriggered.out).not.toContain("@unlock\tnot-needed");
+
+    // 3. Tampered inline digest on understand-scope fails closed to one-way (bad-digest).
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", loginArt2, {
+      user_impact: "U1",
+      evidence: [{ kind: "text", content: "trigger: none", sha256: sha256Hex("trigger: one-way-door") }],
+    });
+    seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("door: two-way (+0 -0 ~0)")] });
+    const tampered = await runErisCli(unlockArgs, f.repo);
+    expect(tampered.code).toBe(3);
+    expect(tampered.out).toContain("@door\tone-way\tunderstand-scope bad-digest\n");
+    expect(tampered.out).not.toContain("@unlock\tnot-needed");
+
+    // 4. Hardened trigger forms (colons before comma, U+2028) raise @door to one-way in the compiled binary.
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", loginArt2, {
+      user_impact: "U1",
+      evidence: [textEv("notes: ok\u2028> - trigger: U2:auth, one-way-door")],
+    });
+    seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("empty target delta: none")] });
+    const hardened = await runErisCli(unlockArgs, f.repo);
+    expect(hardened.code).toBe(3);
+    expect(hardened.out).toContain("@door\tone-way\tunderstand-scope (one-way-door)\n");
+    expect(hardened.out).not.toContain("@unlock\tnot-needed");
+
+    // 5. Positive control: file-backed `understand-scope` recorded via `eris gate record` under `.git/eris/scope.md` carries `recorded-at:` and stays two-way / not-needed with head-bound U1.
+    store[ISSUE] = [];
+    const scopeFile = join(f.repo, ".git", "eris", "scope.md");
+    mkdirSync(join(f.repo, ".git", "eris"), { recursive: true });
+    writeFileSync(scopeFile, "# Scope\n\n- profile: spine\n- trigger: none\n");
+    const recScope = await runErisCli(
+      ["gate", "record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", scopeFile, "--evidence", "profile: spine", "--evidence", "trigger: none", "--actor", "op@example.com"],
+      f.repo,
+    );
+    expect(recScope.code).toBe(0);
+    seedReceipt(ISSUE, "define-future", loginArt2, { user_impact: "U1", evidence: [textEv("empty target delta: none")] });
+    const control = await runErisCli(unlockArgs, f.repo);
+    expect(control.code).toBe(0);
+    expect(control.out).toContain("@door\ttwo-way\t");
+    expect(control.out).toContain("@unlock\tnot-needed\tmerge\n");
   });
 });

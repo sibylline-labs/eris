@@ -2457,6 +2457,16 @@ merge-base, the head or in the working tree is one of those, is not valid YAML, 
 document, an anchor, alias or merge key, or is a symlink; the block names the side and each line.
 Exit 3.
 
+### gate-policy-invalid
+
+`eris gate check --unlock merge` (or `eris gate ci`'s unlock leg) found a repository-root `gates.yaml`
+at the merge-base, `HEAD`, or in the working tree that could not be read or did not decode strictly as
+`gates-policy@2`: a symlink, gitlink/submodule, non-regular file, unreadable permissions, invalid YAML,
+duplicate keys, multiple documents, anchors, aliases, merge keys, wrong or missing `schema: gates-policy@2`,
+missing `rules:`, duplicate or malformed rule IDs, unknown `when:` or receipt requirement keys, raw
+`token` fields, unsafe path globs, or malformed `receipt:<gate>` entries. The check fails closed rather
+than treating the policy as absent. Fix `gates.yaml` and re-run. Exit 3.
+
 ### surface-lock-unauthorized
 
 `eris surface lock` or `unlock` was given no `--authorized` grant (and for `unlock`, no `--mandate`),
