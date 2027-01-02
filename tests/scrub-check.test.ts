@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from "bu
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { denylistRule, prMetadata, scan } from "../scripts/scrub-check";
 
 const SCRIPT = resolve(import.meta.dir, "..", "scripts", "scrub-check.ts");
@@ -103,6 +104,132 @@ describe("scan", () => {
     const line = `      - uses: actions/checkout@${KNOWN_SHA} # v4.4.0`;
     expect(scan(".github/workflows/ci.yml", line, { known: new Set([KNOWN_SHA]) })).toEqual([]);
     expect(scan(".github/workflows/ci.yml", line).map((h) => h.rule)).toEqual(["private-sha"]);
+  });
+});
+
+describe("receipt gzip+base64 copy scanning", () => {
+  const receiptCopy = (md: string) => {
+    const raw = Buffer.from(md, "utf8");
+    return { encoding: "gzip+base64", content: gzipSync(raw).toString("base64"), bytes: raw.byteLength };
+  };
+  const receiptJson = (copy: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify([{ issue: "PR-999", artifact: { _tag: "file", path: "review.md", sha256: "a".repeat(64), copy }, ...extra }], null, 2);
+
+  // admits: algorithmic: ensures scan() decodes gzip+base64 artifact.copy.content and scans the decompressed UTF-8 markdown rather than raw base64, eliminating false-positive [register-label] collisions across + and / delimiters.
+  it("passes a clean gzip+base64 artifact.copy whose raw base64 matches [register-label]", () => {
+    /** When scan() regex-scans raw base64 instead of decoded markdown, a clean receipt triggers a false [register-label] failure and forces history rewrites — observed at scan(). */
+    const md = "# Audit Summary\n\nClean report line 21414.\n";
+    const copy = receiptCopy(md);
+    // Guard that this fixture genuinely reproduces the raw base64 false positive.
+    expect(/\b[DRFM]\d{1,2}[a-z]?\b/.test(copy.content)).toBe(true);
+    expect(scan(".gates/receipts/PR-999.json", receiptJson(copy))).toEqual([]);
+  });
+
+  // admits: algorithmic: catches secrets, tracker labels, private org references, and denylist terms hidden inside gzip+base64 receipt copies.
+  it("flags a real leak inside gzip+base64 artifact.copy and doctrine.copy", () => {
+    /** When gzip+base64 receipt copies are ignored instead of decoded and scanned, leaks compressed into .gates/receipts pass CI silently — observed at scan(). */
+    const token = "ghp" + "_" + "a".repeat(36);
+    const tracker = "QR" + "X-1100";
+    const deny = denylistRule(["zorkword"])!;
+
+    expect(scan(".gates/receipts/PR-999.json", receiptJson(receiptCopy(`leaked ${token}`))).map((h) => h.rule)).toContain("token-shaped");
+    expect(scan(".gates/receipts/PR-999.json", receiptJson(receiptCopy(`see ${tracker}`))).map((h) => h.rule)).toContain("tracker-label");
+    expect(scan(".gates/receipts/PR-999.json", receiptJson(receiptCopy("mentions zorkword"), {}), { extra: [deny] }).map((h) => h.rule)).toContain("denylist");
+
+    const singleWithDoctrine = JSON.stringify({
+      issue: "PR-999",
+      doctrine: { path: "doctrine.md", sha256: "b".repeat(64), copy: receiptCopy(`org ${ORG}-advisory`) },
+    });
+    expect(scan(".gates/receipts/PR-999.json", singleWithDoctrine).map((h) => h.rule)).toContain("private-org");
+
+    const listingEnvelope = JSON.stringify({
+      receipts: [{ payload: { issue: "PR-999", artifact: { _tag: "file", path: "review.md", sha256: "a".repeat(64), copy: receiptCopy(`leaked ${token}`) } } }],
+    });
+    expect(scan(".gates/receipts/PR-999.json", listingEnvelope).map((h) => h.rule)).toContain("token-shaped");
+  });
+
+  // admits: boundary-io: masking verified base64 copy.content must not blind sibling fields on the same minified line or duplicate "content" keys in JSON.
+  it("still flags a sibling secret on the same line and a duplicate content key", () => {
+    /** When line-level suppression hides the whole line or a wildcard replaces duplicate content keys, a secret placed alongside valid gzip+base64 escapes the scan — observed at scan(). */
+    const clean = receiptCopy("# Clean\n\nAll good.\n");
+    const token = "ghp" + "_" + "b".repeat(36);
+    const sameLine = JSON.stringify([{ issue: "PR-999", artifact: { _tag: "file", path: "a.md", sha256: "a".repeat(64), copy: clean }, note: token }]);
+    expect(scan(".gates/receipts/PR-999.json", sameLine).map((h) => h.rule)).toContain("token-shaped");
+
+    const dupKey = `[{"issue":"PR-999","artifact":{"_tag":"file","path":"a.md","sha256":"${"a".repeat(64)}","copy":{"encoding":"gzip+base64","content":"${token}","content":"${clean.content}","bytes":${clean.bytes}}}}]`;
+    expect(scan(".gates/receipts/PR-999.json", dupKey).map((h) => h.rule)).toContain("token-shaped");
+  });
+
+  // admits: boundary-io: malformed base64, invalid/truncated/trailing gzip, oversized zip bombs, invalid UTF-8, bytes mismatches, unsupported encodings, and invalid JSON must fail closed with [receipt-copy].
+  it("fails closed on malformed, oversized, non-UTF-8, or mismatched receipt copies", () => {
+    /** When decoding errors are swallowed or decompression is unbounded, corrupted receipts bypass scanning or exhaust memory (zip bomb) — observed at scan(). */
+    const validGz = gzipSync(Buffer.from("clean"));
+    const nonCanonicalB64 = Buffer.from([0x1f]).toString("base64").replace("w==", "x=="); // non-zero trailing pad bit
+    const bomb = gzipSync(Buffer.alloc(1024 * 1024 + 1, 0x41));
+    const badUtf8 = gzipSync(Buffer.from([0xff, 0xfe, 0xfd]));
+
+    const cases: [string, unknown][] = [
+      ["bad base64 chars", { encoding: "gzip+base64", content: "not!valid!b64", bytes: 5 }],
+      ["whitespace in base64", { encoding: "gzip+base64", content: `${validGz.toString("base64")}\n`, bytes: 5 }],
+      ["non-canonical base64 padding", { encoding: "gzip+base64", content: nonCanonicalB64, bytes: 1 }],
+      ["non-gzip bytes", { encoding: "gzip+base64", content: Buffer.from("not gzip").toString("base64"), bytes: 8 }],
+      ["truncated gzip", { encoding: "gzip+base64", content: validGz.subarray(0, validGz.byteLength - 4).toString("base64"), bytes: 5 }],
+      ["trailing garbage after gzip", { encoding: "gzip+base64", content: Buffer.concat([validGz, Buffer.from("JUNK")]).toString("base64"), bytes: 5 }],
+      ["oversized gzip (>1 MiB)", { encoding: "gzip+base64", content: bomb.toString("base64"), bytes: 1024 * 1024 + 1 }],
+      ["invalid UTF-8 inside gzip", { encoding: "gzip+base64", content: badUtf8.toString("base64"), bytes: 3 }],
+      ["bytes metadata mismatch", { encoding: "gzip+base64", content: validGz.toString("base64"), bytes: 999 }],
+      ["unsupported encoding", { encoding: "base64", content: Buffer.from("plain").toString("base64"), bytes: 5 }],
+    ];
+
+    for (const [label, badCopy] of cases) {
+      const hits = scan(".gates/receipts/PR-999.json", receiptJson(badCopy));
+      expect(hits.map((h) => h.rule), label).toContain("receipt-copy");
+    }
+
+    const token = "ghp" + "_" + "c".repeat(36);
+    const badEncodingWithLeak = receiptJson({ encoding: "raw", content: token, bytes: token.length });
+    const badEncRules = scan(".gates/receipts/PR-999.json", badEncodingWithLeak).map((h) => h.rule);
+    expect(badEncRules).toContain("receipt-copy");
+    expect(badEncRules).toContain("token-shaped");
+
+    const invalidJsonHits = scan(".gates/receipts/PR-999.json", `{broken ${token}`);
+    expect(invalidJsonHits.map((h) => h.rule)).toContain("receipt-copy");
+    expect(invalidJsonHits.map((h) => h.rule)).toContain("token-shaped");
+  });
+
+  // admits: integration: exercises --history over a real git repo holding a clean base64-colliding receipt copy and a deleted leaking receipt copy.
+  it("handles clean base64 collisions and catches deleted leaking copies in --history", () => {
+    /** When --history bypasses receipt copy decoding, clean historical receipts fail on raw base64 collisions and deleted compressed leaks pass — observed at CLI exit and stdout. */
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "scrub-receipt-hist-")));
+    try {
+      const git = (...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir });
+        if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+        return r.stdout.toString().trim();
+      };
+      const cleanCopy = receiptCopy("# Audit Summary\n\nClean report line 21414.\n");
+      expect(/\b[DRFM]\d{1,2}[a-z]?\b/.test(cleanCopy.content)).toBe(true);
+      mkdirSync(join(dir, ".gates", "receipts"), { recursive: true });
+      writeFileSync(join(dir, ".gates", "receipts", "PR-999.json"), receiptJson(cleanCopy));
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-q", "-m", "add clean receipt");
+      const cleanRun = Bun.spawnSync(["bun", SCRIPT, "--history"], { cwd: dir, env: { ...process.env, ...PINNED } });
+      expect({ rc: cleanRun.exitCode, stdout: cleanRun.stdout.toString() }).toEqual({ rc: 0, stdout: "" });
+
+      const leak = `${"gs" + "://"}bucket/hidden-in-gzip`;
+      writeFileSync(join(dir, ".gates", "receipts", "PR-998.json"), receiptJson(receiptCopy(`copied from ${leak}`)));
+      git("add", "-A");
+      git("commit", "-q", "-m", "add leaking receipt");
+      const leakBlob = git("rev-parse", "HEAD:.gates/receipts/PR-998.json");
+      git("rm", "-q", ".gates/receipts/PR-998.json");
+      git("commit", "-q", "-m", "remove leaking receipt");
+      const leakRun = Bun.spawnSync(["bun", SCRIPT, "--history"], { cwd: dir, env: { ...process.env, ...PINNED } });
+      expect(leakRun.exitCode).toBe(1);
+      expect(leakRun.stdout.toString()).toContain(`${leakBlob.slice(0, 10)}:.gates/receipts/PR-998.json[0].artifact.copy:1: [bucket-path]`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
