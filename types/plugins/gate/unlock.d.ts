@@ -72,7 +72,7 @@
  * is, carries a `door: <action>` evidence line (plus `hard-rule: <id>` when overriding a hard rule);
  * else `gate-unlock-human`, naming every reason.
  */
-import { type DoctrinePolicy, type DoctrineRead, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
+import { type DoctrinePolicy, type DoctrineRead, type GatesPolicyFile, type GateActor, type GateReceipt, type GatesEndpoint, type RetryOpts, type UClass } from "../../packages/gates-contract/src/index";
 import { type CommitBound, type Git } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
 import { linkedDoors, registryAt } from "./landing";
@@ -166,8 +166,10 @@ export interface UnlockInput {
     readonly repo?: string | undefined;
     /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
     readonly headSha?: string | undefined;
-    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+    /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches and match `gates.yaml` `when.branches`. */
     readonly headBranch?: string | undefined;
+    /** The PR's labels (e.g. GitHub `pull_request.labels[].name`); used to match `gates.yaml` `when.labels` (omitted fails closed). */
+    readonly labels?: readonly string[] | undefined;
     /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
     readonly pr?: number | undefined;
     /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -229,6 +231,16 @@ export declare function hardRule(action: UnlockAction, facts: {
 }): string | null;
 /** `30d` / `720h` in milliseconds, or `NaN` when `ttl` does not match `AUDIT_TTL` or exceeds safe integer precision. */
 export declare function ttlMs(ttl: string): number;
+/**
+ * The repo's `gates.yaml` committed at `rev`, decoded strictly as `gates-policy@2`; null only when `rev` has no such entry.
+ * Symlinks, gitlinks, non-regular entries, oversized files, and invalid policies fail closed (`gate-policy-invalid`); git failures stop (`gate-unlock-unresolved`).
+ */
+export declare function gatesPolicyAt(g: Git, top: string, rev: string, label: string): Promise<GatesPolicyFile | null>;
+/**
+ * Refuse (`gate-policy-invalid`) when any `gates.yaml` `surfaces.*.class_taxonomy` path or any of its
+ * ancestor directories is a symlink or gitlink in `rev`.
+ */
+export declare function assertRegularGatesPolicyTree(g: Git, top: string, rev: string, label: string, policy: GatesPolicyFile | null): Promise<void>;
 /** A linked door the change reaches, and the surface that links it. */
 export interface Reached {
     readonly surface: string;

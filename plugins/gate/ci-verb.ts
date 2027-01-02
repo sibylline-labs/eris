@@ -16,18 +16,19 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, resolve } from "node:path";
-import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, invalidDoctrine, parseTimestampNs, type RetryOpts } from "eris/gates-contract";
+import { activePosture, type ContractFailure, decodeListedReceipt, fetchResolvedPolicy, type GateReceipt, gateProfilesOf, type GatesEndpoint, GATES_POLICY_FILE, type GatesPolicyFile, invalidDoctrine, matchGatesPolicy, parseTimestampNs, type RetryOpts } from "eris/gates-contract";
 import { readArgs, type VerbContext } from "../../src/cli/plugin";
 import { checkGates, grandfatheredRow, readListing, recordedBytes } from "./check";
 import { decideCi, decodeEvent, eventInvalid, getOnlyFetch, issueKeyFrom, issueMissing, parseProfileLines, postureFromBundle, type PullRequestEvent, resolveCiProfile, untrackedSurface, verifiedScopeTexts, type WriteRefusal, writeRefused } from "./ci";
 import { assertValidListing, GateFailure, stop, unwrap } from "./failure";
 import { forkOf, type Git, liveGit, memoReads, originSlug, repoRoot, revParse } from "./git";
 import plugin, { type GateDefaults, type ObligationsRequest } from "./index";
+import { gatesPolicyGovernancePaths } from "./landing";
 import { assertRegularGovernanceTree, changedBetween, judgeMonotone } from "./monotone";
 import { matchSurfaces, surfacesInvalid } from "./registry";
 import { evidenceLines } from "./shape";
 import { type StoreOptions, storeEndpoint } from "./store";
-import { checkUnlock, humanSignoff, linkedDoors, type Reached, readLinkedDoors, registryAt, verifiedHeadSha } from "./unlock";
+import { assertRegularGatesPolicyTree, checkUnlock, gatesPolicyAt, humanSignoff, linkedDoors, type Reached, readLinkedDoors, registryAt, verifiedHeadSha } from "./unlock";
 
 /**
  * Print each obligation the checkout owes, after the legs. The rows state what a simulation run must
@@ -149,10 +150,34 @@ async function surfacesLeg(
   if (registryExplicit && baseReg === null && tipReg === null && headReg === null) {
     surfacesInvalid(registry, "does not exist at merge-base, base, or head (explicit --registry must name a file)");
   }
+  const basePolicy = await gatesPolicyAt(g, top, fork, "merge-base");
+  const tipPolicy = tip === fork ? basePolicy : await gatesPolicyAt(g, top, tip, "base");
+  const headPolicy = await gatesPolicyAt(g, top, head.sha, "head");
+  await assertRegularGatesPolicyTree(g, top, fork, "merge-base", basePolicy);
+  if (tip !== fork) await assertRegularGatesPolicyTree(g, top, tip, "base", tipPolicy);
+  await assertRegularGatesPolicyTree(g, top, head.sha, "head", headPolicy);
   const sides = tip === fork ? [baseReg, headReg] : [baseReg, tipReg, headReg];
+  const policySides = (tip === fork ? [basePolicy, headPolicy] : [basePolicy, tipPolicy, headPolicy]).filter((p): p is GatesPolicyFile => p !== null);
   const normRegistry = posix.normalize(registry);
   const hits = new Set(changed.filter((p) => p === normRegistry));
-  for (const reg of sides) if (reg !== null) for (const s of matchSurfaces(reg, changed)) for (const f of s.matched_files) hits.add(f);
+  const crossedNames = new Set<string>();
+  for (const reg of sides) {
+    if (reg === null) continue;
+    for (const s of matchSurfaces(reg, changed)) {
+      crossedNames.add(s.name);
+      for (const f of s.matched_files) hits.add(f);
+    }
+  }
+  if (policySides.length > 0) {
+    for (const p of gatesPolicyGovernancePaths(policySides, changed)) hits.add(p);
+    const prLabels = ev.pull_request.labels?.map((l) => l.name);
+    for (const policy of policySides) {
+      for (const m of matchGatesPolicy(policy, { changedFiles: changed, crossedSurfaces: [...crossedNames], branch: ev.pull_request.head.ref, labels: prLabels })) {
+        for (const f of m.matched_files) hits.add(f);
+        if (m.matched_files.length === 0 && (m.matched_always || m.matched_surfaces.length > 0)) hits.add(GATES_POLICY_FILE);
+      }
+    }
+  }
   // Read linked doors from `tipReg` (current target base tip, matching `base: tip` passed to changeImpact),
   // so an untracked PR branched before `main` linked a door cannot bypass `gate-ci-bot-surface`.
   const linked = linkedDoors(tipReg);
@@ -384,6 +409,7 @@ export async function runCi(args: string[], ctx: VerbContext, defaults: GateDefa
         ...(defaults.changeImpact !== undefined ? { changeImpact: defaults.changeImpact } : {}),
         headSha: pr.head.sha,
         ...(pr.head.ref !== undefined ? { headBranch: pr.head.ref } : {}),
+        ...(pr.labels !== undefined ? { labels: pr.labels.map((l) => l.name) } : {}),
         ...(pr.number !== undefined ? { pr: pr.number, prHeadVerified: true } : {}),
         registry,
         registryExplicit,

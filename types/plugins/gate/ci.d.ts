@@ -34,6 +34,9 @@ export declare const PullRequestEvent: Schema.Struct<{
         readonly user: Schema.Struct<{
             readonly login: Schema.String;
         }>;
+        readonly labels: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly name: Schema.String;
+        }>>>;
     }>;
 }>;
 export type PullRequestEvent = typeof PullRequestEvent.Type;

@@ -12,6 +12,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  doorSignoffScope,
+  GATES_POLICY_MAX_BYTES,
   gatesPolicyIssuesText,
   type GateReviewReport,
   isSafeGatesPolicyGlob,
@@ -22,6 +24,9 @@ import {
   validateGatesPolicyYaml,
 } from "eris/gates-contract";
 import { CliExit, type GateDefaults, type GateDeps, type GateReviews, gateHandler } from "eris/sdk";
+import { liveGit } from "../plugins/gate/git";
+import { unjudgedCrossing } from "../plugins/gate/landing";
+import { resolveMandateRecord } from "../plugins/gate/mandate";
 import { ERIS, oracleEnv } from "./helpers/blackbox";
 import { type FakeGh, fakeGh } from "./helpers/fake-gh";
 import { reviewed } from "./helpers/reviewed";
@@ -137,7 +142,7 @@ function seedReceipt(issue: string, gate: string, artifact: Record<string, unkno
   (store[issue] ??= []).push({ comment_id: `seed-${clock}`, created_at: at(), marker_version: "v2", payload });
 }
 
-const freshReviews: GateReviews = {
+const freshReviewsNoSkills: GateReviews = {
   freshness: async ({ report }) => ({
     main: {
       skill: { sha256: report.reviewer.skill.sha256, mainSha: HARNESS_SHA },
@@ -145,6 +150,11 @@ const freshReviews: GateReviews = {
     },
     classes: [...report.classes_checked],
   }),
+};
+
+const freshReviews: GateReviews = {
+  skills: ["code-quality-review"],
+  freshness: freshReviewsNoSkills.freshness,
 };
 
 async function runGate(args: string[], defaults: GateDefaults = {}, deps: GateDeps = {}, extraEnv: Record<string, string | undefined> = {}) {
@@ -637,6 +647,449 @@ rules:
       const res = validateGatesPolicyYaml(bad);
       expect(res.ok, bad).toBe(false);
       if (!res.ok) expect(gatesPolicyIssuesText(res.issues).length).toBeGreaterThan(0);
+    }
+  });
+
+  // admits: integration: schema parity with gates-action — config, attestation_trust, receipts.*, and receipt_path validate cleanly; deprecated receipt req path key and mutually exclusive/invalid fields fail closed.
+  it("accepts gates-action schema parity fields (config, attestation_trust, receipts.*, receipt_path) and rejects drift", async () => {
+    /** When TOP_LEVEL_KEYS / RECEIPTS_CONFIG_KEYS / RECEIPT_REQ_KEYS omit config, attestation_trust, receipt_path, or receipts.*, real gates-policy@2 files fail with gate-policy-invalid on unrelated edits — observed on validateGatesPolicyYaml and checkUnlock. */
+    const policy = `schema: gates-policy@2
+packs:
+  - launch-readiness@1
+attestation_trust: .gates/trust.json
+config:
+  launch-readiness/zero-internal-leak:
+    allow_paths:
+      - .gitattributes
+receipts:
+  issue: ABC-77
+  path: .gates/receipts
+  token_env: GATES_TOKEN
+  jwks_path: .gates/jwks.json
+  expected_org_id: org_123
+  expected_issuer: https://issuer.example
+  allow_insecure_http: false
+rules:
+  - id: launch
+    when:
+      always: true
+    require:
+      - launch-readiness/zero-internal-leak
+  - id: guarded
+    when:
+      paths: [src/auth/**]
+    require:
+      - receipt: audit-surfaces
+        issue: ABC-77
+        receipt_path: .gates/audit.json
+        token_env: GATES_TOKEN
+        jwks_path: .gates/jwks.json
+        expected_org_id: org_123
+        expected_issuer: https://issuer.example
+        allow_skipped: false
+        require_human_grant: false
+        allow_insecure_http: false
+`;
+    const parsed = validateGatesPolicyYaml(policy);
+    expect(parsed.ok, parsed.ok ? "" : gatesPolicyIssuesText(parsed.issues)).toBe(true);
+
+    const f = makePolicyRepo("f1-config-readme", {
+      basePolicy: `schema: gates-policy@2\npacks:\n  - launch-readiness@1\nconfig:\n  launch-readiness/zero-internal-leak:\n    allow_paths: [.gitattributes]\nrules:\n  - id: public-tree\n    when:\n      always: true\n    require:\n      - launch-readiness/zero-internal-leak\n`,
+      editFile: "README.md",
+      editContent: "# doc\n",
+    });
+    const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha], {}, { cwd: f.repo });
+    expect(res.code).toBe(0);
+    expect(res.out).toBe("@unlock\tnot-needed\tmerge\n");
+
+    for (const bad of [
+      "schema: gates-policy@2\nreceipts:\n  path: .gates/r\n  store_url: https://example.com\nrules: []\n",
+      "schema: gates-policy@2\nreceipts:\n  issue: not-a-key\nrules: []\n",
+      "schema: gates-policy@2\nreceipts:\n  allow_insecure_http: \"no\"\nrules: []\n",
+      "schema: gates-policy@2\nconfig:\n  BadKey:\n    a: 1\nrules: []\n",
+      "schema: gates-policy@2\nattestation_trust: ../outside.json\nrules: []\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - receipt: audit-surfaces\n        path: .gates/a.json\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - receipt: audit-surfaces\n        receipt_path: .gates/a.json\n        store_url: https://example.com\n",
+    ]) {
+      expect(validateGatesPolicyYaml(bad).ok, bad).toBe(false);
+    }
+  });
+
+  // admits: integration: ordered !negation re-inclusion, empty paths/branches refusal, and when.branches safe-glob + head-branch matching.
+  it("evaluates ordered !negation re-inclusion, rejects empty paths/branches, and matches when.branches against head branch", async () => {
+    /** When matchPathsGlobs splits all negations from positives or unlock.ts checks base targetBranch instead of head branch, re-included paths and release-branch rules return @unlock not-needed merge — observed on matchGatesPolicy and checkUnlock. */
+    const reincl = validateGatesPolicyYaml(`schema: gates-policy@2
+rules:
+  - id: auth-reincl
+    when:
+      paths:
+        - "src/**"
+        - "!src/gen/**"
+        - "src/gen/auth.ts"
+    require:
+      - receipt: audit-surfaces
+        allow_skipped: false
+`);
+    expect(reincl.ok).toBe(true);
+    if (!reincl.ok) return;
+    expect(matchGatesPolicy(reincl.value, { changedFiles: ["src/gen/auth.ts", "src/gen/other.ts"] })[0]?.matched_files).toEqual(["src/gen/auth.ts"]);
+
+    const fReincl = makePolicyRepo("f2-reincl", {
+      basePolicy: `schema: gates-policy@2\nrules:\n  - id: auth-reincl\n    when:\n      paths:\n        - "src/**"\n        - "!src/gen/**"\n        - "src/gen/auth.ts"\n    require:\n      - receipt: audit-surfaces\n        allow_skipped: false\n`,
+      editFile: "src/gen/auth.ts",
+      editContent: "export const a = 1;\n",
+    });
+    const resReincl = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", fReincl.baseSha], {}, { cwd: fReincl.repo });
+    expect(resReincl.code).toBe(3);
+    expect(resReincl.out).toContain("@policy-rule\tauth-reincl\tsrc/gen/auth.ts\n");
+
+    // Empty when.paths / when.branches / when.labels / when.surface and unsafe branch globs fail validation.
+    for (const bad of [
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      paths: []\n    require: [receipt:audit-surfaces]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      branches: []\n    require: [receipt:audit-surfaces]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      labels: []\n    require: [receipt:audit-surfaces]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      surface: []\n    require: [receipt:audit-surfaces]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      branches: [\"!/etc/**\"]\n    require: [receipt:audit-surfaces]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      branches: [\"../escape\"]\n    require: [receipt:audit-surfaces]\n",
+    ]) {
+      expect(validateGatesPolicyYaml(bad).ok, bad).toBe(false);
+    }
+
+    // Programmatic empty paths: [] matches nothing.
+    expect(matchGatesPolicy({ schema: "gates-policy@2", surfaces: {}, rules: [{ id: "e", when: { paths: [] }, receipts: [{ gate: "audit-surfaces", allow_skipped: false, require_human_grant: false }] }] }, { changedFiles: ["README.md"] })).toEqual([]);
+
+    // when.branches matches head branch with ordered negation, not base branch.
+    const branchPolicy = `schema: gates-policy@2\nrules:\n  - id: rel\n    when:\n      branches:\n        - "release/**"\n        - "!release/test"\n      paths:\n        - "src/**"\n    require:\n      - receipt: audit-surfaces\n        allow_skipped: false\n`;
+    const fb = makePolicyRepo("f2-branches", { basePolicy: branchPolicy, editFile: "src/config/flags.ts", editContent: "export const f = 9;\n" });
+    const onFeat = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", fb.baseSha], {}, { cwd: fb.repo });
+    expect(onFeat.code).toBe(0);
+    expect(onFeat.out).toBe("@unlock\tnot-needed\tmerge\n");
+
+    git(fb.repo, ["checkout", "-B", "release/test"]);
+    const onTest = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", fb.baseSha], {}, { cwd: fb.repo });
+    expect(onTest.code).toBe(0);
+    expect(onTest.out).toBe("@unlock\tnot-needed\tmerge\n");
+
+    git(fb.repo, ["checkout", "-B", "release/v1"]);
+    const onRel = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", fb.baseSha], {}, { cwd: fb.repo });
+    expect(onRel.code).toBe(3);
+    expect(onRel.out).toContain("@policy-rule\trel\tsrc/config/flags.ts\n");
+
+    // Detached HEAD with no headBranch fails closed.
+    git(fb.repo, ["checkout", "--detach", fb.headSha]);
+    const onDetached = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", fb.baseSha], {}, { cwd: fb.repo });
+    expect(onDetached.code).toBe(3);
+    expect(onDetached.out).toContain("@policy-rule\trel\tsrc/config/flags.ts\n");
+  });
+
+  // admits: integration: multi-surface when.surface rules must keep every crossed surface and reject reports for unrelated or partial surfaces.
+  it("requires review-report@1 for every crossed surface on multi-surface when.surface rules", async () => {
+    /** When matchGatesPolicy drops rule.surface for matchedSurfaces.length > 1, a code-quality or auth-only report unlocks a PR crossing both auth and secrets — observed via checkUnlock. */
+    const f = makePolicyRepo("f3-multi-surface", {
+      basePolicy: `schema: gates-policy@2
+surfaces:
+  auth:
+    class_taxonomy: docs/dev/surfaces/auth.md
+  secrets:
+    class_taxonomy: docs/dev/surfaces/secrets.md
+rules:
+  - id: tier1-multi
+    when:
+      surface: [auth, secrets]
+    require:
+      - receipt: adversarial-review
+        allow_skipped: false
+`,
+      surfacesYml: `surfaces:
+  auth:
+    paths: ["src/auth/**"]
+    class_taxonomy: docs/dev/surfaces/auth.md
+  secrets:
+    paths: ["src/config/**"]
+    class_taxonomy: docs/dev/surfaces/secrets.md
+`,
+      extraBaseFiles: { "docs/dev/surfaces/secrets.md": VOCAB_AUTH },
+      editFile: "src/auth/login.ts",
+      editContent: "export const v = 2;\n",
+    });
+    // Cross secrets as well.
+    writeFileSync(join(f.repo, "src", "config", "flags.ts"), "export const f = 2;\n");
+    git(f.repo, ["add", "-A"]);
+    git(f.repo, ["commit", "--amend", "--no-edit"]);
+    const headSha = git(f.repo, ["rev-parse", "HEAD"]);
+    f.headSha = headSha;
+
+    const makeReport = (surface: string, vocab: string) =>
+      reviewed({ actor: "reviewer@example.com" }, { dir: f.repo, base: f.baseSha, head: headSha, surface, vocabulary: vocab }).evidence[0]!;
+
+    // Unrelated code-quality report -> wrong-surface.
+    seedReceipt(ISSUE, "adversarial-review", f.artifactFor("src/auth/login.ts", headSha), {
+      actor: "reviewer@example.com",
+      evidence: [makeReport("code-quality", "docs/dev/surfaces/code-quality.md")],
+    });
+    const wrong = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], { reviews: freshReviews }, { cwd: f.repo });
+    expect(wrong.code).toBe(3);
+    expect(wrong.out).toContain("adversarial-review\twrong-surface\tPASS\n");
+
+    // Partial (auth only, missing secrets) -> wrong-surface.
+    store = {};
+    seedReceipt(ISSUE, "adversarial-review", f.artifactFor("src/auth/login.ts", headSha), {
+      actor: "reviewer@example.com",
+      evidence: [makeReport("auth", "docs/dev/surfaces/auth.md")],
+    });
+    const partial = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], { reviews: freshReviews }, { cwd: f.repo });
+    expect(partial.code).toBe(3);
+    expect(partial.out).toContain("adversarial-review\twrong-surface\tPASS\n");
+    expect(partial.err).toContain("secrets");
+
+    // Both auth and secrets covered -> adversarial-review passes and (with two-way define-future) unlocks!
+    store = {};
+    seedReceipt(ISSUE, "understand-scope", f.artifactFor("src/auth/login.ts", headSha), { user_impact: "U1" });
+    seedReceipt(ISSUE, "define-future", f.artifactFor("src/auth/login.ts", headSha), {
+      evidence: [{ kind: "text", content: "door: two-way (+0 -0 ~0)", sha256: sha256Hex("door: two-way (+0 -0 ~0)") }],
+    });
+    seedReceipt(ISSUE, "adversarial-review", f.artifactFor("src/auth/login.ts", headSha), {
+      actor: "reviewer@example.com",
+      evidence: [makeReport("auth", "docs/dev/surfaces/auth.md"), makeReport("secrets", "docs/dev/surfaces/secrets.md")],
+    });
+    const both = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile], { reviews: freshReviews }, { cwd: f.repo });
+    expect(both.code, both.err).toBe(0);
+    expect(both.out).toContain("adversarial-review\tpass\tPASS\n");
+  });
+
+  // admits: integration: fail-closed parsing/matching — unrecognized require strings, when.labels fail-closed, effort + :clean preservation, non-receipt object validation, surfaces.<name> unknown keys, and POLICY_MAX_BYTES cap.
+  it("fails closed on unrecognized require strings, when.labels, effort+:clean, non-receipt objects, surfaces keys, and oversized policies", async () => {
+    /** When validateGatesPolicyYaml silently drops typos in require, skips when.labels unconditionally, drops effort beside :clean, or accepts >256 KiB policies, rules fail open — observed via validateGatesPolicyYaml, matchGatesPolicy, and checkUnlock. */
+    for (const bad of [
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require: [\"reciept:adversarial-review\"]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require: [\"Receipt:adversarial-review\"]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require: [\" receipt:adversarial-review\"]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require: [\"mandate:\"]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require: [\"bogus\"]\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - receipt: adversarial-review:low\n        effort: max\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - pack: launch-readiness@1\n        token: secret\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - pack: launch-readiness@1\n        extra: true\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    when:\n      surface: [auth]\n    require:\n      - pack: launch-readiness@1\n        accept_attestation:\n          min_tier: tier-c\n",
+      "schema: gates-policy@2\nrules:\n  - id: a\n    require:\n      - mandate: \"mandate:deploy\"\n        accept_attestation:\n          min_tier: tier-b\n",
+      "schema: gates-policy@2\nsurfaces:\n  auth:\n    class_taxonomy: docs/dev/surfaces/auth.md\n    extra: 1\nrules: []\n",
+      "schema: gates-policy@2\nsurfaces:\n  auth: {}\nrules: []\n",
+      `schema: gates-policy@2\ndescription: "${"a".repeat(GATES_POLICY_MAX_BYTES)}"\nrules: []\n`,
+    ]) {
+      expect(validateGatesPolicyYaml(bad).ok, bad.slice(0, 80)).toBe(false);
+    }
+
+    // when.labels fails closed when labels are undefined, skips when labels=[] does not match, matches when label present.
+    const labelPol = validateGatesPolicyYaml(`schema: gates-policy@2\nrules:\n  - id: hotfix\n    when:\n      labels: [hotfix]\n    require:\n      - receipt: audit-surfaces\n`);
+    expect(labelPol.ok).toBe(true);
+    if (!labelPol.ok) return;
+    expect(matchGatesPolicy(labelPol.value, { changedFiles: ["a.ts"] })).toHaveLength(1);
+    expect(matchGatesPolicy(labelPol.value, { changedFiles: ["a.ts"], labels: [] })).toHaveLength(0);
+    expect(matchGatesPolicy(labelPol.value, { changedFiles: ["a.ts"], labels: ["hotfix"] })).toHaveLength(1);
+
+    // effort + :clean enforces BOTH max effort AND strict PASS verdict.
+    const effClean = makePolicyRepo("f4-effort-clean", {
+      basePolicy: `schema: gates-policy@2\nsurfaces:\n  auth:\n    class_taxonomy: docs/dev/surfaces/auth.md\nrules:\n  - id: auth\n    when:\n      paths: [src/auth/**]\n    require:\n      - receipt: adversarial-review:clean\n        effort: max\n        allow_skipped: false\n`,
+    });
+    const lowRec = reviewed({ actor: "reviewer@example.com" }, { dir: effClean.repo, base: effClean.baseSha, head: effClean.headSha, surface: "auth", vocabulary: "docs/dev/surfaces/auth.md", effort: "low" });
+    seedReceipt(ISSUE, "adversarial-review", effClean.artifactFor("src/auth/login.ts"), { actor: "reviewer@example.com", evidence: lowRec.evidence });
+    const lowRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", effClean.baseSha], { reviews: freshReviews }, { cwd: effClean.repo });
+    expect(lowRes.code).toBe(3);
+
+    store = {};
+    const maxRec = reviewed({ actor: "reviewer@example.com" }, { dir: effClean.repo, base: effClean.baseSha, head: effClean.headSha, surface: "auth", vocabulary: "docs/dev/surfaces/auth.md", effort: "max" });
+    seedReceipt(ISSUE, "adversarial-review", effClean.artifactFor("src/auth/login.ts"), { actor: "reviewer@example.com", verdict: "AMENDED", evidence: maxRec.evidence });
+    const amendedRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", effClean.baseSha], { reviews: freshReviews }, { cwd: effClean.repo });
+    expect(amendedRes.code).toBe(3);
+    expect(amendedRes.out).toContain("adversarial-review:clean\tnot-clean\tAMENDED\n");
+
+    store = {};
+    seedReceipt(ISSUE, "adversarial-review", effClean.artifactFor("src/auth/login.ts"), { actor: "reviewer@example.com", verdict: "PASS", evidence: maxRec.evidence });
+    const maxPassRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", effClean.baseSha], { reviews: freshReviews }, { cwd: effClean.repo });
+    expect(maxPassRes.code).toBe(0);
+    expect(maxPassRes.out).toContain("@unlock\tunlocked\tmerge\n");
+  });
+
+  // admits: integration: stale-head PASS, stale-head SKIPPED under allow_skipped: true, require_human_grant on SKIPPED, and SKIPPED-after-BLOCKING anti-verdict-shopping.
+  it("refuses stale-head PASS and SKIPPED, enforces require_human_grant on SKIPPED, and blocks SKIPPED-after-BLOCKING re-dispatch", async () => {
+    /** When judgePolicyGate drops bound-checks on PASS or SKIPPED, drops require_human_grant on SKIPPED, or ignores prior head-bound BLOCKING before SKIPPED, stale/unauthorized/verdict-shopped receipts pass or re-dispatch — observed via runGate. */
+    // Non-review PASS recorded at baseSha while headSha edits src/config/flags.ts -> stale-head.
+    const f = makePolicyRepo("f5-stale-pass", {
+      basePolicy: AUDIT_ONLY_POLICY,
+      editFile: "src/config/flags.ts",
+      editContent: "export const f = 2;\n",
+    });
+    seedReceipt(ISSUE, "audit-surfaces", f.artifactFor("src/config/flags.ts", f.baseSha), { verdict: "PASS" });
+    const m3 = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha], {}, { cwd: f.repo });
+    expect(m3.code).toBe(3);
+    expect(m3.out).toContain("audit-surfaces\tstale-head\tPASS\n");
+    expect(m3.out).not.toContain("@unlock\tunlocked\tmerge");
+
+    // SKIPPED under allow_skipped: true recorded at baseSha -> stale-head.
+    store = {};
+    const skipRepo = makePolicyRepo("f5-skip-bound", {
+      basePolicy: `schema: gates-policy@2\nrules:\n  - id: cfg\n    when:\n      paths: [src/config/**]\n    require:\n      - receipt: smoke-test\n        allow_skipped: true\n`,
+      editFile: "src/config/flags.ts",
+      editContent: "export const f = 3;\n",
+    });
+    seedReceipt(ISSUE, "smoke-test", skipRepo.artifactFor("src/config/flags.ts", skipRepo.baseSha), { verdict: "SKIPPED", authorized: "Ada asked: skip" });
+    const staleSkip = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", skipRepo.baseSha], {}, { cwd: skipRepo.repo });
+    expect(staleSkip.code).toBe(3);
+    expect(staleSkip.out).toContain("smoke-test\tstale-head\tSKIPPED\n");
+
+    // allow_skipped: true + require_human_grant: true refuses ungranted / doctrine SKIPPED, accepts human-granted head-bound SKIPPED.
+    store = {};
+    const grantRepo = makePolicyRepo("skip-grant", {
+      basePolicy: `schema: gates-policy@2\nrules:\n  - id: cfg\n    when:\n      paths: [src/config/**]\n    require:\n      - receipt: smoke-test\n        allow_skipped: true\n        require_human_grant: true\n`,
+      editFile: "src/config/flags.ts",
+      editContent: "export const f = 4;\n",
+    });
+    const grantDoctrine = join(sandbox, "skip-grant-doctrine.md");
+    writeFileSync(grantDoctrine, `active: auto\n\n## auto\nAuto.\n\`\`\`yaml\npolicy:\n  gates:\n    smoke-test: off\n  signoff:\n    unlock: on\n\`\`\`\n`);
+    seedReceipt(ISSUE, "smoke-test", grantRepo.artifactFor("src/config/flags.ts"), { verdict: "SKIPPED", authorized: "doctrine:auto" });
+    const grantRefused = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", grantRepo.baseSha, "--doctrine", grantDoctrine], {}, { cwd: grantRepo.repo });
+    expect(grantRefused.code).toBe(3);
+    expect(grantRefused.out).toContain("smoke-test\tskipped\tSKIPPED\n");
+    expect(grantRefused.err).toContain("require_human_grant is true");
+
+    store = {};
+    seedReceipt(ISSUE, "smoke-test", grantRepo.artifactFor("src/config/flags.ts"), { verdict: "SKIPPED", authorized: "Ada asked: skip" });
+    const grantOk = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", grantRepo.baseSha], {}, { cwd: grantRepo.repo });
+    expect(grantOk.code).toBe(0);
+    expect(grantOk.out).toContain("@unlock\tunlocked\tmerge\n");
+
+    // SKIPPED appended after head-bound BLOCKING must NOT re-emit @dispatch adversarial-review.
+    store = {};
+    const vs = makePolicyRepo("f5-skip-after-blocking");
+    seedReceipt(ISSUE, "audit-surfaces", vs.artifactFor("src/auth/login.ts"), { verdict: "PASS" });
+    seedReceipt(ISSUE, "adversarial-review", vs.artifactFor("src/auth/login.ts"), { verdict: "BLOCKING" });
+    seedReceipt(ISSUE, "adversarial-review", vs.artifactFor("src/auth/login.ts"), { verdict: "SKIPPED", authorized: "Ada asked: skip" });
+    const vsRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", vs.baseSha], { reviews: freshReviews }, { cwd: vs.repo });
+    expect(vsRes.code).toBe(3);
+    expect(vsRes.out).not.toContain("@dispatch\tadversarial-review\t");
+    expect(vsRes.err).toContain("prior BLOCKING receipt");
+  });
+
+  // admits: integration: tip (--base) gates.yaml added after fork, symlinked class_taxonomy, and unjudgedCrossing catching base updates to gates.yaml and its class_taxonomy.
+  it("reads tip (--base) gates.yaml, rejects symlinked class_taxonomy, and catches base taxonomy edits in unjudgedCrossing", async () => {
+    /** When unlock.ts omits tipPolicy or class_taxonomy symlink checks, or landing.ts crossings() omits gates.yaml or its class_taxonomy, base-side policy tightening and taxonomy edits slip through — observed via checkUnlock and unjudgedCrossing. */
+    // 1. origin/main adds gates.yaml AFTER branch forked -> checkUnlock --base origin/main blocks.
+    const tipAdded = makePolicyRepo("f6-tip-added", { basePolicy: null, editFile: "src/config/flags.ts", editContent: "export const f = 2;\n" });
+    git(tipAdded.repo, ["checkout", "main"]);
+    writeFileSync(join(tipAdded.repo, "gates.yaml"), AUDIT_ONLY_POLICY);
+    git(tipAdded.repo, ["add", "gates.yaml"]);
+    git(tipAdded.repo, ["commit", "-m", "main adds gates.yaml"]);
+    git(tipAdded.repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(tipAdded.repo, ["checkout", "feat"]);
+    const tipRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "origin/main"], {}, { cwd: tipAdded.repo });
+    expect(tipRes.code).toBe(3);
+    expect(tipRes.out).toContain("@policy-rule\tsensitive-config\tsrc/config/flags.ts\n");
+
+    // 2. Symlinked gates.yaml class_taxonomy fails closed with gate-policy-invalid.
+    const symTax = makePolicyRepo("f6-sym-tax", { editFile: "README.md", editContent: "# doc\n" });
+    writeFileSync(join(symTax.repo, "real-auth.md"), VOCAB_AUTH);
+    rmSync(join(symTax.repo, "docs", "dev", "surfaces", "auth.md"));
+    symlinkSync("../../../real-auth.md", join(symTax.repo, "docs", "dev", "surfaces", "auth.md"));
+    git(symTax.repo, ["add", "-A"]);
+    git(symTax.repo, ["commit", "-m", "symlink taxonomy"]);
+    const symTaxRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", symTax.baseSha], {}, { cwd: symTax.repo });
+    expect(symTaxRes.code).toBe(3);
+    expect(symTaxRes.err).toContain("slug: gate-policy-invalid");
+    expect(symTaxRes.err).toContain("symlink");
+
+    // unjudgedCrossing catches base edit to gates.yaml AND base edit to gates.yaml class_taxonomy (gates.yaml untouched).
+    const g = liveGit({});
+    const m9 = makePolicyRepo("f6-m9-crossing");
+    const prHead = m9.headSha;
+    git(m9.repo, ["checkout", "main"]);
+    writeFileSync(join(m9.repo, "docs", "dev", "surfaces", "auth.md"), `${VOCAB_AUTH}\n## AU2: Unchecked branch\n\nFail closed.\n`);
+    git(m9.repo, ["add", "docs/dev/surfaces/auth.md"]);
+    git(m9.repo, ["commit", "-m", "main adds AU2"]);
+    const mainTip = git(m9.repo, ["rev-parse", "HEAD"]);
+    git(m9.repo, ["checkout", "feat"]);
+    git(m9.repo, ["merge", "--no-edit", "main"]);
+    const gapTax = await unjudgedCrossing(g, m9.repo, prHead, { tip: mainTip, fork: mainTip, registry: ".claude/surfaces.yml", doors: [] });
+    expect(gapTax).not.toBeNull();
+    expect(gapTax!).toContain("gate policy surface auth");
+
+    const m9Pol = makePolicyRepo("f6-m9-policy");
+    const prHead2 = m9Pol.headSha;
+    git(m9Pol.repo, ["checkout", "main"]);
+    writeFileSync(join(m9Pol.repo, "gates.yaml"), `${AUTH_POLICY}\n# tightened\n`);
+    git(m9Pol.repo, ["add", "gates.yaml"]);
+    git(m9Pol.repo, ["commit", "-m", "main edits gates.yaml"]);
+    const mainTip2 = git(m9Pol.repo, ["rev-parse", "HEAD"]);
+    git(m9Pol.repo, ["checkout", "feat"]);
+    git(m9Pol.repo, ["merge", "--no-edit", "main"]);
+    const gapPol = await unjudgedCrossing(g, m9Pol.repo, prHead2, { tip: mainTip2, fork: mainTip2, registry: ".claude/surfaces.yml", doors: [] });
+    expect(gapPol).not.toBeNull();
+    expect(gapPol!).toContain("gate policy gates.yaml");
+  });
+
+  // admits: integration: unregistered non-review skills are refused when no review_skills/reviews.skills exist, and deleting gates.yaml alone never returns @unlock not-needed merge.
+  it("rejects unregistered non-review skills and blocks deleting gates.yaml alone", async () => {
+    /** When policyReviewSkills defaults to undefined or governancePaths omits gates.yaml, arbitrary non-review skills pass and deleting gates.yaml alone returns @unlock not-needed merge — observed via runGate. */
+    const f = makePolicyRepo("f7-unregistered-skill");
+    seedReceipt(ISSUE, "audit-surfaces", f.artifactFor("src/auth/login.ts"), { verdict: "PASS" });
+    const badReport = reviewed({ actor: "reviewer@example.com" }, { dir: f.repo, base: f.baseSha, head: f.headSha, surface: "auth", vocabulary: "docs/dev/surfaces/auth.md" });
+    const report = badReport.evidence[0]!.report;
+    const tampered: GateReviewReport = {
+      ...report,
+      reviewer: { ...report.reviewer, skill: { ...report.reviewer.skill, name: "not-a-review-skill-bro" } },
+    };
+    seedReceipt(ISSUE, "adversarial-review", f.artifactFor("src/auth/login.ts"), {
+      actor: "reviewer@example.com",
+      evidence: [{ kind: "review-report", report: tampered, body: "", sha256: reviewReportDigest(tampered, "") }],
+    });
+    const noSkillsRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha], { reviews: freshReviewsNoSkills }, { cwd: f.repo });
+    expect(noSkillsRes.code).toBe(3);
+    expect(noSkillsRes.out).toContain("adversarial-review\tblocking\tPASS\n");
+    expect(noSkillsRes.err).toContain("not a registered review skill");
+
+    // Deleting gates.yaml alone in a repo whose gates.yaml does not list gates.yaml in when.paths stays blocked.
+    const delAlone = makePolicyRepo("f7-delete-only", {
+      basePolicy: AUDIT_ONLY_POLICY,
+      headPolicy: null,
+      editFile: "README.md",
+      editContent: "# doc\n",
+    });
+    const delAloneRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", delAlone.baseSha], {}, { cwd: delAlone.repo });
+    expect(delAloneRes.code).toBe(3);
+    expect(delAloneRes.out).not.toContain("@unlock\tnot-needed");
+    expect(delAloneRes.err).toContain("gates.yaml was deleted");
+  });
+
+  // admits: algorithmic: ReDoS defense — excessive wildcards rejected by isSafeGatesPolicyGlob and NFA matcher runs in linear time on pathological patterns.
+  it("rejects excessive wildcards and matches pathological glob patterns in linear time (ReDoS-free)", () => {
+    const evil = "a**".repeat(15) + "b";
+    expect(isSafeGatesPolicyGlob(evil)).toBe(false);
+    expect(isSafeGatesPolicyGlob("a**".repeat(12) + "b")).toBe(true);
+    const t0 = performance.now();
+    const m = matchGatesPolicy(
+      { schema: "gates-policy@2", surfaces: {}, rules: [{ id: "r", when: { paths: [evil] }, receipts: [{ gate: "audit-surfaces", allow_skipped: false, require_human_grant: false }] }] },
+      { changedFiles: ["a".repeat(5000) + "c"] },
+    );
+    expect(m).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  // admits: integration: custom passing gate carrying 'door: <gate>' stamps door:signoff with doorSignoffScope(gate, issue) under Mandate.
+  it("allows custom passing gates carrying 'door: <gate>' to stamp door:signoff under Mandate", () => {
+    const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
+    const res = resolveMandateRecord({
+      flags: { "--mandate": handle },
+      env: {},
+      gate: "release-approval",
+      evidence: ["door: release-approval"],
+      issue: ISSUE,
+      actor: "session:ses_1234",
+      verdict: "PASS",
+      hasReports: false,
+      readReports: () => [],
+    });
+    expect(res?.mode).toBe("acceptance");
+    if (res?.mode === "acceptance") {
+      expect(res.verb).toBe("door:signoff");
+      expect(res.scope).toBe(doorSignoffScope("release-approval", ISSUE)!);
     }
   });
 });

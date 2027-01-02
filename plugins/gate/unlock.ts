@@ -89,6 +89,7 @@ import {
   GATE_RECEIPT_SCHEMA_V3,
   GATE_REVIEW_EFFORTS,
   GATES_POLICY_FILE,
+  GATES_POLICY_MAX_BYTES,
   type GatesPolicyFile,
   type GatesPolicyReceiptReq,
   gatesPolicyIssuesText,
@@ -135,7 +136,7 @@ import { baseGap, onDefaultBranch, originHost, readContained } from "./contained
 import { effectiveClass, lowerImpactGrantGap } from "./floor";
 import { changedPaths, type CommitBound, commitBoundToHead, forkOf, type Git, isAncestor, isCleanMerge, ok, originSlug, repoRoot, revParse, run, shellQuote, soleMergeBase, untrackedFiles } from "./git";
 import type { ChangeImpact, ChangeImpactRequest, GateDefaults, GateReviews, ReceiptLink } from "./index";
-import { barPaths, gateBoundToHead, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
+import { barPaths, gateBoundToHead, gatesPolicyGovernancePaths, governancePaths, judgedBy, type Landing, linkedDoors, registryAt, surfaceReviewGap, unjudgedCrossing } from "./landing";
 import { DOOR_SIGNOFF, doorRung } from "./ladder";
 import { type AnnouncedSurface, announceUnlocked, assertOpenLedgerIntegrity, budgetSlotStatus, countUnlocked, type LockCheckSurface, lockState, matchingAnnouncements, monDd, UNLOCKED_GATES, type UnlockAction } from "./ledger";
 import { doorSignoffMandateCommands, proseCutoverState, SURFACE_WIDEN } from "./mandate";
@@ -279,8 +280,10 @@ export interface UnlockInput {
   readonly repo?: string | undefined;
   /** The PR head the receipts must be bound to: omitted defaults to the checkout's HEAD. */
   readonly headSha?: string | undefined;
-  /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches. */
+  /** The PR's head branch name (e.g. GitHub `pull_request.head.ref`); used to reject earlier slices' receipts on stacked branches and match `gates.yaml` `when.branches`. */
   readonly headBranch?: string | undefined;
+  /** The PR's labels (e.g. GitHub `pull_request.labels[].name`); used to match `gates.yaml` `when.labels` (omitted fails closed). */
+  readonly labels?: readonly string[] | undefined;
   /** The pull request number: verifies HEAD matches the PR head via `gh` (unless `prHeadVerified` is set by a trusted CI event alongside `headSha`), binds `linear-review` receipts to this PR (required when an external PR-scoped review gate sits in the bar), and names it in dispatch rows (`<N>` when absent). */
   readonly pr?: number | undefined;
   /** True only when a trusted caller (e.g. `eris gate ci` reading GitHub's `pull_request` event) already coupled `pr` and `headSha`; `verifiedHeadSha` still verifies `headSha` against the checkout. */
@@ -442,9 +445,9 @@ function isMissingFsError(e: unknown): boolean {
 
 /**
  * The repo's `gates.yaml` committed at `rev`, decoded strictly as `gates-policy@2`; null only when `rev` has no such entry.
- * Symlinks, gitlinks, non-regular entries, and invalid policies fail closed (`gate-policy-invalid`); git failures stop (`gate-unlock-unresolved`).
+ * Symlinks, gitlinks, non-regular entries, oversized files, and invalid policies fail closed (`gate-policy-invalid`); git failures stop (`gate-unlock-unresolved`).
  */
-async function gatesPolicyAt(g: Git, top: string, rev: string, label: string): Promise<GatesPolicyFile | null> {
+export async function gatesPolicyAt(g: Git, top: string, rev: string, label: string): Promise<GatesPolicyFile | null> {
   const ls = await run(g, top, ["ls-tree", "-z", rev, "--", GATES_POLICY_FILE]);
   if (!ok(ls)) return unresolved(`git could not list ${GATES_POLICY_FILE} at ${label}`, "Re-run; check 'git ls-tree' works in this checkout.");
   const entry = ls.stdout.toString("utf8").split("\0")[0] ?? "";
@@ -456,6 +459,12 @@ async function gatesPolicyAt(g: Git, top: string, rev: string, label: string): P
   if (!/^(?:100644|100755) blob [0-9a-f]{40,}$/.test(header)) {
     return policyInvalid(`${GATES_POLICY_FILE} (${label})`, "not a regular file");
   }
+  const sz = await run(g, top, ["cat-file", "-s", `${rev}:${GATES_POLICY_FILE}`]);
+  if (!ok(sz)) return unresolved(`git could not stat ${GATES_POLICY_FILE} at ${label}`, "Re-run; check 'git cat-file' works in this checkout.");
+  const bytes = Number(sz.stdout.toString("utf8").trim());
+  if (Number.isFinite(bytes) && bytes > GATES_POLICY_MAX_BYTES) {
+    return policyInvalid(`${GATES_POLICY_FILE} (${label})`, `exceeds ${GATES_POLICY_MAX_BYTES}-byte maximum`);
+  }
   const shown = await run(g, top, ["show", `${rev}:${GATES_POLICY_FILE}`]);
   if (!ok(shown)) return unresolved(`git could not read ${GATES_POLICY_FILE} at ${label}`, "Re-run; check 'git show' works in this checkout.");
   const v = validateGatesPolicyYaml(shown.stdout.toString("utf8"));
@@ -463,8 +472,50 @@ async function gatesPolicyAt(g: Git, top: string, rev: string, label: string): P
 }
 
 /**
+ * Refuse (`gate-policy-invalid`) when any `gates.yaml` `surfaces.*.class_taxonomy` path or any of its
+ * ancestor directories is a symlink or gitlink in `rev`.
+ */
+export async function assertRegularGatesPolicyTree(
+  g: Git,
+  top: string,
+  rev: string,
+  label: string,
+  policy: GatesPolicyFile | null,
+): Promise<void> {
+  if (policy === null) return;
+  const exact = new Set<string>();
+  for (const spec of Object.values(policy.surfaces)) {
+    const n = posix.normalize(spec.class_taxonomy);
+    if (n === "." || n === "") continue;
+    const parts = n.split("/").filter(Boolean);
+    for (let i = 1; i < parts.length; i++) exact.add(parts.slice(0, i).join("/"));
+    exact.add(n);
+  }
+  if (exact.size === 0) return;
+  const ls = await run(g, top, ["ls-tree", "-z", rev, "--", ...[...exact].sort()]);
+  if (!ok(ls)) return unresolved(`git ls-tree ${rev} failed`, "Re-run; check 'git ls-tree' works in this checkout.");
+  for (const rec of ls.stdout.toString("utf8").split("\0")) {
+    if (!rec.startsWith("120000 ") && !rec.startsWith("160000 ")) continue;
+    const tab = rec.indexOf("\t");
+    const path = tab === -1 ? rec : rec.slice(tab + 1);
+    policyInvalid(
+      `${path} (${label})`,
+      rec.startsWith("160000 ") ? "a gitlink/submodule; gates.yaml class_taxonomy and parent directories must be regular files/directories" : "a symlink; gates.yaml class_taxonomy and parent directories must not be symlinks",
+    );
+  }
+}
+
+/** Current checkout branch name (`git symbolic-ref --short HEAD`), or `null` when detached/unavailable. */
+async function currentBranch(g: Git, top: string): Promise<string | null> {
+  const sym = await run(g, top, ["symbolic-ref", "--short", "HEAD"]);
+  if (!ok(sym)) return null;
+  const name = sym.stdout.toString("utf8").trim();
+  return name !== "" ? name : null;
+}
+
+/**
  * The repo's working-tree `gates.yaml`, decoded strictly as `gates-policy@2`; null only when absent on disk.
- * Symlinks, directories, unreadable files, and invalid policies fail closed (`gate-policy-invalid`).
+ * Symlinks, directories, oversized files, unreadable files, and invalid policies fail closed (`gate-policy-invalid`).
  */
 function worktreeGatesPolicy(top: string): GatesPolicyFile | null {
   const abs = join(top, GATES_POLICY_FILE);
@@ -477,6 +528,7 @@ function worktreeGatesPolicy(top: string): GatesPolicyFile | null {
   }
   if (st.isSymbolicLink()) return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, "a symlink; gates.yaml must be a regular file");
   if (!st.isFile()) return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, "not a regular file");
+  if (st.size > GATES_POLICY_MAX_BYTES) return policyInvalid(`${GATES_POLICY_FILE} (working tree)`, `exceeds ${GATES_POLICY_MAX_BYTES}-byte maximum`);
   let text: string;
   try {
     text = readFileSync(abs, "utf8");
@@ -1166,21 +1218,19 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const reachOnly = [...new Set(doorSurfaces)].filter((s) => !names.includes(s)).sort();
   const crossings = [...names, ...reachOnly];
   let policyMatches: readonly MatchedGatesPolicyRule[] = [];
+  let policyGoverned: readonly string[] = [];
+  let policyDeleted = false;
   if (input.action === "merge") {
-    const [basePolicy, headPolicy] = await Promise.all([
+    const [basePolicy, tipPolicy, headPolicy] = await Promise.all([
       gatesPolicyAt(g, top, fork, "merge-base"),
+      tip === fork ? Promise.resolve(null) : gatesPolicyAt(g, top, tip, "base"),
       gatesPolicyAt(g, top, "HEAD", "HEAD"),
     ]);
+    await assertRegularGatesPolicyTree(g, top, fork, "merge-base", basePolicy);
+    if (tip !== fork) await assertRegularGatesPolicyTree(g, top, tip, "base", tipPolicy);
+    await assertRegularGatesPolicyTree(g, top, "HEAD", "HEAD", headPolicy);
     const wtPolicy = worktreeGatesPolicy(top);
-    let targetBranch: string | null =
-      target ?? (SHA_40.test(input.base) ? null : input.base.replace(/^(?:refs\/remotes\/)?origin\//, "").replace(/^refs\/heads\//, ""));
-    if (targetBranch === null && (await onDefaultBranch(g, top, tip))) {
-      const sym = await run(g, top, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-      if (ok(sym)) {
-        const name = sym.stdout.toString("utf8").trim().replace(/^origin\//, "");
-        if (name !== "") targetBranch = name;
-      }
-    }
+    const headBranch = input.headBranch ?? (await currentBranch(g, top));
     const surfaceTaxonomies: Record<string, string> = {};
     for (const reg of [headRegistry, baseRegistry]) {
       if (reg === null) continue;
@@ -1188,9 +1238,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         surfaceTaxonomies[sName] = vocabularyPath(sName, spec);
       }
     }
-    const sides = [basePolicy, headPolicy, wtPolicy]
+    policyGoverned = gatesPolicyGovernancePaths([basePolicy, tipPolicy, headPolicy, wtPolicy], changed);
+    policyDeleted = (basePolicy !== null || tipPolicy !== null) && (headPolicy === null || wtPolicy === null);
+    const sides = [basePolicy, tipPolicy, headPolicy, wtPolicy]
       .filter((p): p is GatesPolicyFile => p !== null)
-      .map((p) => matchGatesPolicy(p, { changedFiles: changed, crossedSurfaces: crossings, targetBranch, surfaceTaxonomies }));
+      .map((p) => matchGatesPolicy(p, { changedFiles: changed, crossedSurfaces: crossings, branch: headBranch, labels: input.labels, surfaceTaxonomies }));
     policyMatches = unionGatesPolicyMatches(sides);
   }
   const origin = await originSlug(g, top);
@@ -1198,7 +1250,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   if (input.repo !== undefined && origin !== null && input.repo.toLowerCase() !== origin.toLowerCase()) {
     return unresolved(`expected repo ${input.repo} does not match checkout origin ${origin}`, "Run check --unlock from a checkout of the target repository.");
   }
-  const nothingCrossed = crossings.length === 0 && governed.length === 0 && doorFacts.changed.length === 0 && policyMatches.length === 0 && never === null;
+  const nothingCrossed =
+    crossings.length === 0 &&
+    governed.length === 0 &&
+    doorFacts.changed.length === 0 &&
+    policyMatches.length === 0 &&
+    policyGoverned.length === 0 &&
+    !policyDeleted &&
+    never === null;
   // A diff that crosses nothing owes nothing, unless its base may hide what it crosses: `--pr` was held to
   // its target above; anything else judged off the default branch asks GitHub which branch it targets.
   const baseHeld = input.action !== "merge" || target !== undefined || !nothingCrossed || (await onDefaultBranch(g, top, tip));
@@ -1246,7 +1305,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   const skills: NonNullable<Checking["skills"]> = {};
   // A review report counts only under a review skill the merge-base registry names, never one the PR registers.
   const reviewSkills = Object.keys(baseRegistry?.review_skills ?? {}).sort();
-  const policyReviewSkills = baseRegistry?.review_skills !== undefined ? reviewSkills : undefined;
+  // Fail closed when neither merge-base `.claude/surfaces.yml` nor the build (`reviews.skills`) names review skills.
+  const policyReviewSkills = baseRegistry?.review_skills !== undefined ? reviewSkills : input.reviews?.skills !== undefined ? undefined : [];
   const { receipts: issueReceipts, receiptAt: issueReceiptAt } = listingReceiptsWithAt(listing.receipts, input.issue);
   // A merge ships the change; a deploy or an effect runs the whole tree at the head, so only a merge reads past
   // a merge of the base, and only once `--pr` or the CI event has named the branch the change lands on. Under
@@ -1428,7 +1488,7 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     for (const name of [...governedSurfaces].sort()) {
       await readLock(name, baseRegistry?.surfaces[name]?.ledger);
     }
-    if (policyMatches.length === 0 && reasons.length === 0) {
+    if (policyMatches.length === 0 && policyGoverned.length === 0 && !policyDeleted && reasons.length === 0) {
       input.out(`@unlock\tnot-needed\t${input.action}`);
       return "not-needed";
     }
@@ -1833,10 +1893,30 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
 
   // Evaluate matching `gates.yaml` (`gates-policy@2`) receipt rules on merge, independent of
   // `.claude/surfaces.yml` two-way doors so missing/blocking required receipts never read `not-needed`.
+  const hasHeadBoundBlocking = async (gateName: string): Promise<boolean> => {
+    for (const h of gateHistory(input.issue, gateName, listing.receipts)) {
+      if (h.receipt.verdict !== "BLOCKING") continue;
+      if (gateName === LINEAR_REVIEW_DISPATCH.gate) {
+        const lr = linearReviewHead(h.receipt);
+        if (lr === null) return true;
+        const moved = (input.pr !== undefined && lr.pr !== input.pr) || movedPast(h.receipt, await commitBoundToHead(g, top, lr.headSha, head));
+        if (!moved) return true;
+      } else {
+        const a = h.receipt.artifact;
+        const namedCommit = a._tag === "git" && a.commit !== undefined;
+        if (!namedCommit) return true;
+        const past = await speaksFor(h.receipt);
+        if (!(past.moved === true && movedPast(h.receipt, past))) return true;
+      }
+    }
+    return false;
+  };
   const judgePolicyGate = async (rule: MatchedGatesPolicyRule, matchedLabel: string, req: GatesPolicyReceiptReq) => {
     const [gateName, qualifier] = splitGate(req.gate);
     const l = latest.get(gateName);
-    const effort = (GATE_REVIEW_EFFORTS as readonly string[]).includes(qualifier ?? "") ? (qualifier as GateReviewEffort) : undefined;
+    const qualEffort = (GATE_REVIEW_EFFORTS as readonly string[]).includes(qualifier ?? "") ? (qualifier as GateReviewEffort) : undefined;
+    const effort = req.effort ?? qualEffort;
+    const requiredSurfaces = rule.surfaces.length > 0 ? rule.surfaces : rule.surface !== undefined ? [rule.surface] : [];
     const policyJudge = (requiredEffort?: GateReviewEffort) =>
       statusOf(judgeOn(input.issue, atHead, requiredEffort, { overrideReviewSkills: true, reviewSkills: policyReviewSkills }), l, read);
     let status: string;
@@ -1857,18 +1937,31 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         }
       }
     } else if (isReviewGate(gateName) || effort !== undefined) {
-      if (rule.surface !== undefined) {
-        const j = await judgeBarGate(
-          rule.surface,
-          gateName,
-          qualifier,
-          l,
-          (requiredEffort) => policyJudge(requiredEffort),
-          async () => ({ why: `no earlier review carries across commits for gates.yaml rule ${rule.id}`, unnamed: true }),
-        );
-        status = j.status;
-        why = j.why;
-      } else if (qualifier !== undefined && effort === undefined && qualifier !== CLEAN_QUALIFIER) {
+      if (requiredSurfaces.length > 0) {
+        let firstFail: { status: string; why: string | undefined } | undefined;
+        const failWhys: string[] = [];
+        for (const surf of requiredSurfaces) {
+          const j = await judgeBarGate(
+            surf,
+            gateName,
+            qualifier,
+            l,
+            (requiredEffort) => policyJudge(requiredEffort ?? req.effort),
+            async () => ({ why: `no earlier review carries across commits for gates.yaml rule ${rule.id}`, unnamed: true }),
+          );
+          if (j.status !== "pass") {
+            firstFail ??= { status: j.status, why: j.why };
+            if (j.why !== undefined) failWhys.push(j.why);
+          }
+        }
+        if (firstFail !== undefined) {
+          status = firstFail.status;
+          why = failWhys.length > 0 ? failWhys.join("; ") : firstFail.why;
+        } else {
+          status = "pass";
+          why = undefined;
+        }
+      } else if (qualifier !== undefined && qualEffort === undefined && qualifier !== CLEAN_QUALIFIER) {
         status = "unjudged";
         why = `the :${qualifier} qualifier is not one eris judges (${[...GATE_REVIEW_EFFORTS, CLEAN_QUALIFIER].join(", ")}), so it never unlocks`;
       } else {
@@ -1903,16 +1996,22 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     if (status === "skipped" && l !== undefined) {
       if (!req.allow_skipped) {
         why = "SKIPPED is not allowed (allow_skipped: false)";
-      } else if (req.require_human_grant) {
-        const r = l.receipt;
-        const humanSkip =
-          r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined
-            ? hasValidSkipMandateStamp(r, input.issue) && r.mandate.id === r.mandate.root_id
-            : listing.mandateActive !== true && !isAtOrAfterCutover(l.at, listing.proseCutoverAt) && isHumanGrant(r.authorized);
-        if (humanSkip) passed = true;
-        else why = "require_human_grant is true: SKIPPED receipt lacks a direct human grant or passkey mandate";
       } else {
-        passed = true;
+        const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
+        if (!b.bound) {
+          status = "stale-head";
+          why = b.why;
+        } else if (req.require_human_grant) {
+          const r = l.receipt;
+          const humanSkip =
+            r.schema === GATE_RECEIPT_SCHEMA_V3 && r.mandate !== undefined
+              ? hasValidSkipMandateStamp(r, input.issue) && r.mandate.id === r.mandate.root_id
+              : listing.mandateActive !== true && !isAtOrAfterCutover(l.at, listing.proseCutoverAt) && isHumanGrant(r.authorized);
+          if (humanSkip) passed = true;
+          else why = "require_human_grant is true: SKIPPED receipt lacks a direct human grant or passkey mandate";
+        } else {
+          passed = true;
+        }
       }
     } else if (status === "pass" && l !== undefined) {
       const b = EXTERNAL_REVIEW_GATES.has(gateName) ? await externalBoundToHead(g, top, gateName, l.receipt, head, input.pr) : await speaksFor(l.receipt);
@@ -1943,8 +2042,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       const source = `${GATES_POLICY_FILE} rule ${rule.id} (${matchedLabel})`;
       reasons.push(`${source}: ${req.gate}: ${status}${why !== undefined ? ` (${why})` : ""}`);
       if (gateName === REVIEW_DISPATCH.gate) {
-        if (l === undefined || l.receipt.verdict === "SKIPPED") {
+        if (l === undefined) {
           dispatch = true;
+        } else if (l.receipt.verdict === "SKIPPED") {
+          if (await hasHeadBoundBlocking(gateName)) {
+            reasons.push(`${source}: ${req.gate} has a prior BLOCKING receipt covering this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+          } else {
+            dispatch = true;
+          }
         } else {
           const a = l.receipt.artifact;
           const namedCommit = a._tag === "git" && a.commit !== undefined;
@@ -1958,8 +2063,14 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         }
       }
       if (gateName === LINEAR_REVIEW_DISPATCH.gate) {
-        if (l === undefined || l.receipt.verdict === "SKIPPED") {
+        if (l === undefined) {
           dispatchLinear = true;
+        } else if (l.receipt.verdict === "SKIPPED") {
+          if (await hasHeadBoundBlocking(gateName)) {
+            reasons.push(`${source}: ${req.gate} has a prior BLOCKING receipt recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+          } else {
+            dispatchLinear = true;
+          }
         } else {
           const lr = linearReviewHead(l.receipt);
           const moved = lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || movedPast(l.receipt, await commitBoundToHead(g, top, lr.headSha, head)));
@@ -1982,6 +2093,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     input.out(`@policy-rule\t${rule.id}\t${matchedLabel}`);
     for (const req of rule.receipts) await judgePolicyGate(rule, matchedLabel, req);
   }
+  if (policyDeleted) {
+    reasons.push(`${GATES_POLICY_FILE} was deleted in this diff; deleting gates.yaml stays human-signed`);
+  } else if (policyGoverned.length > 0 && policyMatches.length === 0 && !governanceOnlyTighter) {
+    reasons.push(`${GATES_POLICY_FILE} governance file changed (${policyGoverned.map(shownPolicyPath).join(", ")}) without a matching policy rule; stays human-signed`);
+  }
 
   // Fail closed if a one-way door with a bar somehow resolved zero crossed surfaces and no governance reason.
   if (!twoWay && hasBar && crossings.length === 0 && !governanceHuman && reasons.length === 0) {
@@ -1996,11 +2112,11 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
     }
   }
 
-  if (twoWay && policyMatches.length === 0 && never === null && reasons.length === 0) {
+  if (twoWay && policyMatches.length === 0 && policyGoverned.length === 0 && !policyDeleted && never === null && reasons.length === 0) {
     input.out(`@unlock\tnot-needed\t${input.action}`);
     return "not-needed";
   }
-  if ((!twoWay || policyMatches.length > 0) && never === null && reasons.length === 0) {
+  if ((!twoWay || policyMatches.length > 0 || policyGoverned.length > 0) && never === null && reasons.length === 0) {
     const needsAnnounce = !twoWay && hasBar && input.announce !== undefined;
     if (!needsAnnounce) {
       input.out(`@unlock\tunlocked\t${input.action}`);

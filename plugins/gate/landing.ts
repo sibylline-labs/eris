@@ -20,7 +20,7 @@
  */
 
 import { posix } from "node:path";
-import { type GateReceipt, isGateReviewReportEvidence, type SurfacesFile, WIDER_PATH } from "eris/gates-contract";
+import { type GateReceipt, GATES_POLICY_FILE, type GatesPolicyFile, isGateReviewReportEvidence, matchGatesPolicy, type SurfacesFile, validateGatesPolicyYaml, WIDER_PATH } from "eris/gates-contract";
 import { MANIFEST_FILES } from "../../src/cli/plugin";
 import { GateFailure, precondition } from "./failure";
 import { type CommitBound, commitBoundToHead, firstParentsTo, FULL_SHA, type Git, isCleanMerge, netEntries, NOTE_PREFIX, ok, revParse, run, soleMergeBase, steppedPaths } from "./git";
@@ -62,6 +62,16 @@ export function linkedDoors(registry: SurfacesFile | null): Map<string, string> 
   const out = new Map<string, string>();
   for (const [name, spec] of Object.entries(registry?.surfaces ?? {})) for (const id of spec.entrypoints ?? []) out.set(id, name);
   return out;
+}
+
+/** Those of `changed` that are `gates.yaml` or a `class_taxonomy` declared in any of `policies`. */
+export function gatesPolicyGovernancePaths(policies: ReadonlyArray<GatesPolicyFile | null>, changed: readonly string[]): string[] {
+  const files = new Set<string>([posix.normalize(GATES_POLICY_FILE)]);
+  for (const policy of policies) {
+    if (policy === null) continue;
+    for (const spec of Object.values(policy.surfaces)) files.add(posix.normalize(spec.class_taxonomy));
+  }
+  return changed.filter((p) => files.has(p));
 }
 
 /**
@@ -298,9 +308,27 @@ async function crossings(g: Git, top: string, registry: string, from: string, to
     if (file === null) return null;
     add(`governance file ${p}`, file);
   }
-  const policyFile = await recordAt(g, top, from, "gates.yaml");
-  if (policyFile === null) return null;
-  if (policyFile !== "") add("gate policy gates.yaml", policyFile);
+  for (const [rev, reg] of [[from, base], [to, head]] as const) {
+    const policyFile = await recordAt(g, top, rev, GATES_POLICY_FILE);
+    if (policyFile === null) return null;
+    if (policyFile === "") continue;
+    if (policyFile.startsWith("120000 ") || policyFile.startsWith("160000 ")) return null;
+    if (rev === from) add(`gate policy ${GATES_POLICY_FILE}`, policyFile);
+    const shown = await run(g, top, ["show", `${rev}:${GATES_POLICY_FILE}`]);
+    if (!ok(shown)) return null;
+    const parsed = validateGatesPolicyYaml(shown.stdout.toString("utf8"));
+    if (!parsed.ok) return null;
+    const crossedNames = reg === null ? [] : matchSurfaces(reg, paths).map((s) => s.name);
+    for (const m of matchGatesPolicy(parsed.value, { changedFiles: paths, crossedSurfaces: crossedNames })) {
+      for (const s of m.surfaces) {
+        if (!Object.hasOwn(parsed.value.surfaces, s.name)) continue;
+        const tax = parsed.value.surfaces[s.name]!.class_taxonomy;
+        const list = await recordAt(g, top, rev, tax);
+        if (list === null) return null;
+        add(`gate policy surface ${s.name}`, `${tax}\0${list}`);
+      }
+    }
+  }
   return at;
 }
 

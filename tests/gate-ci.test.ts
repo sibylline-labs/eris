@@ -1324,6 +1324,22 @@ describe("eris gate ci: an untracked PR", () => {
     expect(r.err).toContain("slug: gate-ci-bot-surface");
   });
 
+  // admits: integration: untracked/bot PRs touching a gates.yaml-protected file or deleting gates.yaml must fail gate-ci-bot-surface even with no .claude/surfaces.yml.
+  it("fails an allowlisted bot's PR that touches a gates.yaml-protected file (gate-ci-bot-surface)", async () => {
+    const { d, head, base } = shop(
+      (dir) => write(dir, "src/guarded/a.ts", "export const v = 2;\n"),
+      (dir) => {
+        write(dir, "src/guarded/a.ts", "export const v = 1;\n");
+        write(dir, "gates.yaml", "schema: gates-policy@2\nrules:\n  - id: guarded\n    when:\n      paths:\n        - src/guarded/**\n    require:\n      - receipt:adversarial-review\n");
+      },
+    );
+    const r = await gateCi(d, event(head, base, { ref: "renovate/lib-2.x", title: "Update lib", login: "renovate[bot]" }));
+    expect(r.code).toBe(3);
+    expect(r.out).toContain("@surface-path\tsrc/guarded/a.ts\n");
+    expect(r.out).toContain("@ci\tsurfaces\tfail\n");
+    expect(r.err).toContain("slug: gate-ci-bot-surface");
+  });
+
   // admits: integration: untracked PRs (bot_allowlist and untracked_prs: warn|allow) must run the monotone leg with no surface-widen waiver, failing closed on widened ratchets, vocabularies, and review skills while allowing clean ratchet tightening.
   it("runs monotone on untracked PRs (bot, warn, allow) and blocks widened ratchets, vocabularies, and review skills", async () => {
     const frozen = (lines: number) => `${JSON.stringify({ baseline: { "src/big.ts": { lines } } })}\n`;

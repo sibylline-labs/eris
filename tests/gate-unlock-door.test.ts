@@ -2553,10 +2553,10 @@ ${extra}    one_way_unlock:
     /** When the carry compares only the surface's own files, a review outlives the skill or policy it was judged by, or a merge nobody verified: observed on the exit per history, with a verified merge of an unrelated base change as the control. */
     const SKILL = "skills/adversarial-review/SKILL.md";
     const since = (edit: (d: string) => void, ...first: [reg?: string, alsoFirst?: (d: string) => void]) => rounds((d) => (edit(d), fixAuth(d)), ...first);
-    const commit = (d: string, file: string) => (write(d, file, "x\n"), git(d, "add", "-A"), git(d, "commit", "-q", "-m", file));
-    const onMain = (d: string, file: string) => {
+    const commit = (d: string, file: string, body = "x\n") => (write(d, file, body), git(d, "add", "-A"), git(d, "commit", "-q", "-m", file));
+    const onMain = (d: string, file: string, body = "x\n") => {
       git(d, "checkout", "-q", "main");
-      commit(d, file);
+      commit(d, file, body);
       git(d, "update-ref", "refs/remotes/origin/main", "HEAD");
       git(d, "checkout", "-q", "feat");
     };
@@ -2589,7 +2589,7 @@ ${extra}    one_way_unlock:
       [kept, undefined, "no verified target"],
       [since((d) => write(d, SKILL, "# weaker\n")), 1, `what it is judged by (${SKILL})`],
       [since(merging(SKILL, "main")), 1, `the target has since changed what it is judged by (${SKILL})`],
-      [since((d) => (merging("docs/a.md", "main")(d), onMain(d, "gates.yaml"))), 1, "the target has since changed what it is judged by (gates.yaml)"],
+      [since((d) => (merging("docs/a.md", "main")(d), onMain(d, "gates.yaml", "schema: gates-policy@2\nrules: []\n"))), 1, "the target has since changed what it is judged by (gates.yaml)"],
       [since((d) => (git(d, "branch", "side", "main"), onMain(d, "docs/a.md"), git(d, "checkout", "-q", "side"), commit(d, "docs/b.md"), git(d, "checkout", "-q", "feat"), git(d, "merge", "-q", "--no-edit", "main", "side"))), 1, "more than the target's own commits"],
       [since((d) => (git(d, "checkout", "-q", "-b", "other", "main"), commit(d, "docs/a.md"), git(d, "merge", "-q", "--no-edit", "feat"), git(d, "checkout", "-q", "-B", "feat"))), 1, "not on the head's first-parent history"],
       [since(rerooted), 1, "not on the target's own history"],
