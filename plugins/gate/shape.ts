@@ -58,6 +58,11 @@ function values(lines: ReadonlyArray<string>, key: string): string[] {
   return lines.filter((l) => l.toLowerCase().startsWith(lower)).map((l) => l.slice(lower.length).trim()).filter((v) => v !== "");
 }
 
+/** The lowercased first word of a value, cut at a space, `(`, `:` or `,`, with trailing sentence punctuation (`.`, `;`, `!`) dropped so `atomic.` reads as `atomic` while `atomically` stays a different word. */
+function firstWord(value: string): string {
+  return value.split(/[\s(:,]/)[0]!.replace(/[.;!]+$/, "").toLowerCase();
+}
+
 const missing = (key: string) => `no '${key}:' line`;
 
 function zeroDowntime(lines: ReadonlyArray<string>): string[] {
@@ -65,7 +70,7 @@ function zeroDowntime(lines: ReadonlyArray<string>): string[] {
   for (const key of ["skew old->new", "skew new->old"]) if (values(lines, key).length === 0) gaps.push(missing(key));
   const enforced = values(lines, "enforced-by");
   if (enforced.length === 0) gaps.push(missing("enforced-by"));
-  else if (!enforced.some((v) => (ENFORCEMENTS as readonly string[]).includes(v.split(/[\s(:,]/)[0]!.toLowerCase()))) {
+  else if (!enforced.some((v) => (ENFORCEMENTS as readonly string[]).includes(firstWord(v)))) {
     gaps.push(`'enforced-by:' names none of ${ENFORCEMENTS.join(", ")} (a stated deploy order is not enforcement)`);
   }
   return gaps;
@@ -124,7 +129,7 @@ function parity(lines: ReadonlyArray<string>): string[] {
     const parsed = new Set<string>();
     const invalid: string[] = [];
     for (const v of modeVals) {
-      const tok = v.split(/[\s(:,]/)[0]!.toLowerCase();
+      const tok = firstWord(v);
       if ((PARITY_MODES as readonly string[]).includes(tok)) parsed.add(tok);
       else invalid.push(v);
     }
