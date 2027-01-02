@@ -167,6 +167,18 @@ export default definePlugin({
         { name: "--clear", takesValue: false, summary: "Remove the choice" },
       ],
     },
+    "socrates settings doc": {
+      summary: "Show or bind a project's living-doc slot to an existing Linear document, with an optional entry-ID prefix (binding is an org admin's)",
+      json: true,
+      pos: ["slot?"],
+      usage: "[<slot> --doc <id> [--prefix <KEY>] | <slot> --clear] [--project <name>]",
+      flags: [
+        { name: "--doc", takesValue: true, valueName: "id", summary: "The Linear document id to bind the slot to" },
+        { name: "--prefix", takesValue: true, valueName: "KEY", summary: "The entry-ID key new entries carry, such as PLAT; the project's initials when omitted" },
+        { name: "--clear", takesValue: false, summary: "Remove the binding" },
+        { name: "--project", takesValue: true, valueName: "name", summary: "The enrolled project; required when the org enrols several" },
+      ],
+    },
     "socrates discover": {
       summary: "List the commits in this repo since the processed-source cursor",
       json: true,
@@ -286,6 +298,9 @@ export default definePlugin({
   eris socrates settings detail            {open_epics, labels: {state, missing}, projects: [{id,
                                             override: {id}?}], unreadable_projects, policy_reset?}
   eris socrates settings teams             {teams: [{id, key}], filing_team: {id, key, source}}
+  eris socrates settings doc               {docs: [{project, slot, doc_id, entry_prefix}], contract_version};
+                                            with <slot> --doc or --clear: {project, slot, binding,
+                                            contract_version}
   eris socrates settings canon             {canon: {doc_id}, contract_version}; with --doc or --clear:
                                             the settings receipt
   eris socrates discover                   {repo, cursor, head, sources: [{kind, sha, committed_at,

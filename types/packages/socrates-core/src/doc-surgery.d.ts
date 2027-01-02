@@ -14,6 +14,7 @@
  *
  * Web APIs only: the consumer is a Cloudflare Worker.
  */
+import type { RenderedEntry } from "./render";
 /** Why a splice or a write did not happen. Every member is terminal for its call. */
 export type Refusal = {
     kind: "frozen";
@@ -82,7 +83,7 @@ export type SurgeryOp =
 {
     op: "append_entry";
     section: string | null;
-    entryMd: string;
+    entryMd: RenderedEntry;
 }
 /**
  * Move entry `targetId` out of the active section that holds it to the top of `## Superseded`, re-rendered as
@@ -93,9 +94,9 @@ export type SurgeryOp =
  | {
     op: "supersede_entry";
     targetId: string;
-    newEntryMd?: string;
+    newEntryMd?: RenderedEntry;
     section?: string;
-    supersededEntryMd?: string;
+    supersededEntryMd?: RenderedEntry;
     supersededBy?: string;
 }
 /** Replace the narrative under `section` (up to the next heading or `---`). */
@@ -250,19 +251,19 @@ export declare function findEntry(body: string, id: string, identity: EntryIdent
     entry: HeldEntry | null;
 } | Refused;
 /**
- * The copy of entry block `md` another doc takes: every field kept, in force again (`superseded-by: -`), and a
+ * The copy of entry block `md` (one read from a doc, already rendered by code there) another doc takes: every field kept, in force again (`superseded-by: -`), and a
  * `demoted-from:` field naming where it came from. `handleId` gives it a readable ID of the destination's, in place
  * of any it had; without one it keeps its own. `from` is one line.
  */
 export declare function demotedEntryMd(md: string, { from, handleId }: {
     readonly from: string;
     readonly handleId?: string;
-}): string;
+}): RenderedEntry;
 /** The entry `md` that folds the entry `foldedMd`, known as `foldedId`, into one: a `folds:` field names it and each issue an amendment on it was resolved on. */
-export declare function foldedEntryMd(md: string, folded: {
+export declare function foldedEntryMd(md: RenderedEntry, folded: {
     readonly id: string;
     readonly md: string;
-}): string;
+}): RenderedEntry;
 /**
  * Apply `ops` to `body`, purely. A frozen or truncated body refuses before any op runs;
  * the result refuses if it lost an entry ID or a register-row key the input held.
