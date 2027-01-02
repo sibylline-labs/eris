@@ -52,6 +52,7 @@ import {
   GATE_RECEIPT_SCHEMA_V3,
   GATE_USER_IMPACTS,
   type GateActor,
+  type GateArtifact,
   type GateArtifactCopy,
   type GateDoctrine,
   type GateEvidence,
@@ -473,12 +474,34 @@ export type MandateRecordEndorsement =
       readonly scope: string;
     };
 
+/** A receipt artifact read and located against HEAD before a slow change-impact diff runs. */
+export interface PinnedArtifact {
+  readonly bytes: Buffer;
+  readonly sha256: string;
+  readonly located: GateArtifact;
+}
+
+/** Read, hash, and locate `artifact` against the current HEAD and origin. */
+export async function pinArtifact(
+  run: Pick<WriteRun, "g" | "cwd" | "progress">,
+  artifact: string,
+): Promise<PinnedArtifact> {
+  const bytes = readFileFor(run.cwd, artifact, "--artifact");
+  const sha256 = sha256Hex(bytes);
+  const located = await timedStep(run, `git checks on ${artifact} (is it committed and pushed to origin)`, () =>
+    locateArtifact(run.g, run.cwd, artifact, sha256),
+  );
+  return { bytes, sha256, located };
+}
+
 export interface RecordInput {
   readonly gate: string;
   readonly issue: string;
   /** Optional when `--review-report` is given (derived from the report's findings and actor binding). */
   readonly verdict?: GateVerdict | undefined;
   readonly artifact: string;
+  /** Pre-read and HEAD-pinned artifact already checked before `changeImpact` ran. */
+  readonly pinnedArtifact?: PinnedArtifact | undefined;
   readonly rubrics?: ReadonlyArray<string> | undefined;
   readonly doctrine?: string | undefined;
   /** The `--doctrine` bytes a grant check already judged, so the snapshot is of the same read. */
@@ -604,9 +627,11 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   // A grant is stored as written once trimmed; a blank one is no grant.
   const authorized = input.authorized?.trim();
   if (authorized !== undefined && isBlankGrant(authorized)) usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or doctrine:<posture>.");
-  const artifactBytes = readFileFor(run.cwd, input.artifact, "--artifact");
-  const artifactSha = sha256Hex(artifactBytes);
-  const located = await timedStep(run, `git checks on ${input.artifact} (is it committed and pushed to origin)`, () => locateArtifact(run.g, run.cwd, input.artifact, artifactSha));
+  const artifactBytes = input.pinnedArtifact?.bytes ?? readFileFor(run.cwd, input.artifact, "--artifact");
+  const artifactSha = input.pinnedArtifact?.sha256 ?? sha256Hex(artifactBytes);
+  const located =
+    input.pinnedArtifact?.located ??
+    (await timedStep(run, `git checks on ${input.artifact} (is it committed and pushed to origin)`, () => locateArtifact(run.g, run.cwd, input.artifact, artifactSha)));
   const doctrine =
     input.doctrine === undefined
       ? undefined
