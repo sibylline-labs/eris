@@ -382,8 +382,8 @@ export function validateGatesPolicyYaml(text: string): GatesPolicyValidationResu
   }
 
   const rules: GatesPolicyRule[] = [];
-  if (!Array.isArray(raw.rules)) {
-    issues.push({ message: "rules must be a list of rule mappings" });
+  if (!Array.isArray(raw.rules) || raw.rules.length === 0) {
+    issues.push({ message: "rules must be a non-empty list of rule mappings" });
   } else {
     const seenIds = new Set<string>();
     for (let i = 0; i < raw.rules.length; i++) {
@@ -459,8 +459,8 @@ export function validateGatesPolicyYaml(text: string): GatesPolicyValidationResu
 
       const tier1Surface = when?.surface?.find((tag) => TIER1_SURFACES.has(tag));
       const receipts: GatesPolicyReceiptReq[] = [];
-      if (!Array.isArray(entry.require)) {
-        issues.push({ message: `${prefix}.require must be a list` });
+      if (!Array.isArray(entry.require) || entry.require.length === 0) {
+        issues.push({ message: `${prefix}.require must be a non-empty list` });
       } else {
         for (let j = 0; j < entry.require.length; j++) {
           const req = entry.require[j];
@@ -637,7 +637,6 @@ type GlobState =
   | { readonly kind: "any"; readonly self: number; readonly next: number }
   | { readonly kind: "any_dirs_start"; readonly seg: number; readonly skip: number }
   | { readonly kind: "any_dirs_seg"; readonly self: number; readonly loop: number }
-  | { readonly kind: "opt_slash_any"; readonly tail: number; readonly skip: number }
   | { readonly kind: "accept" };
 
 function compileGlobNfa(pattern: string): { readonly states: readonly GlobState[]; readonly accept: number } {
@@ -663,15 +662,6 @@ function compileGlobNfa(pattern: string): { readonly states: readonly GlobState[
         i += 2;
         continue;
       }
-    }
-    if (ch === "/" && normalized.slice(i + 1) === "**") {
-      const opt = states.length;
-      const tail = opt + 1;
-      const accept = opt + 2;
-      states.push({ kind: "opt_slash_any", tail, skip: accept });
-      states.push({ kind: "any", self: tail, next: accept });
-      states.push({ kind: "accept" });
-      return { states, accept };
     }
     const s = states.length;
     if (normalized.startsWith("**", i)) {
@@ -701,7 +691,7 @@ function addEpsilon(states: readonly GlobState[], active: Uint8Array, s: number)
     active[cur] = 1;
     const st = states[cur]!;
     if (st.kind === "star" || st.kind === "any") stack.push(st.next);
-    else if (st.kind === "any_dirs_start" || st.kind === "opt_slash_any") stack.push(st.skip);
+    else if (st.kind === "any_dirs_start") stack.push(st.skip);
   }
 }
 
@@ -752,12 +742,6 @@ function testGlobNfa(nfa: { readonly states: readonly GlobState[]; readonly acce
             anyActive = true;
           } else {
             addEpsilon(states, next, st.loop);
-            anyActive = true;
-          }
-          break;
-        case "opt_slash_any":
-          if (ch === "/") {
-            addEpsilon(states, next, st.tail);
             anyActive = true;
           }
           break;

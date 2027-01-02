@@ -1239,8 +1239,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
       }
     }
     policyGoverned = gatesPolicyGovernancePaths([basePolicy, tipPolicy, headPolicy, wtPolicy], changed);
-    policyDeleted = (basePolicy !== null || tipPolicy !== null) && (headPolicy === null || wtPolicy === null);
-    const sides = [basePolicy, tipPolicy, headPolicy, wtPolicy]
+    policyDeleted = (basePolicy !== null && (headPolicy === null || wtPolicy === null)) || (headPolicy !== null && wtPolicy === null);
+    const sides = [tipPolicy, basePolicy, headPolicy, wtPolicy]
       .filter((p): p is GatesPolicyFile => p !== null)
       .map((p) => matchGatesPolicy(p, { changedFiles: changed, crossedSurfaces: crossings, branch: headBranch, labels: input.labels, surfaceTaxonomies }));
     policyMatches = unionGatesPolicyMatches(sides);
@@ -2055,8 +2055,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
           const namedCommit = a._tag === "git" && a.commit !== undefined;
           const past = await speaksFor(l.receipt);
           const moved = namedCommit && past.moved === true && movedPast(l.receipt, past);
-          if (moved) dispatch = true;
-          else if (!namedCommit) reasons.push(`${source}: ${req.gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
+          if (moved) {
+            if (await hasHeadBoundBlocking(gateName)) {
+              reasons.push(`${source}: ${req.gate} has a prior BLOCKING receipt covering this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+            } else {
+              dispatch = true;
+            }
+          } else if (!namedCommit) reasons.push(`${source}: ${req.gate} names no commit, so it is not re-dispatched here: re-record it over the PR head (a git artifact)`);
           else if (!["no-report", "wrong-surface", "stale-head"].includes(status)) {
             reasons.push(`${source}: ${req.gate} covers this head's code: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
           }
@@ -2074,8 +2079,13 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
         } else {
           const lr = linearReviewHead(l.receipt);
           const moved = lr !== null && ((input.pr !== undefined && lr.pr !== input.pr) || movedPast(l.receipt, await commitBoundToHead(g, top, lr.headSha, head)));
-          if (moved) dispatchLinear = true;
-          else if (lr === null) reasons.push(`${source}: ${req.gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
+          if (moved) {
+            if (await hasHeadBoundBlocking(gateName)) {
+              reasons.push(`${source}: ${req.gate} has a prior BLOCKING receipt recorded at this head: fix its findings in a builder pass at a new head; it is not re-dispatched here`);
+            } else {
+              dispatchLinear = true;
+            }
+          } else if (lr === null) reasons.push(`${source}: ${req.gate} names no 'pr: <N> @ <sha>' line, so it is not re-dispatched here: re-record it with 'eris gate linear-review'`);
           else if (input.pr === undefined) {
             if (status !== "stale-head") reasons.push(`${source}: ${req.gate} requires --pr <N> to verify PR-number binding (receipt names PR #${lr.pr}); re-run with --pr <N>`);
           } else {
@@ -2095,8 +2105,8 @@ export async function checkUnlock(input: UnlockInput): Promise<Decision> {
   }
   if (policyDeleted) {
     reasons.push(`${GATES_POLICY_FILE} was deleted in this diff; deleting gates.yaml stays human-signed`);
-  } else if (policyGoverned.length > 0 && policyMatches.length === 0 && !governanceOnlyTighter) {
-    reasons.push(`${GATES_POLICY_FILE} governance file changed (${policyGoverned.map(shownPolicyPath).join(", ")}) without a matching policy rule; stays human-signed`);
+  } else if (policyGoverned.length > 0) {
+    reasons.push(`${GATES_POLICY_FILE} governance file changed (${policyGoverned.map(shownPolicyPath).join(", ")}); stays human-signed`);
   }
 
   // Fail closed if a one-way door with a bar somehow resolved zero crossed surfaces and no governance reason.

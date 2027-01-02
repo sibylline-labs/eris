@@ -1072,24 +1072,203 @@ rules:
     expect(performance.now() - t0).toBeLessThan(200);
   });
 
-  // admits: integration: custom passing gate carrying 'door: <gate>' stamps door:signoff with doorSignoffScope(gate, issue) under Mandate.
-  it("allows custom passing gates carrying 'door: <gate>' to stamp door:signoff under Mandate", () => {
+  // admits: integration: custom non-report gates carrying 'door: <gate>' must NOT invent a client-only door:signoff act that Olympus acceptance-acts.ts refuses or maps to gate:lower_impact.
+  it("refuses custom non-report gates carrying 'door: <gate>' under Mandate (parity with server acceptance-acts.ts)", () => {
     const handle = ["mnd", ORG, "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE"].join("_");
-    const res = resolveMandateRecord({
+    expect(() =>
+      resolveMandateRecord({
+        flags: { "--mandate": handle },
+        env: {},
+        gate: "release-approval",
+        evidence: ["door: release-approval"],
+        issue: ISSUE,
+        actor: "session:ses_1234",
+        verdict: "PASS",
+        hasReports: false,
+        readReports: () => [],
+      }),
+    ).toThrow("signs no door");
+
+    const lowered = resolveMandateRecord({
       flags: { "--mandate": handle },
       env: {},
       gate: "release-approval",
       evidence: ["door: release-approval"],
+      impact: "U1",
       issue: ISSUE,
       actor: "session:ses_1234",
       verdict: "PASS",
       hasReports: false,
       readReports: () => [],
     });
-    expect(res?.mode).toBe("acceptance");
-    if (res?.mode === "acceptance") {
-      expect(res.verb).toBe("door:signoff");
-      expect(res.scope).toBe(doorSignoffScope("release-approval", ISSUE)!);
+    expect(lowered?.mode).toBe("acceptance");
+    if (lowered?.mode === "acceptance") {
+      expect(lowered.verb).toBe("gate:lower_impact");
     }
+  });
+
+  // admits: integration: AU5 weakening gates.yaml or its class_taxonomy must stay human-signed even alongside a strictly-tighter .claude/surfaces.yml edit or an unrelated low-bar gates.yaml rule.
+  it("never lets governanceOnlyTighter or an unrelated matching gates.yaml rule waive gates.yaml/taxonomy edits", async () => {
+    /** When unlock.ts suppresses policyGoverned behind governanceOnlyTighter or policyMatches.length === 0, a PR weakens gates.yaml or wipes its class_taxonomy and exits 0 (@unlock unlocked merge) — observed via runGate. */
+    const baseSurfaces = `surfaces:\n  notes:\n    paths: ["docs/notes/**"]\n    ledger: ${LEDGER}\n    one_way_unlock:\n      merge: [adversarial-review]\n`;
+    const tighterSurfaces = `surfaces:\n  notes:\n    paths: ["docs/notes/**"]\n    ledger: ${LEDGER}\n    one_way_unlock:\n      merge: [audit-surfaces, adversarial-review]\n`;
+    const weakenedPolicy = `schema: gates-policy@2\nrules:\n  - id: auth\n    when:\n      always: false\n    require:\n      - receipt: adversarial-review\n        allow_skipped: false\n`;
+    const piggyback = makePolicyRepo("r2-1-tighter-surfaces", {
+      surfacesYml: baseSurfaces,
+      basePolicy: AUTH_POLICY,
+      headPolicy: weakenedPolicy,
+      editFile: ".claude/surfaces.yml",
+      editContent: tighterSurfaces,
+    });
+    const pRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", piggyback.baseSha, "--doctrine", piggyback.doctrineFile], {}, { cwd: piggyback.repo });
+    expect(pRes.code).toBe(3);
+    expect(pRes.out).not.toContain("@unlock\tunlocked");
+    expect(pRes.out).not.toContain("@unlock\tnot-needed");
+    expect(pRes.err).toContain("gates.yaml");
+
+    const lowBarBase = `schema: gates-policy@2
+surfaces:
+  auth:
+    class_taxonomy: docs/dev/surfaces/auth.md
+rules:
+  - id: auth
+    when:
+      paths: [src/auth/**]
+    require:
+      - receipt: adversarial-review
+        allow_skipped: false
+  - id: minor
+    when:
+      paths: [src/minor/**]
+    require:
+      - receipt: smoke-test
+        allow_skipped: false
+`;
+    const lowBarHead = `schema: gates-policy@2
+rules:
+  - id: minor
+    when:
+      paths: [src/minor/**]
+    require:
+      - receipt: smoke-test
+        allow_skipped: false
+`;
+    store = {};
+    const piggybackRule = makePolicyRepo("r2-1-low-bar-rule", {
+      basePolicy: lowBarBase,
+      headPolicy: lowBarHead,
+      editFile: "src/minor/a.ts",
+      editContent: "export const a = 1;\n",
+    });
+    writeFileSync(join(piggybackRule.repo, "docs", "dev", "surfaces", "auth.md"), "# Auth\n");
+    git(piggybackRule.repo, ["add", "docs/dev/surfaces/auth.md"]);
+    git(piggybackRule.repo, ["commit", "-m", "wipe auth taxonomy"]);
+    seedReceipt(ISSUE, "smoke-test", piggybackRule.artifactFor("src/minor/a.ts"), { verdict: "PASS" });
+    const rRes = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", piggybackRule.baseSha], {}, { cwd: piggybackRule.repo });
+    expect(rRes.code).toBe(3);
+    expect(rRes.out).not.toContain("@unlock\tunlocked");
+    expect(rRes.err).toContain("gates.yaml");
+    expect(rRes.err).toContain("docs/dev/surfaces/auth.md");
+  });
+
+  // admits: integration: AU5 tipPolicy must take precedence over stale basePolicy class_taxonomy when origin/main updates a surface's taxonomy after fork.
+  it("prefers tipPolicy (--base) class_taxonomy over stale merge-base class_taxonomy", async () => {
+    /** When sides puts basePolicy before tipPolicy, unionGatesPolicyMatches keeps basePolicy's stale docs/old.md over tipPolicy's docs/new.md, letting a review missing AU2 exit 0 — observed via runGate. */
+    const oldPolicy = `schema: gates-policy@2\nsurfaces:\n  auth:\n    class_taxonomy: docs/old.md\nrules:\n  - id: auth\n    when:\n      paths: [src/auth/**]\n    require:\n      - receipt: adversarial-review\n        allow_skipped: false\n`;
+    const newPolicy = `schema: gates-policy@2\nsurfaces:\n  auth:\n    class_taxonomy: docs/new.md\nrules:\n  - id: auth\n    when:\n      paths: [src/auth/**]\n    require:\n      - receipt: adversarial-review\n        allow_skipped: false\n`;
+    store = {};
+    const f = makePolicyRepo("r2-2-tip-precedence", { basePolicy: oldPolicy });
+    writeFileSync(join(f.repo, "docs", "old.md"), "# Auth\n\n## AU1: Old\n\nOld.\n");
+    git(f.repo, ["checkout", "main"]);
+    writeFileSync(join(f.repo, "docs", "old.md"), "# Auth\n\n## AU1: Old\n\nOld.\n");
+    writeFileSync(join(f.repo, "docs", "new.md"), "# Auth\n\n## AU1: Old\n\nOld.\n\n## AU2: New\n\nNew.\n");
+    writeFileSync(join(f.repo, "gates.yaml"), newPolicy);
+    git(f.repo, ["add", "docs/old.md", "docs/new.md", "gates.yaml"]);
+    git(f.repo, ["commit", "-m", "main updates auth taxonomy to docs/new.md"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(f.repo, ["checkout", "feat"]);
+    writeFileSync(join(f.repo, "docs", "old.md"), "# Auth\n\n## AU1: Old\n\nOld.\n");
+    git(f.repo, ["add", "docs/old.md"]);
+    git(f.repo, ["commit", "-m", "add old taxonomy on feat"]);
+    const featHead = git(f.repo, ["rev-parse", "HEAD"]);
+    const staleRev = reviewed({ actor: "reviewer@example.com" }, { dir: f.repo, base: f.baseSha, head: featHead, surface: "auth", vocabulary: "docs/old.md" });
+    seedReceipt(ISSUE, "adversarial-review", { ...f.artifactFor("src/auth/login.ts"), commit: featHead }, { actor: "reviewer@example.com", evidence: staleRev.evidence });
+    const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "origin/main", "--doctrine", f.doctrineFile], { reviews: freshReviews }, { cwd: f.repo });
+    expect(res.code).toBe(3);
+    expect(res.out).not.toContain("@unlock\tunlocked");
+    expect(res.err).toContain("docs/new.md");
+  });
+
+  // admits: algorithmic: trailing /** matches gates-action glob.ts (^dir/.*$) so negated dir/** does not exclude the bare dir name or branch.
+  it("requires literal slash before trailing /** to match gates-action", () => {
+    /** When compileGlobNfa makes the slash before trailing /** optional, !src/gen/** excludes src/gen and !release/test/** excludes branch release/test — observed on matchGatesPolicy. */
+    const policy = validateGatesPolicyYaml(`schema: gates-policy@2
+rules:
+  - id: paths-rule
+    when:
+      paths:
+        - "src/**"
+        - "!src/gen/**"
+    require:
+      - receipt: audit-surfaces
+  - id: branch-rule
+    when:
+      branches:
+        - "release/**"
+        - "!release/test/**"
+    require:
+      - receipt: audit-surfaces
+`);
+    expect(policy.ok).toBe(true);
+    if (!policy.ok) return;
+    const matchedPaths = matchGatesPolicy(policy.value, { changedFiles: ["src/gen", "src/gen/a.ts"] });
+    const pRule = matchedPaths.find((r) => r.id === "paths-rule");
+    expect(pRule?.matched_files).toEqual(["src/gen"]);
+    const matchedBranch = matchGatesPolicy(policy.value, { changedFiles: ["README.md"], branch: "release/test" });
+    expect(matchedBranch.some((r) => r.id === "branch-rule")).toBe(true);
+    const excludedBranch = matchGatesPolicy(policy.value, { changedFiles: ["README.md"], branch: "release/test/a" });
+    expect(excludedBranch.some((r) => r.id === "branch-rule")).toBe(false);
+  });
+
+  // admits: integration: AU4 anti-verdict-shopping — an older-commit non-SKIPPED receipt appended after a head-bound BLOCKING receipt must not re-emit @dispatch.
+  it("does not re-emit @dispatch when an older-commit non-SKIPPED receipt follows a head-bound BLOCKING receipt", async () => {
+    /** When hasHeadBoundBlocking only runs on latest.verdict === SKIPPED, appending a PASS/AMENDED naming baseSha after a head-bound BLOCKING moves latest to baseSha and re-emits @dispatch adversarial-review at unchanged head — observed via runGate. */
+    store = {};
+    const vs = makePolicyRepo("r2-4-older-after-blocking");
+    seedReceipt(ISSUE, "audit-surfaces", vs.artifactFor("src/auth/login.ts"), { verdict: "PASS" });
+    seedReceipt(ISSUE, "adversarial-review", vs.artifactFor("src/auth/login.ts"), { verdict: "BLOCKING" });
+    const baseArt = vs.artifactFor("src/auth/login.ts");
+    seedReceipt(ISSUE, "adversarial-review", { ...baseArt, commit: vs.baseSha }, { verdict: "PASS" });
+    const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", vs.baseSha, "--doctrine", vs.doctrineFile], { reviews: freshReviews }, { cwd: vs.repo });
+    expect(res.code).toBe(3);
+    expect(res.out).not.toContain("@dispatch\tadversarial-review\t");
+    expect(res.err).toContain("prior BLOCKING receipt");
+  });
+
+  // admits: boundary-io: schema parity with gates-action — empty rules: [] and require: [] must be rejected.
+  it("rejects empty rules: [] and empty require: []", () => {
+    const emptyRules = validateGatesPolicyYaml("schema: gates-policy@2\nrules: []\n");
+    expect(emptyRules.ok).toBe(false);
+    if (!emptyRules.ok) expect(gatesPolicyIssuesText(emptyRules.issues)).toContain("rules");
+    const emptyRequire = validateGatesPolicyYaml("schema: gates-policy@2\nrules:\n  - id: r\n    when:\n      paths: [src/**]\n    require: []\n");
+    expect(emptyRequire.ok).toBe(false);
+    if (!emptyRequire.ok) expect(gatesPolicyIssuesText(emptyRequire.issues)).toContain("require");
+  });
+
+  // admits: integration: AU1 an unrelated PR forked before origin/main added gates.yaml must not be misclassified as deleting gates.yaml.
+  it("does not misclassify an unrelated PR forked before origin/main added gates.yaml as deleting gates.yaml", async () => {
+    /** When policyDeleted checks (basePolicy !== null || tipPolicy !== null), an unrelated README-only PR forked before origin/main added gates.yaml exits 3 claiming gates.yaml was deleted — observed via runGate. */
+    store = {};
+    const f = makePolicyRepo("r2-8-prefork-unrelated", { basePolicy: null, editFile: "README.md", editContent: "# doc\n" });
+    git(f.repo, ["checkout", "main"]);
+    writeFileSync(join(f.repo, "gates.yaml"), AUDIT_ONLY_POLICY);
+    git(f.repo, ["add", "gates.yaml"]);
+    git(f.repo, ["commit", "-m", "main adds gates.yaml"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(f.repo, ["checkout", "feat"]);
+    const res = await runGate(["check", "--issue", ISSUE, "--unlock", "merge", "--base", "origin/main"], {}, { cwd: f.repo });
+    expect(res.code).toBe(0);
+    expect(res.out).toContain("@unlock\tnot-needed\tmerge\n");
+    expect(res.err).not.toContain("gates.yaml was deleted");
   });
 });

@@ -316,7 +316,6 @@ function acceptanceOf(input: MandateRecordInput): { readonly verb: AcceptanceVer
     precondition("mandate-act-unsupported", "only a remediate PASS clears a hand-off", "Record it with --verdict PASS, or record without --mandate.");
   } else if (SELF_NAMED_DOORS.has(gate)) door = gate;
   else if (input.hasReports && doors.includes(stale)) door = stale;
-  else if (!input.hasReports && input.verdict !== "BLOCKING" && input.verdict !== "SKIPPED" && doors.length === 1 && doors[0] === gate) door = gate;
 
   const verb = door !== undefined ? DOOR_SIGNOFF_VERB : GATE_LOWER_IMPACT_VERB;
   if (door === undefined && (input.hasReports || input.impact === undefined)) return undefined;

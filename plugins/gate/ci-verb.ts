@@ -174,7 +174,7 @@ async function surfacesLeg(
     for (const policy of policySides) {
       for (const m of matchGatesPolicy(policy, { changedFiles: changed, crossedSurfaces: [...crossedNames], branch: ev.pull_request.head.ref, labels: prLabels })) {
         for (const f of m.matched_files) hits.add(f);
-        if (m.matched_files.length === 0 && (m.matched_always || m.matched_surfaces.length > 0)) hits.add(GATES_POLICY_FILE);
+        if (m.matched_files.length === 0) hits.add(GATES_POLICY_FILE);
       }
     }
   }
