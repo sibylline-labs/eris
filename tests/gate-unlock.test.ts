@@ -2543,4 +2543,179 @@ describe("gate check --unlock", () => {
     expect(control.out).toContain("@door\ttwo-way\t");
     expect(control.out).toContain("@unlock\tnot-needed\tmerge\n");
   });
+
+  // admits: integration: file-backed understand-scope receipts carrying --impact U1 and recorded-at: provenance (gate_notes: git-dir repos) were rejected as user-impact stale-head by boundToHead, while missing/malformed/out-of-range/wrong-repo/detached/off-branch/drifted receipts must fail closed and earlier U2 must remain monotonic.
+  it("accepts verified recorded-at PR provenance for user_impact on file-backed understand-scope receipts and fails closed otherwise", async () => {
+    /** When classedOf in plugins/gate/unlock.ts checks file-backed understand-scope receipts with boundToHead instead of understandScopeBound, a valid gate_notes: git-dir understand-scope --impact U1 fails with 'user-impact: stale-head (understand-scope (the receipt names no commit (a file artifact)))'; when provenance or byte verification is bypassed, invalid receipts leak to @unlock not-needed — observed on gate check --unlock merge output and exit code. */
+    const f = makeRepoWithSurface("scope-user-impact-recorded-at");
+    const runErisCli = async (args: string[], cwd: string) => {
+      const head = git(cwd, ["rev-parse", "HEAD"]);
+      gh.list([[1, head, [head]]]);
+      const proc = Bun.spawn([ERIS, ...args], {
+        cwd,
+        env: {
+          PATH: gh.path,
+          HOME: home,
+          GIT_CEILING_DIRECTORIES: sandbox,
+          NO_COLOR: "1",
+          ...oracleEnv(),
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { code, out, err };
+    };
+    const textEv = (content: string) => ({ kind: "text", content, sha256: sha256Hex(content) });
+    const unlockArgs = ["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", f.doctrineFile];
+
+    // Commit a second change on the same PR branch so `earlierPrSha` lies strictly in fork..head.
+    const earlierPrSha = f.headSha;
+    writeFileSync(join(f.repo, "src", "auth", "login.ts"), "export const v = 3;\n");
+    git(f.repo, ["add", "src/auth/login.ts"]);
+    git(f.repo, ["commit", "-m", "second pr change"]);
+    git(f.repo, ["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    const headSha = git(f.repo, ["rev-parse", "HEAD"]);
+    const dfArt = { ...f.loginArtifact, commit: headSha, sha256: sha256Hex("export const v = 3;\n") };
+
+    // Create a commit on an unrelated side branch (outside fork..head).
+    git(f.repo, ["checkout", "-q", "-b", "side-impact", f.baseSha]);
+    writeFileSync(join(f.repo, "side.txt"), "side\n");
+    git(f.repo, ["add", "side.txt"]);
+    git(f.repo, ["commit", "-q", "-m", "side commit"]);
+    const sideSha = git(f.repo, ["rev-parse", "HEAD"]);
+    git(f.repo, ["checkout", "-q", "feat"]);
+
+    const scopeFile = join(f.repo, ".git", "eris", "scope-impact.md");
+    mkdirSync(join(f.repo, ".git", "eris"), { recursive: true });
+    const scopeBody = "# Scope\n\n- profile: spine\n- trigger: none\n- impact: U1\n";
+    writeFileSync(scopeFile, scopeBody);
+    const scopeFileArt = { _tag: "file" as const, path: realpathSync(scopeFile), sha256: sha256Hex(scopeBody) };
+
+    // 1. Positive control: file-backed `understand-scope --impact U1` recorded via `eris gate record` at HEAD,
+    // with NO other receipt carrying `user_impact`.
+    store[ISSUE] = [];
+    const recScope = await runErisCli(
+      [
+        "gate",
+        "record",
+        "understand-scope",
+        "--issue",
+        ISSUE,
+        "--verdict",
+        "PASS",
+        "--artifact",
+        scopeFile,
+        "--impact",
+        "U1",
+        "--evidence",
+        "profile: spine",
+        "--evidence",
+        "trigger: none",
+        "--actor",
+        "op@example.com",
+      ],
+      f.repo,
+    );
+    expect(recScope.code).toBe(0);
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const atHeadOk = await runErisCli(unlockArgs, f.repo);
+    expect(atHeadOk.code).toBe(0);
+    expect(atHeadOk.out).toContain("@door\ttwo-way\t");
+    expect(atHeadOk.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 2. Positive control: earlier PR commit strictly in fork..head with matching branch provenance.
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const earlierOk = await runErisCli(unlockArgs, f.repo);
+    expect(earlierOk.code).toBe(0);
+    expect(earlierOk.out).toContain("@door\ttwo-way\t");
+    expect(earlierOk.out).toContain("@unlock\tnot-needed\tmerge\n");
+
+    // 3. Fail-closed controls: every invalid provenance or drifted artifact case fails with user-impact: stale-head.
+    const failCases: Array<{ name: string; evidence: Array<{ kind: string; content: string; sha256: string }>; expectErr: string }> = [
+      {
+        name: "missing recorded-at",
+        evidence: [textEv("trigger: none")],
+        expectErr: "no recorded-at PR provenance",
+      },
+      {
+        name: "malformed commit sha",
+        evidence: [textEv("trigger: none"), textEv("recorded-at: repo=acme/widgets head=not-a-sha branch=feat")],
+        expectErr: "no recorded-at PR provenance",
+      },
+      {
+        name: "base commit outside PR range",
+        evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${f.baseSha} branch=feat`)],
+        expectErr: "already on the base",
+      },
+      {
+        name: "off-branch commit outside PR range",
+        evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${sideSha} branch=side-impact`)],
+        expectErr: "not an ancestor of the head",
+      },
+      {
+        name: "wrong repo",
+        evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=other/repo head=${headSha} branch=feat`)],
+        expectErr: "recorded on repo other/repo, not acme/widgets",
+      },
+      {
+        name: "earlier PR commit with no branch provenance",
+        evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha}`)],
+        expectErr: "no branch provenance",
+      },
+      {
+        name: "earlier PR commit on mismatched branch",
+        evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${earlierPrSha} branch=other-branch`)],
+        expectErr: "not the branch checked here",
+      },
+    ];
+    for (const tc of failCases) {
+      store[ISSUE] = [];
+      seedReceipt(ISSUE, "understand-scope", scopeFileArt, { user_impact: "U1", evidence: tc.evidence });
+      seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+      const res = await runErisCli(unlockArgs, f.repo);
+      expect(res.code, tc.name).toBe(3);
+      expect(res.out, tc.name).toContain("@door\tone-way\tuser-impact stale-head\n");
+      expect(res.out, tc.name).not.toContain("@unlock\tnot-needed");
+      expect(res.err, tc.name).toContain(tc.expectErr);
+    }
+
+    // 4. Drifted file bytes with valid recorded-at still fail closed.
+    writeFileSync(scopeFile, "# Scope\n\n- profile: spine\n- trigger: one-way-door\n");
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${headSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const drifted = await runErisCli(unlockArgs, f.repo);
+    expect(drifted.code).toBe(3);
+    expect(drifted.out).toContain("@door\tone-way\tuser-impact stale-head\n");
+    expect(drifted.err).toContain("drift");
+    writeFileSync(scopeFile, scopeBody);
+
+    // 5. Monotonic guarded class: an earlier stale/unbound U2 is never dropped by a later valid file-backed U1.
+    const rZero = ["R", "0"].join("");
+    const cappedDoctrine = join(sandbox, "scope-user-impact-capped-doctrine.md");
+    writeFileSync(
+      cappedDoctrine,
+      `active: auto\n\n## auto\nAuto unlock with U2 capped.\n\`\`\`yaml\npolicy:\n  signoff:\n    unlock: on\n  ceilings:\n    U2: ${rZero}\n\`\`\`\n`,
+    );
+    store[ISSUE] = [];
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, { user_impact: "U2", evidence: [textEv("trigger: none")] });
+    seedReceipt(ISSUE, "understand-scope", scopeFileArt, {
+      user_impact: "U1",
+      evidence: [textEv("trigger: none"), textEv(`recorded-at: repo=acme/widgets head=${headSha} branch=feat`)],
+    });
+    seedReceipt(ISSUE, "define-future", dfArt, { evidence: [textEv("empty target delta: none")] });
+    const mono = await runErisCli(["gate", "check", "--issue", ISSUE, "--unlock", "merge", "--base", f.baseSha, "--doctrine", cappedDoctrine], f.repo);
+    expect(mono.code).toBe(3);
+    expect(mono.out).toContain(`@door\tone-way\trung ${rZero} (U2:auth)\n`);
+    expect(mono.out).not.toContain("@unlock\tnot-needed");
+  });
 });

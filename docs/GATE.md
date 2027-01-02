@@ -572,7 +572,7 @@ target's tip, whether or not the branch has merged that far: run `git fetch` fir
 The target is verified under `--unlock merge --pr <N>`, which reads the tip of the branch the pull request
 targets whatever `--base` names, and in `gate ci`, which reads it from the event. `--unlock merge` without
 `--pr`, `--unlock deploy` and `effect` (which run the whole tree), and a plain `gate check` keep the strict rule.
-So does every other head-bound receipt: `surface-widen`, a `user_impact` class, `linear-review` and an
+So does every other head-bound receipt: `surface-widen`, a `user_impact` class (except file-backed `understand-scope` carrying `recorded-at:`, which uses the same PR-range and branch provenance check as `understandScopeBound`), `linear-review` and an
 `unlocked-<action>` announcement. `define-future` is a planning-stage, strictly door-closing signal: a verified
 `git` artifact or a verified `file` artifact (such as a note under `<git-dir>/eris/`) carrying `recorded-at:`
 provenance recorded on a commit of the PR (`fork..head`, matching a valid `<owner>/<repo>` slug and, for earlier commits naming a branch, matching the checked branch) stays bound across later PR commits
@@ -630,7 +630,9 @@ human, against `.claude/surfaces.yml` at the merge-base of `--base` (default `or
   on detached earlier commits or unverifiable branch provenance); one carrying a held `one-way-door` trigger
   (`trigger: one-way-door`, inline or in its verified artifact, monotonically across history) raises `@door` to
   `one-way` even when `define-future` is empty and `user_impact` is `U1`, and fails closed on tampered evidence
-  digests, failing/unauthorized verdicts, unverifiable artifact bytes, or stale/unbound receipts. `surface-widen` and `user_impact` receipts must be strictly bound to
+  digests, failing/unauthorized verdicts, unverifiable artifact bytes, or stale/unbound receipts. File-backed
+  `understand-scope` receipts carrying `user_impact` verify through the same `recorded-at:` PR-range and branch
+  provenance check (`understandScopeBound`). `surface-widen` and other `user_impact` receipts must be strictly bound to
   the PR head (a git artifact with a full 40-hex commit SHA at the head, or at an ancestor with only `thoughts/`
   gate notes changed and no merge since): stale or unbound receipts fail closed to `one-way` / uncovered, while
   earlier `define-future` history, `understand-scope` `one-way-door` triggers, and guarded `U2`/`U3` classes remain monotonic. An unreadable or invalid doctrine
