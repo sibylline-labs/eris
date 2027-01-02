@@ -49,7 +49,7 @@ import { DEFAULT_GATE_SUBCOMMAND_ROWS, type GateDefaults, type GateRows, gateRow
 import { readLadder } from "./ladder";
 import type { UnlockAction } from "./ledger";
 import { resolveMandateRecord, resolveMandateSkip } from "./mandate";
-import { type EvidenceInput, readReviewReportFile, recordGate, skipGate, timedStep, type WriteRun } from "./record";
+import { type EvidenceInput, pinArtifact, readReviewReportFile, recordGate, skipGate, timedStep, validateRecordPreflight, type WriteRun } from "./record";
 import { evidenceLines } from "./shape";
 import { storeEndpoint } from "./store";
 import { discoverPathsSurfaces } from "./surfaces";
@@ -394,9 +394,21 @@ export function doctrineFileOf(pulled: PulledTree | null, flag: string | undefin
   return flag;
 }
 
+const rateLimitNote = (progress: (line: string) => void) => (waitMs: number, attempt: number) =>
+  progress(`gate record: rate-limited (attempt ${attempt}), retrying in ${Math.ceil(waitMs / 1000)}s...`);
+
 export const writeRun = async (v: Verb, g = v.g): Promise<WriteRun> => {
   const progress = (line: string) => v.ctx.stderr.write(`${line}\n`);
-  return { ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()), g, cwd: v.cwd, now: v.now, pulled: v.pulled, retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS), progress, extraSecretRules: v.extraSecretRules };
+  return {
+    ep: await timedStep({ progress }, "the gateway endpoint (credentials and discovery)", () => v.endpoint()),
+    g,
+    cwd: v.cwd,
+    now: v.now,
+    pulled: v.pulled,
+    retry: v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS, rateLimitNote(progress)),
+    progress,
+    extraSecretRules: v.extraSecretRules,
+  };
 };
 
 /**
@@ -553,6 +565,11 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     readReports: readReportsOnce,
   });
   const link = defaults.receiptLink?.(ctx) ?? null;
+  validateRecordPreflight(
+    { gate, issue: fl["--issue"]!, actor: who.actor, authorized: fl["--authorized"], why: fl["--why"] },
+    v.extraSecretRules,
+  );
+  const pinnedArtifact = await pinArtifact({ g: v.g, cwd: v.cwd, progress: say.progress }, artifact, { gate });
   const change =
     defaults.changeImpact !== undefined && (impact !== undefined || isFloorGate(gate))
       ? await timedStep(say, "the change-impact diff against the base", () => defaults.changeImpact!({ cwd: v.cwd, base: fl["--base"] ?? "origin/main", env: ctx.env }))
@@ -566,7 +583,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     const givenDecl = parseReplacesLines(evidenceLines(given));
     if (!(givenDecl.noneDeclared && givenDecl.targets.size === 0)) {
       const ep = await v.endpoint();
-      const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS)));
+      const listing = unwrap(await retryRateLimited(() => listReceipts(ep, fl["--issue"]!), v.retry(RECORD_RETRY_DELAYS_MS, RECORD_RETRY_MAX_WAIT_MS, rateLimitNote(say.progress))));
       assertValidListing(fl["--issue"]!, listing.invalid, "check prior replaces declarations fail-open", "running 'eris gate record'");
       const prior = listingReceiptsWithAt(listing.receipts, fl["--issue"]!);
       const priorForIssue = prior.receipts.filter((r) => r.issue === fl["--issue"]!);
@@ -583,6 +600,7 @@ async function runRecord(rows: GateRows, args: string[], ctx: VerbContext, defau
     issue: fl["--issue"]!,
     ...(verdict !== undefined ? { verdict } : {}),
     artifact,
+    pinnedArtifact,
     rubrics: fl["--rubric"] ?? [],
     doctrine: doctrineFileOf(v.pulled, fl["--doctrine"], v.cwd),
     impact,

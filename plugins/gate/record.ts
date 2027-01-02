@@ -52,6 +52,7 @@ import {
   GATE_RECEIPT_SCHEMA_V3,
   GATE_USER_IMPACTS,
   type GateActor,
+  type GateArtifact,
   type GateArtifactCopy,
   type GateDoctrine,
   type GateEvidence,
@@ -479,12 +480,94 @@ export type MandateRecordEndorsement =
       readonly scope: string;
     };
 
+/** A receipt artifact read and located against HEAD before a slow change-impact diff runs. */
+export interface PinnedArtifact {
+  readonly bytes: Buffer;
+  readonly sha256: string;
+  readonly located: GateArtifact;
+  /** Checkout `recorded-at:` evidence pinned alongside the artifact before `changeImpact` runs. */
+  readonly recordedAt?: Awaited<ReturnType<typeof recordedAtEvidence>> | undefined;
+}
+
+/** Validate `--why` (pre-scan size cap, raw secret check, sanitization, post-sanitization size & secret check). */
+function validateWhy(why: string | undefined, extra?: ExtraSecretRules): string | undefined {
+  if (why === undefined) return undefined;
+  const rawWhyBytes = Buffer.byteLength(why);
+  if (rawWhyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", rawWhyBytes);
+  refuseSecretFlags({ "--why": why }, extra);
+  const cleanedWhy = sanitizeWhy(why);
+  if (cleanedWhy === "") usage("--why is empty", "Pass a non-empty reason (e.g. --why 'remediation round 2').");
+  const line = `why: ${cleanedWhy}`;
+  const whyBytes = Buffer.byteLength(line);
+  if (whyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", whyBytes);
+  const whySecrets = secretRulesIn(line, extra);
+  if (whySecrets.length > 0) stopOnSecrets([`--why holds a secret (${whySecrets.join(", ")})`]);
+  return line;
+}
+
+/** Validate gate, issue, actor, secret-bearing flags, reserved gate names, and blank grants before local I/O. */
+export function validateRecordPreflight(
+  input: {
+    readonly gate: string;
+    readonly issue: string;
+    readonly actor: string;
+    readonly authorized?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly why?: string | undefined;
+    readonly allowReservedGate?: boolean | undefined;
+  },
+  extra?: ExtraSecretRules,
+): { readonly authorized: string | undefined; readonly explicitWhyLine: string | undefined } {
+  validateTarget([input.gate], input.issue);
+  validateActor(input.actor, extra);
+  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason }, extra);
+  const explicitWhyLine = validateWhy(input.why, extra);
+  if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
+    usage(
+      `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
+      "Record the gate the bar names instead; the announcement is written when the unlock is decided.",
+    );
+  }
+  // A grant is stored as written once trimmed; a blank one is no grant.
+  const authorized = input.authorized?.trim();
+  if (authorized !== undefined && isBlankGrant(authorized)) usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or doctrine:<posture>.");
+  return { authorized, explicitWhyLine };
+}
+
+/** Read, hash, and locate `artifact` against the current HEAD and origin. */
+export async function pinArtifact(
+  run: Pick<WriteRun, "g" | "cwd" | "progress">,
+  artifact: string,
+  opts?: { readonly gate?: string | undefined },
+): Promise<PinnedArtifact> {
+  const bytes = readFileFor(run.cwd, artifact, "--artifact");
+  const sha256 = sha256Hex(bytes);
+  const located = await timedStep(run, `git checks on ${artifact} (is it committed and pushed to origin)`, () =>
+    locateArtifact(run.g, run.cwd, artifact, sha256),
+  );
+  const needsRecordedAt =
+    located._tag === "git" ||
+    opts?.gate === FINAL_GATES ||
+    opts?.gate === DEFINE_FUTURE_GATE ||
+    opts?.gate === SCOPE_GATE;
+  const recordedAt = needsRecordedAt
+    ? await recordedAtEvidence(
+        run.g,
+        located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, artifact))) : run.cwd,
+        located._tag === "git" ? located.commit : undefined,
+      )
+    : undefined;
+  return { bytes, sha256, located, ...(recordedAt !== undefined ? { recordedAt } : {}) };
+}
+
 export interface RecordInput {
   readonly gate: string;
   readonly issue: string;
   /** Optional when `--review-report` is given (derived from the report's findings and actor binding). */
   readonly verdict?: GateVerdict | undefined;
   readonly artifact: string;
+  /** Pre-read and HEAD-pinned artifact already checked before `changeImpact` ran. */
+  readonly pinnedArtifact?: PinnedArtifact | undefined;
   readonly rubrics?: ReadonlyArray<string> | undefined;
   readonly doctrine?: string | undefined;
   /** The `--doctrine` bytes a grant check already judged, so the snapshot is of the same read. */
@@ -602,35 +685,12 @@ async function supersededReplaces(gate: string, texts: ReadonlyArray<string>, lo
 
 /** Hash, snapshot, upload, and append one receipt. */
 export async function recordGate(run: WriteRun, input: RecordInput): Promise<Recorded> {
-  validateTarget([input.gate], input.issue);
-  validateActor(input.actor, run.extraSecretRules);
-  if (input.why !== undefined) {
-    const rawWhyBytes = Buffer.byteLength(input.why);
-    if (rawWhyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", rawWhyBytes);
-  }
-  refuseSecretFlags({ "--authorized": input.authorized, "--reason": input.reason, "--why": input.why }, run.extraSecretRules);
-  let explicitWhyLine: string | undefined;
-  if (input.why !== undefined) {
-    const cleanedWhy = sanitizeWhy(input.why);
-    if (cleanedWhy === "") usage("--why is empty", "Pass a non-empty reason (e.g. --why 'remediation round 2').");
-    explicitWhyLine = `why: ${cleanedWhy}`;
-    const whyBytes = Buffer.byteLength(explicitWhyLine);
-    if (whyBytes > INLINE_MAX_BYTES) tooLarge("--why", "(text)", whyBytes);
-    const whySecrets = secretRulesIn(explicitWhyLine, run.extraSecretRules);
-    if (whySecrets.length > 0) stopOnSecrets([`--why holds a secret (${whySecrets.join(", ")})`]);
-  }
-  if (RESERVED_GATE.test(input.gate) && input.allowReservedGate !== true) {
-    usage(
-      `gate ${input.gate} is reserved: only the unlock decision records an unlocked-<action> announcement`,
-      "Record the gate the bar names instead; the announcement is written when the unlock is decided.",
-    );
-  }
-  // A grant is stored as written once trimmed; a blank one is no grant.
-  const authorized = input.authorized?.trim();
-  if (authorized !== undefined && isBlankGrant(authorized)) usage("--authorized is blank", "Name the grant: '<name> asked: <request>', or doctrine:<posture>.");
-  const artifactBytes = readFileFor(run.cwd, input.artifact, "--artifact");
-  const artifactSha = sha256Hex(artifactBytes);
-  const located = await timedStep(run, `git checks on ${input.artifact} (is it committed and pushed to origin)`, () => locateArtifact(run.g, run.cwd, input.artifact, artifactSha));
+  const { authorized, explicitWhyLine } = validateRecordPreflight(input, run.extraSecretRules);
+  const artifactBytes = input.pinnedArtifact?.bytes ?? readFileFor(run.cwd, input.artifact, "--artifact");
+  const artifactSha = input.pinnedArtifact?.sha256 ?? sha256Hex(artifactBytes);
+  const located =
+    input.pinnedArtifact?.located ??
+    (await timedStep(run, `git checks on ${input.artifact} (is it committed and pushed to origin)`, () => locateArtifact(run.g, run.cwd, input.artifact, artifactSha)));
   const doctrine =
     input.doctrine === undefined
       ? undefined
@@ -910,10 +970,13 @@ export async function recordGate(run: WriteRun, input: RecordInput): Promise<Rec
   if (rebuild !== null) evidence.push({ kind: "text", content: rebuild, sha256: sha256Hex(rebuild) });
   // Which branch and commit the gate ran on: `final-gates` uses it in `check.ts` `sliceGap`, and a file-backed
   // `define-future` or `understand-scope` (e.g. a note under `<git-dir>/eris/`) carries it so `unlock.ts` can verify PR provenance.
-  const recordedAt =
-    input.gate === FINAL_GATES || ((input.gate === DEFINE_FUTURE_GATE || input.gate === SCOPE_GATE) && located._tag === "file")
-      ? await recordedAtEvidence(run.g, located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd)
-      : null;
+  const wantsRecordedAt =
+    input.gate === FINAL_GATES || ((input.gate === DEFINE_FUTURE_GATE || input.gate === SCOPE_GATE) && located._tag === "file");
+  const recordedAt = wantsRecordedAt
+    ? input.pinnedArtifact?.recordedAt !== undefined
+      ? input.pinnedArtifact.recordedAt
+      : await recordedAtEvidence(run.g, located._tag === "git" ? dirname(realpathSync(resolve(run.cwd, input.artifact))) : run.cwd)
+    : null;
   // The names alone: beside the commit's sha, a repo named for a vendor reads as that vendor's key.
   if (recordedAt !== null && [recordedAt.branch, recordedAt.pushed].some((name) => secretRulesIn(name, run.extraSecretRules).length > 0)) stopOnSecrets(["the branch name holds a secret"]);
   if (recordedAt !== null) evidence.push({ kind: "text", content: recordedAt.line, sha256: sha256Hex(recordedAt.line) });

@@ -25,8 +25,9 @@
  *  - The write is retried on a 429 with the same comment id, which the gateway dedupes on.
  */
 import type * as Redacted from "effect/Redacted";
-import { type GateActor, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
+import { type GateActor, type GateArtifact, type GateInlineKind, type GateMediaKind, type GateReceipt, type GateReceiptV2, type GateReviewEffort, type GateReviewFinding, type GateReviewReport, type GatesEndpoint, type GateUserImpact, type GateVerdict, type KnownActors, type MandateHandle, type ParsedGateReviewReport, type RetryOpts } from "../../packages/gates-contract/src/index";
 import { type ExtraSecretRules } from "../../packages/outbound-scan/src/index";
+import { recordedAtEvidence } from "./artifact";
 import { type EvidenceKind } from "./burden";
 import { type Git } from "./git";
 import type { PulledTree, ReceiptLink } from "./index";
@@ -107,12 +108,39 @@ export type MandateRecordEndorsement = {
     readonly findingId: string;
     readonly scope: string;
 };
+/** A receipt artifact read and located against HEAD before a slow change-impact diff runs. */
+export interface PinnedArtifact {
+    readonly bytes: Buffer;
+    readonly sha256: string;
+    readonly located: GateArtifact;
+    /** Checkout `recorded-at:` evidence pinned alongside the artifact before `changeImpact` runs. */
+    readonly recordedAt?: Awaited<ReturnType<typeof recordedAtEvidence>> | undefined;
+}
+/** Validate gate, issue, actor, secret-bearing flags, reserved gate names, and blank grants before local I/O. */
+export declare function validateRecordPreflight(input: {
+    readonly gate: string;
+    readonly issue: string;
+    readonly actor: string;
+    readonly authorized?: string | undefined;
+    readonly reason?: string | undefined;
+    readonly why?: string | undefined;
+    readonly allowReservedGate?: boolean | undefined;
+}, extra?: ExtraSecretRules): {
+    readonly authorized: string | undefined;
+    readonly explicitWhyLine: string | undefined;
+};
+/** Read, hash, and locate `artifact` against the current HEAD and origin. */
+export declare function pinArtifact(run: Pick<WriteRun, "g" | "cwd" | "progress">, artifact: string, opts?: {
+    readonly gate?: string | undefined;
+}): Promise<PinnedArtifact>;
 export interface RecordInput {
     readonly gate: string;
     readonly issue: string;
     /** Optional when `--review-report` is given (derived from the report's findings and actor binding). */
     readonly verdict?: GateVerdict | undefined;
     readonly artifact: string;
+    /** Pre-read and HEAD-pinned artifact already checked before `changeImpact` ran. */
+    readonly pinnedArtifact?: PinnedArtifact | undefined;
     readonly rubrics?: ReadonlyArray<string> | undefined;
     readonly doctrine?: string | undefined;
     /** The `--doctrine` bytes a grant check already judged, so the snapshot is of the same read. */

@@ -463,7 +463,7 @@ describe("record and check round trip", () => {
     expect(seen).toEqual([]);
   });
 
-  // admits: boundary-io: a 429 on the write must be retried with the same comment id, or the gateway stores the receipt twice; observed at the two POST bodies.
+  // admits: boundary-io: a 429 on the write must be retried with the same comment id and emit a progress line so callers do not see a silent hang; observed at the two POST bodies and stderr.
   it("retries a rate-limited write under the same comment id", async () => {
     let refused = 0;
     override["POST /v1/gates/receipts"] = () => (refused++ === 0 ? problem(429, "rate_limited", { "retry-after": "0" }) : undefined);
@@ -472,6 +472,84 @@ describe("record and check round trip", () => {
     const ids = seen.filter((s) => s.method === "POST").map((s) => (JSON.parse(s.body) as { comment_id: string }).comment_id);
     expect(ids.length).toBe(2);
     expect(ids[0]).toBe(ids[1]!);
+    expect(r.err).toMatch(/gate record: rate-limited \(attempt 1\), retrying in \d+s\.\.\./);
+  });
+
+  // admits: integration: an uncommitted artifact must fail fast before slow changeImpact runs, and an unrelated commit made while changeImpact runs must not fail the receipt against the moved HEAD.
+  it("pins HEAD and validates artifact before changeImpact runs", async () => {
+    const dir = checkout("o/r", { "scope.md": "# scope\n" });
+    writeFileSync(join(dir, "uncommitted.md"), "dirty\n");
+    let diffCalls = 0;
+    const uncommitted = await gate(
+      ["record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "uncommitted.md", "--impact", "U0", "--actor", "a@example.com"],
+      {
+        cwd: dir,
+        defaults: {
+          changeImpact: async () => {
+            diffCalls++;
+            return null;
+          },
+        },
+      },
+    );
+    expect(uncommitted.code).toBe(3);
+    expect(uncommitted.err).toContain("slug: gate-artifact-uncommitted");
+    expect(diffCalls).toBe(0);
+
+    const initialHead = Bun.spawnSync(["git", "-C", dir, "rev-parse", "HEAD"]).stdout.toString("utf8").trim();
+    const okRec = await gate(
+      ["record", "understand-scope", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "scope.md", "--impact", "U0", "--actor", "a@example.com"],
+      {
+        cwd: dir,
+        defaults: {
+          changeImpact: async () => {
+            writeFileSync(join(dir, "other.md"), "unrelated\n");
+            Bun.spawnSync(["git", "-C", dir, "add", "other.md"]);
+            Bun.spawnSync(["git", "-C", dir, "-c", "user.email=t@example.test", "-c", "user.name=t", "commit", "-q", "-m", "unrelated"]);
+            return null;
+          },
+        },
+      },
+    );
+    expect(okRec.code).toBe(0);
+    const [post] = posts();
+    expect(post!.receipt.artifact).toMatchObject({ _tag: "git", commit: initialHead, path: "scope.md" });
+
+    // final-gates with a git artifact must also pin `recorded-at:` to initialHead even if HEAD moves
+    // and the artifact is removed while changeImpact runs.
+    const fgDir = checkout("o/r", { "plan.md": "# plan\n" });
+    const fgHead = Bun.spawnSync(["git", "-C", fgDir, "rev-parse", "HEAD"]).stdout.toString("utf8").trim();
+    const fgRec = await gate(
+      ["record", "final-gates", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "plan.md", "--impact", "U0", "--actor", "a@example.com"],
+      {
+        cwd: fgDir,
+        defaults: {
+          changeImpact: async () => {
+            writeFileSync(join(fgDir, "other.md"), "unpushed\n");
+            unlinkSync(join(fgDir, "plan.md"));
+            Bun.spawnSync(["git", "-C", fgDir, "add", "other.md"]);
+            Bun.spawnSync(["git", "-C", fgDir, "-c", "user.email=t@example.test", "-c", "user.name=t", "commit", "-q", "-m", "unpushed"]);
+            return null;
+          },
+        },
+      },
+    );
+    expect(fgRec.code).toBe(0);
+    const fgPost = posts()[1]!;
+    expect(fgPost.receipt.artifact).toMatchObject({ _tag: "git", commit: fgHead, path: "plan.md" });
+    const fgEvidence = fgPost.receipt.evidence as ReadonlyArray<{ kind: string; content?: string }>;
+    const recordedAtLines = fgEvidence.flatMap((e) => (e.kind === "text" && e.content?.startsWith("recorded-at: ") ? [e.content] : []));
+    expect(recordedAtLines.length).toBe(1);
+    expect(recordedAtLines[0]).toContain(`head=${fgHead}`);
+
+    // Reserved gate names and blank --authorized must refuse before pinArtifact reads disk/git.
+    const reserved = await gate(
+      ["record", "unlocked-merge", "--issue", ISSUE, "--verdict", "PASS", "--artifact", "missing-artifact.md", "--actor", "a@example.com"],
+      { cwd: dir },
+    );
+    expect(reserved.code).toBe(2);
+    expect(reserved.err).toContain("slug: gate-usage");
+    expect(reserved.err).toContain("reserved");
   });
 
   // admits: boundary-io: a plain gate record without --artifact or --review-report must refuse before sending, and its help and fix synopsis must match that contract rather than advertising [--artifact <path>] as optional.
